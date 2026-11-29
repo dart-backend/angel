@@ -1,5 +1,12 @@
 # Change Log
 
+## 10.1.0
+
+### New in 10.1.0
+
+* **Environment overrides:** With `envPrefix`, environment variables override the values of the YAML files, as `APP__AUTH__ENABLED=true` for `auth.enabled`. Values are converted to the type of the one they override (booleans, integers, numbers, and lists and maps in YAML), and the process's environment takes precedence over `.env`. See the README
+* **`environment`:** `loadStandaloneConfiguration` and `configuration` take the variables to use instead of the process's, for `$VARIABLE` and overrides
+
 ## 10.0.0
 
 ### Fixes in 10.0.0

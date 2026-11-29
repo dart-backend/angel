@@ -1,6 +1,7 @@
 library;
 
 import 'dart:async';
+import 'dart:io' show Platform;
 
 import 'package:angel3_framework/angel3_framework.dart';
 import 'package:dotenv/dotenv.dart';
@@ -101,24 +102,201 @@ Object? _applyEnv(Object? v, DotEnv env, void Function(String msg) warn) {
   }
 }
 
+/// The separator of the keys in the names of the variables of `envPrefix`:
+/// two underscores, as keys often have one (`api_keys`).
+const _separator = '__';
+
+/// Overrides the values of [config] with the variables of [variables] whose
+/// names start with [prefix] and [_separator], as `APP__AUTH__ENABLED` for
+/// `auth.enabled`.
+void _applyOverrides(
+  Map config,
+  String prefix,
+  Map<String, String> variables,
+  void Function(String msg) warn,
+) {
+  var start = '${prefix.toUpperCase()}$_separator';
+  var overrides = <(String, List<String>, String)>[];
+  for (var MapEntry(key: name, :value) in variables.entries) {
+    if (!name.toUpperCase().startsWith(start)) continue;
+    // Empty, as one that a container passes on unset: not an override.
+    if (value.isEmpty) continue;
+    var keys = name.substring(start.length).split(_separator);
+    if (keys.any((key) => key.isEmpty)) {
+      warn(
+        'The variable "$name" does not name a configuration key: keys are '
+        'separated by "$_separator". Ignoring it.',
+      );
+      continue;
+    }
+    overrides.add((name, keys, value));
+  }
+  // The shorter paths first, so that `APP__AUTH__ENABLED` is applied to the
+  // map that `APP__AUTH` may have set; then by name, to be repeatable.
+  overrides.sort((a, b) {
+    var byLength = a.$2.length.compareTo(b.$2.length);
+    return byLength != 0 ? byLength : a.$1.compareTo(b.$1);
+  });
+  for (var (name, keys, value) in overrides) {
+    _override(config, name, keys, value, warn);
+  }
+}
+
+void _override(
+  Map config,
+  String name,
+  List<String> keys,
+  String value,
+  void Function(String msg) warn,
+) {
+  var map = config;
+  for (var i = 0; i < keys.length; i++) {
+    var key = _matchingKey(map, keys[i]) ?? keys[i].toLowerCase();
+    if (i == keys.length - 1) {
+      if (!map.containsKey(key)) {
+        map[key] = _parse(value);
+        return;
+      }
+      var existing = map[key];
+      var converted = _convert(value, existing);
+      if (identical(converted, _invalid)) {
+        warn(
+          'The variable "$name" is not a valid ${_typeName(existing)}: '
+          '"$value". Keeping the value of the configuration files.',
+        );
+      } else {
+        map[key] = converted;
+      }
+      return;
+    }
+    var child = map[key];
+    if (child == null) {
+      child = map[key] = {};
+    } else if (child is Map) {
+      // A copy, so that no map that the files share is changed.
+      child = map[key] = Map.of(child);
+    } else {
+      warn(
+        'The variable "$name" overrides a key below "${keys.take(i + 1).join('.').toLowerCase()}", '
+        'which is not a map. Ignoring it.',
+      );
+      return;
+    }
+    map = child as Map;
+  }
+}
+
+/// The key of [map] that is [key], ignoring case: [key] itself if [map] has
+/// it, as variables are often in capitals.
+Object? _matchingKey(Map map, String key) {
+  if (map.containsKey(key)) return key;
+  var lower = key.toLowerCase();
+  for (var candidate in map.keys) {
+    if (candidate is String && candidate.toLowerCase() == lower) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+const _invalid = Object();
+
+/// [value] as a value of the type of [existing], or [_invalid].
+Object? _convert(String value, Object? existing) {
+  switch (existing) {
+    case null:
+      return _parse(value);
+    case String():
+      return value;
+    case bool():
+      return switch (value.toLowerCase()) {
+        'true' => true,
+        'false' => false,
+        _ => _invalid,
+      };
+    case int():
+      return int.tryParse(value) ?? _invalid;
+    case double():
+      return double.tryParse(value) ?? _invalid;
+    case List():
+      var parsed = _parseYaml(value);
+      return parsed is List ? parsed : _invalid;
+    case Map():
+      var parsed = _parseYaml(value);
+      return parsed is Map ? parsed : _invalid;
+    default:
+      return _parse(value);
+  }
+}
+
+String _typeName(Object? value) => switch (value) {
+  bool() => 'boolean',
+  int() => 'integer',
+  double() => 'number',
+  List() => 'list, in YAML (as "[a, b]")',
+  Map() => 'map, in YAML (as "{a: 1}")',
+  _ => 'value',
+};
+
+/// [value] as YAML, or as a string if it is not valid YAML.
+Object? _parse(String value) {
+  var parsed = _parseYaml(value);
+  return identical(parsed, _invalid) ? value : parsed;
+}
+
+Object? _parseYaml(String value) {
+  try {
+    return _plain(loadYaml(value));
+  } on YamlException {
+    return _invalid;
+  }
+}
+
+/// [value] with the maps and lists of `package:yaml`, which cannot be
+/// changed, as ordinary ones.
+Object? _plain(Object? value) => switch (value) {
+  Map() => {for (var e in value.entries) e.key: _plain(e.value)},
+  List() => [for (var item in value) _plain(item)],
+  _ => value,
+};
+
 /// Loads [configuration], and returns a [Map].
 ///
 /// Configuration errors, such as a `$VARIABLE` that is not defined, are passed
 /// to [onWarning], and the value is `null`. Without [onWarning], they throw a
 /// [StateError].
+///
+/// With [envPrefix], environment variables override the values of the files:
+/// `<envPrefix>__<key>__<key>…`, with two underscores between the keys, as
+/// `APP__AUTH__ENABLED=true` for `auth.enabled`. Keys are matched ignoring
+/// case, and are made lowercase if the files do not have them. A value is
+/// converted to the type of the one it overrides: a boolean (`true` or
+/// `false`), an integer, a number, or a list or map in YAML (`[a, b]`); an
+/// invalid one is a configuration error, and the value of the files is kept.
+/// A value that the files do not have is read as YAML. Variables whose value
+/// is empty are ignored. The variables of [environment] take precedence over
+/// those of the `.env` file.
+///
+/// [environment] is the process's environment, [Platform.environment] unless
+/// another is given.
 Future<Map> loadStandaloneConfiguration(
   FileSystem fileSystem, {
   String directoryPath = './config',
   String? overrideEnvironmentName,
   String? envPath,
   void Function(String message)? onWarning,
+  String? envPrefix,
+  Map<String, String>? environment,
 }) async {
   var sourceDirectory = fileSystem.directory(directoryPath);
-  var env = DotEnv(includePlatformEnvironment: true);
+  var env = DotEnv(includePlatformEnvironment: environment == null);
+  if (environment != null) env.addAll(environment);
   var envFile = sourceDirectory.childFile(envPath ?? '.env');
 
+  var fromEnvFile = <String, String>{};
   if (await envFile.exists()) {
-    env.addAll(const Parser().parse(await envFile.readAsLines()));
+    fromEnvFile = const Parser().parse(await envFile.readAsLines());
+    env.addAll(fromEnvFile);
   }
 
   var environmentName = env['ANGEL_ENV'] ?? 'development';
@@ -138,6 +316,13 @@ Future<Map> loadStandaloneConfiguration(
 
   await _loadYamlFile(out, configFile, env, onWarning);
 
+  if (envPrefix != null) {
+    _applyOverrides(out, envPrefix, {
+      ...fromEnvFile,
+      ...(environment ?? Platform.environment),
+    }, onWarning);
+  }
+
   return out;
 }
 
@@ -147,11 +332,17 @@ Future<Map> loadStandaloneConfiguration(
 /// load from a [overrideEnvironmentName].
 ///
 /// You can also specify a custom [envPath] to load system configuration from.
+///
+/// With [envPrefix], environment variables override the values of the files,
+/// as `APP__AUTH__ENABLED=true` for `auth.enabled`: see
+/// [loadStandaloneConfiguration].
 AngelConfigurer configuration(
   FileSystem fileSystem, {
   String directoryPath = './config',
   String? overrideEnvironmentName,
   String? envPath,
+  String? envPrefix,
+  Map<String, String>? environment,
 }) {
   return (Angel app) async {
     var config = await loadStandaloneConfiguration(
@@ -160,6 +351,8 @@ AngelConfigurer configuration(
       overrideEnvironmentName: overrideEnvironmentName,
       envPath: envPath,
       onWarning: (msg) => app.logger.warning('WARNING: $msg'),
+      envPrefix: envPrefix,
+      environment: environment,
     );
     app.configuration.addAll(
       mergeMap([app.configuration, config], acceptNull: true),

@@ -17,7 +17,7 @@ In `pubspec.yaml`:
 
 ```yaml
 dependencies:
-    angel3_configuration: ^10.0.0
+    angel3_configuration: ^10.1.0
 ```
 
 ## Usage
@@ -41,6 +41,39 @@ system_path: $PATH
 ```
 
 If a `.env` file is present in your configuration directory (i.e. `config/.env`), then it will be loaded before applying YAML configuration.
+
+### Overriding values with environment variables
+
+With `envPrefix`, environment variables override the values of the YAML files, so that a deployment can change them without editing the files. A variable is named after the prefix and the keys, with two underscores between them, as keys often have one:
+
+```yaml
+# config/default.yaml
+auth:
+  enabled: false
+  api_keys: []
+port: 3000
+```
+
+```bash
+APP__AUTH__ENABLED=true APP__AUTH__API_KEYS='[key1, key2]' APP__PORT=8080 dart bin/prod.dart
+```
+
+```dart
+var config = await loadStandaloneConfiguration(
+  const LocalFileSystem(),
+  envPrefix: 'APP',
+);
+// config['auth']['enabled'] == true, config['port'] == 8080
+```
+
+* **Keys** are matched ignoring case. A key that the files do not have is added, in lowercase.
+* **Types**: a value is converted to the type of the one it overrides: a boolean (`true` or `false`), an integer, a number, or a list or map in YAML (`[a, b]`, `{a: 1}`). A string stays a string, so a password of digits is not made a number. A value that cannot be converted is a configuration error, as an undefined `$VARIABLE` is, and the value of the files is kept. A value that the files do not have is read as YAML.
+* **Maps** given as a whole replace the map of the files; to change one key of it, name that key.
+* **Empty values** are ignored, as a container may pass on a variable that is not set.
+* **Precedence**: the process's environment, then `.env`, then `config/$ANGEL_ENV.yaml`, then `config/default.yaml`.
+* **Without `envPrefix`**, no variable overrides anything.
+
+`configuration()` takes `envPrefix` too. Both take `environment`, the variables to use instead of the process's, as in tests.
 
 You can also include values from one file into another:
 
