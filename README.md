@@ -224,6 +224,12 @@ Refer to [User Guide](https://angel3-docs.dukefirehawk.com/) for more detailed i
 
 Take various applications at [Examples](https://github.com/dart-backend/belatuk-examples) for a spin to get a feel of what Angel3 framework can do.
 
+## Products Built with Angel3
+
+| Product | What it is |
+| --- | --- |
+| [PariBase](https://github.com/dukefirehawk/paribase) | Self-hosted, real-time storage on RethinkDB, with Firebase-compatible Realtime Database and Auth APIs. Its Dart client is [paribase](https://pub.dev/packages/paribase) |
+
 ## Community
 
 Join us on [Discord](https://discord.gg/3X6bxTUdCM).
