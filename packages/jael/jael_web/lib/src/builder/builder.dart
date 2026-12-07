@@ -77,24 +77,37 @@ class JaelComponentGenerator extends GeneratorForAnnotation<Jael> {
           ..name = '_${element.name}JaelTemplate'
           ..implements.add(convertTypeReference(element.supertype));
 
-        // Add fields corresponding to each of the class's fields.
+        // Add getters for the class's public instance fields, for the
+        // template, marked @override where they override inherited ones.
+        var supertype = element.supertype;
+        var library = element.library;
         for (var field in element.fields) {
+          var name = field.name;
+          if (name == null || field.isStatic || field.isPrivate) continue;
           b.methods.add(
             Method((b) {
               b
-                ..name = field.name
+                ..name = name
                 ..type = MethodType.getter
                 ..returns = convertTypeReference(field.type);
+              if (supertype?.lookUpGetter(name, library) != null) {
+                b.annotations.add(refer('override'));
+              }
             }),
           );
         }
 
-        // ... And methods too.
+        // ... And its public instance methods too.
         for (var method in element.methods) {
+          var name = method.name;
+          if (name == null || method.isStatic || method.isPrivate) continue;
           b.methods.add(
             Method((b) {
+              if (supertype?.lookUpMethod(name, library) != null) {
+                b.annotations.add(refer('override'));
+              }
               b
-                ..name = method.name
+                ..name = name
                 ..returns = convertTypeReference(method.returnType)
                 ..requiredParameters.addAll(
                   method.formalParameters
@@ -125,7 +138,7 @@ class JaelComponentGenerator extends GeneratorForAnnotation<Jael> {
         );
       });
 
-      return clazz.accept(DartEmitter()).toString();
+      return clazz.accept(DartEmitter(useNullSafetySyntax: true)).toString();
     } else {
       throw '@Jael() is only supported for classes.';
     }

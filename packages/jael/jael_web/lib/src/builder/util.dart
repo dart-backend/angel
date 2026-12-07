@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:analyzer/dart/element/element.dart';
+import 'package:analyzer/dart/element/nullability_suffix.dart';
 import 'package:analyzer/dart/element/type.dart';
 import 'package:build/build.dart';
 import 'package:code_builder/code_builder.dart';
@@ -10,12 +11,19 @@ import 'package:file/file.dart';
 import 'package:path/path.dart';
 
 /// Converts a [DartType] to a [TypeReference].
+///
+/// An interface type is its class's name, with its type arguments and its
+/// `?`, as `getDisplayString` already has them; any other type, such as a
+/// function type or a type parameter, is its display string.
 TypeReference convertTypeReference(DartType? t) {
   return TypeReference((b) {
-    b.symbol = t?.getDisplayString();
-
     if (t is InterfaceType) {
-      b.types.addAll(t.typeArguments.map(convertTypeReference));
+      b
+        ..symbol = t.element.name
+        ..types.addAll(t.typeArguments.map(convertTypeReference))
+        ..isNullable = t.nullabilitySuffix == NullabilitySuffix.question;
+    } else {
+      b.symbol = t?.getDisplayString() ?? 'dynamic';
     }
   });
 }

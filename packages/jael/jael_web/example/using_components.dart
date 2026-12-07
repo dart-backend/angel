@@ -18,13 +18,13 @@ class MyApp extends Component with _MyAppJaelTemplate {}
     <b>{{name}}:</b>
   </label>
   <br>
-  <input name=name placeholder="Enter " + name + "..." type="text">
+  <input name=name placeholder="Enter \$name..." type="text">
 </div>
 ''',
 )
 class LabeledInput extends Component with _LabeledInputJaelTemplate {
   @override
-  final String? name;
+  final String name;
 
-  LabeledInput({this.name});
+  LabeledInput({required this.name});
 }

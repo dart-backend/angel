@@ -7,6 +7,9 @@
 ### Fixes in 10.0.0
 
 * **Docs:** The README tells how to install and use the package
+* **Builder:** The generated template mixin compiles. A generic type, as the mixin's `Component<State>`, was written with its type arguments twice, as `Component<dynamic><dynamic>`, which could not be parsed, so the build failed and deleted the generated files; and a nullable type, as `Timer?`, lost its `?`
+* **Builder:** The mixin declares the public instance fields and methods of its class, for the template, with `@override` on those that override an inherited member, as `beforeDestroy`. It declared the private and static ones too, which it does not use
+* **Example:** `LabeledInput.name` is a required `String`, and its placeholder is `"Enter \$name..."`, so the generated `using_components.g.dart` compiles without hand edits
 
 ### Changes in 10.0.0
 
