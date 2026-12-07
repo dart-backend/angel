@@ -7,3 +7,9 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout idp
 ```
 
 They sign the test responses: never use them anywhere else.
+
+`keycloak_metadata.xml` and `keycloak_response.xml` come from Keycloak 26.4,
+run locally in Podman for the test (realm `saml-test`, user `alice`, a SAML
+client for `https://sp.example.com/saml` that signs the response and the
+assertion with RSA-SHA256). The response answers an `AuthnRequest` of this
+package. Its realm and key no longer exist.

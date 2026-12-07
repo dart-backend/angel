@@ -108,6 +108,12 @@ A response is accepted only if:
 * it answers a request that this SP sent within `requestLifetime`, once. IdP-initiated logins, which answer no request, are refused unless `allowIdpInitiated` is set;
 * its assertion has not been used before.
 
+## Tested with
+
+* Keycloak 26.4, signing both the response and the assertion with RSA-SHA256: a real response is a test fixture
+
+Other IdPs, such as Okta, Microsoft Entra ID and ADFS, have not been tried yet.
+
 ## Not supported yet
 
 * Encrypted assertions (`<EncryptedAssertion>`): such a response is refused

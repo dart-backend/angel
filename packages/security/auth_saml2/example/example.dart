@@ -42,10 +42,7 @@ void main() async {
     '/auth/saml/acs',
     auth.authenticate(
       'saml',
-      AngelAuthOptions(
-        successRedirect: '/',
-        failureRedirect: '/login-failed',
-      ),
+      AngelAuthOptions(successRedirect: '/', failureRedirect: '/login-failed'),
     ),
   );
   app.get('/', (req, res) => 'Hello, ${req.container?.make<String>()}');

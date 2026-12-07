@@ -9,4 +9,5 @@
 * **Identity provider:** `IdentityProvider.fromMetadata` reads the IdP's entity ID, HTTP-Redirect sign-in URL and signing certificates from its metadata. Several certificates can be trusted at once, for a key change
 * **Service provider:** `Saml2Options.spMetadata`, served by `Saml2Strategy.metadataHandler`, describes this application for the IdP
 * **Store:** `Saml2Store` remembers requests and used assertions; `MemorySaml2Store` keeps them in memory, for one server
+* **Interoperability:** Tested with a real response of Keycloak 26.4, which signs the response and the assertion, kept as a test fixture
 * **Relay state:** A `RelayState` that is a path on the site is passed to the IdP and back, in `Saml2Assertion.relayState`; any other is dropped
