@@ -1,5 +1,11 @@
 # Change Log
 
+## 10.0.1
+
+### Changes in 10.0.1
+
+* **SDK:** Requires Dart 3.14 or later, where it required 3.13
+
 ## 10.0.0
 
 The mocks now behave as `dart:io`'s `HttpRequest`, `HttpResponse` and `HttpHeaders` do.
