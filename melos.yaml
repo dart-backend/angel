@@ -18,6 +18,7 @@ packages:
   - packages/cors
   - packages/security/auth
   - packages/security/auth_client
+  - packages/security/auth_saml2
 #  - packages/security/auth_twitter
   - packages/file_service
   - packages/html

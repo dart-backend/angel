@@ -2,7 +2,7 @@ name: angel3
 
 publish_to: none
 environment:
-  sdk: '>=3.13.0 <4.0.0'
+  sdk: '>=3.14.0 <4.0.0'
 
 workspace:
   - packages/http_exception
@@ -25,6 +25,7 @@ workspace:
   - packages/security/auth
   - packages/security/auth_client
   - packages/security/auth_twitter
+  - packages/security/auth_saml2
   - packages/file_service
   - packages/html
   - packages/client

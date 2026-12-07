@@ -1,5 +1,5 @@
 name: angel3_auth_server
-version: 10.1.0
+version: 10.2.0
 description: A class containing handlers that can be used within Angel3 to build a spec-compliant OAuth 2.0 server.
 homepage: https://angel3-framework.web.app/
 repository: https://github.com/dart-backend/angel/
@@ -7,7 +7,7 @@ issue_tracker: https://github.com/dart-backend/angel/issues
 
 resolution: workspace
 environment:
-  sdk: '>=3.13.0 <4.0.0'
+  sdk: '>=3.14.0 <4.0.0'
 # Keys of self-signed certificates that only the mTLS tests use.
 false_secrets:
   - /test/fixtures/mtls/*.key

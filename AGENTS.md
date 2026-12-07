@@ -31,6 +31,7 @@ The framework is divided into several categories of packages:
 3. **Authentication & Security**:
    - `auth`: Core authentication abstractions and strategies.
    - `auth_client`, `auth_server`: OAuth2 authentication flows, as a client and as a server.
+   - `auth_saml2`: SAML 2.0 single sign-on as a service provider (`Saml2Strategy`), on `xml_crypto` for XML signatures. `ResponseValidator` makes the checks that `xml_crypto` leaves to its caller (which element is signed, by which key, with which algorithm): keep its tests of signature wrapping passing.
    - `security`: Security middleware: CSRF protection (`CsrfFilter`), signed cookies (`CookieSigner`) and rate limiting.
    - `cors`: Cross-Origin Resource Sharing handling.
 
@@ -51,7 +52,7 @@ The framework is divided into several categories of packages:
 ## Technology Stack & Requirements
 
 - **Language**: Dart
-- **Minimum SDK Version**: `>=3.13.0 <4.0.0`
+- **Minimum SDK Version**: `>=3.14.0 <4.0.0`
 - **Monorepo Management**: Dart pub workspace + `melos` (`^8.9.0`)
 - **Code Generation**: `build_runner` with `source_gen`-based generators
 - **Shared utilities**: The `belatuk_*` packages (e.g. `belatuk_code_buffer`, `belatuk_combinator`, `belatuk_html_builder`, `belatuk_merge_map`, `belatuk_range_header`, `belatuk_symbol_table`) are published from a separate repository. The workspace resolves one version of each dependency for every package, so bump a shared dependency in all the packages that use it at once; one may also require another's new major (`belatuk_combinator` 6 needs `belatuk_code_buffer` 6). Since `belatuk_html_builder` 6, text and attribute values are HTML-escaped when rendered; since `belatuk_code_buffer` 6, `writeln()` with no line open adds a blank line, which renderers that end lines conditionally must allow for (see `jael3`'s `Renderer`).

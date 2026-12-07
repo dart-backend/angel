@@ -270,6 +270,12 @@ Future<void> main() async {
 
 To start a new full-stack project, clone the [Angel3 Kelicap Template](https://github.com/dart-backend/boilerplates/tree/master/templates/basic_kelicap). Its `README.md` describes how to serve the client in development.
 
+## Products Built with Angel3
+
+| Product | What it is |
+| --- | --- |
+| [PariBase](https://github.com/dukefirehawk/paribase) | Self-hosted, real-time storage on RethinkDB, with Firebase-compatible Realtime Database and Auth APIs. Its Dart client is [paribase](https://pub.dev/packages/paribase) |
+
 ## Available Packages
 
 Angel3 is a collection of packages: pick the ones a project needs. Each is described in its own README.

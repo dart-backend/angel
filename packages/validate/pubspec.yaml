@@ -1,13 +1,13 @@
 name: angel3_validate
 description: Cross-platform HTTP request body validator library based on `matcher`.
-version: 10.0.0
+version: 10.1.0
 homepage: https://angel3-framework.web.app/
 repository: https://github.com/dart-backend/angel/
 issue_tracker: https://github.com/dart-backend/angel/issues
 
 resolution: workspace
 environment:
-  sdk: '>=3.13.0 <4.0.0'
+  sdk: '>=3.14.0 <4.0.0'
 dependencies:
   angel3_framework: ^10.0.0
   angel3_http_exception: ^10.0.0
@@ -16,7 +16,7 @@ dependencies:
 dev_dependencies:
   angel3_mock_request: ^10.0.0
   build_runner: ^2.4.0
-  build_web_compilers: ^4.8.0
+  build_web_compilers: ^4.10.0
   logging: ^1.2.0
   lints: ^6.0.0
   test: ^1.24.0

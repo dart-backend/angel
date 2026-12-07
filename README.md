@@ -60,6 +60,7 @@ They can broadly be categorized as follows:
    * auth_client & auth_server: Out-of-the-box support for OAuth2 authentication flows, as a client and as a server. The server follows OAuth 2.1 (PKCE by default, no implicit grant), with token introspection, revocation, dynamic client registration and mutual TLS.
    * oidc_server: An OpenID Connect Provider built on auth_server: ID tokens, a JWKS endpoint, discovery, UserInfo and logout.
    * auth_twitter: Authentication with Twitter OAuth 1.0a.
+   * auth_saml2: SAML 2.0 single sign-on, as a service provider, with Okta, Microsoft Entra ID, ADFS, Keycloak and other identity providers.
    * security: Security middleware: CSRF protection, signed cookies and rate limiting.
    * cors: Middleware to handle Cross-Origin Resource Sharing effortlessly.
 4. Frontend & Template Rendering
@@ -95,7 +96,7 @@ Angel3 packages are published under `angel3_` prefix on pub.dev. Each package ha
 Branch: `master`
 
 * Version      : 10.x (each package's `CHANGELOG.md` gives its own version)
-* Dart version : 3.13.0 or later.
+* Dart version : 3.14.0 or later.
 * Publish      : Refer to all packages with `angel3_` prefix on [pub.dev](https://pub.dev/publishers/dukefirehawk.com/packages).
 * Status       : Production
 * Notes        : Use this branch for all PR submission
@@ -141,7 +142,7 @@ Minor releases of single packages, listed in full in each `CHANGELOG.md`:
 
 ### (Option 1) Create a new project by cloning from boilerplate templates
 
-1. Download and install [Dart](https://dart.dev/get-dart). Minimum 3.13.0.
+1. Download and install [Dart](https://dart.dev/get-dart). Minimum 3.14.0.
 
 2. Clone one of the following starter projects:
    * [Angel3 Basic Template](https://github.com/dart-backend/boilerplates/tree/master/templates/basic)
@@ -171,7 +172,7 @@ Minor releases of single packages, listed in full in each `CHANGELOG.md`:
 
 ### (Option 2) Create a new project with Angel3 CLI
 
-1. Download and install [Dart](https://dart.dev/get-dart). Minimum 3.13.0.
+1. Download and install [Dart](https://dart.dev/get-dart). Minimum 3.14.0.
 
 2. Install the [Angel3 CLI](https://pub.dev/packages/angel3_cli):
 
@@ -224,6 +225,12 @@ Refer to [User Guide](https://angel3-docs.dukefirehawk.com/) for more detailed i
 
 Take various applications at [Examples](https://github.com/dart-backend/belatuk-examples) for a spin to get a feel of what Angel3 framework can do.
 
+## Products Built with Angel3
+
+| Product | What it is |
+| --- | --- |
+| [PariBase](https://github.com/dukefirehawk/paribase) | Self-hosted, real-time storage on RethinkDB, with Firebase-compatible Realtime Database and Auth APIs. Its Dart client is [paribase](https://pub.dev/packages/paribase) |
+
 ## Community
 
 Join us on [Discord](https://discord.gg/3X6bxTUdCM).
@@ -243,7 +250,7 @@ If you are interested in contributing to Angel3 framework please check out the [
    git checkout -b feature/<your_branch_name>
    ```
 
-3. Download and install [Dart](https://dart.dev/get-dart). Minimum 3.13.0.
+3. Download and install [Dart](https://dart.dev/get-dart). Minimum 3.14.0.
 
 4. Install `melos` 8.9 or later
 

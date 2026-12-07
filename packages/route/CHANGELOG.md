@@ -1,5 +1,20 @@
 # Change Log
 
+## 10.3.0
+
+### Changes in 10.3.0
+
+* **SDK:** Requires Dart 3.14 or later, where it required 3.13
+* **Dev dependencies:** `build_web_compilers` 4.10.0 or later, where it was 4.8.0
+
+### Fixes in 10.3.0
+
+* **Browser:** An app that imports `package:angel3_route/browser.dart` compiles to JavaScript, where the web compilers failed with `Function converted via 'toJS' contains invalid types in its function signature` (in `prepareAnchors` and the hash router's `listen`)
+* **Hash routing:** The hash router listens for `hashchange`, so it resolves the route when the hash changes, where it listened for an event named `hash`, which browsers never fire, and resolved the route only once, when it started
+* **Links:** `prepareAnchors` routes the clicks of the links that have an `href` attribute, and no `download` or `target` attribute or `rel="external"`, and goes to their `href` as written, as `/a`. It took over every link that was not `rel="external"`, by checking the JavaScript properties of the link, which every link has, in place of its attributes, and went to the link's absolute URL, which the router did not resolve. A link is prepared once, and marked with a `dynamic` attribute
+* **Push state:** The back and forward buttons resolve the route of the history entry, which the push state router saves as a JavaScript object, where it saved a boxed Dart object, which `handleState` did not read, so it resolved no route. `handleState` takes the entry's state as a `JSAny?`
+* **Example:** The push state example's `<base href>` is `/push_state/`, so its page loads its script from `push_state/`, where it looked for it at the root of the site
+
 ## 10.2.0
 
 ### New in 10.2.0
@@ -43,7 +58,6 @@
 * **Bad input:** A parameter that cannot be read (malformed percent-encoding, a non-number for an `int`) makes the route not match, instead of throwing
 * **Cache:** The resolve cache holds at most `maxSize` results (default 1024), and its key includes the relative path, so results of other paths are not returned
 * **Docs:** The README tells how to install and use the package
-
 
 ## 9.1.0
 

@@ -1,5 +1,5 @@
 name: angel3_openapi
-version: 10.0.0
+version: 10.1.0
 description: OpenAPI 3.1 documents of Angel3 applications, built from their routes and services, with a Swagger UI page.
 homepage: https://angel3-framework.web.app/
 repository: https://github.com/dart-backend/angel/
@@ -11,7 +11,7 @@ topics:
 
 resolution: workspace
 environment:
-  sdk: '>=3.13.0 <4.0.0'
+  sdk: '>=3.14.0 <4.0.0'
 dependencies:
   angel3_container: ^10.0.0
   angel3_framework: ^10.2.0

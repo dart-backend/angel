@@ -1,6 +1,5 @@
 import 'dart:async' show Stream, StreamController;
 import 'dart:js_interop';
-import 'dart:js_interop_unsafe';
 
 import 'package:web/web.dart';
 import 'package:path/path.dart' as p;
@@ -74,44 +73,29 @@ abstract class _BrowserRouterImpl<T> extends Router<T>
   Route on(String path, T handler, {Iterable<T> middleware = const []}) =>
       all(path, handler, middleware: middleware);
 
+  /// Routes the clicks of the page's links that have an `href`, and no
+  /// `download`, `target` or `rel="external"`, through this router, and marks
+  /// each link `dynamic`.
   void prepareAnchors() {
-    final anchors = window.document.querySelectorAll('a');
-
-    //.cast<HTMLAnchorElement>(); //:not([dynamic])');
+    final anchors = window.document.querySelectorAll('a:not([dynamic])');
     for (var i = 0; i < anchors.length; i++) {
-      var $a = anchors.item(i);
-      if ($a != null) {
-        if ($a.has('href') &&
-            $a.has('download') &&
-            $a.has('target') &&
-            $a.getProperty('rel'.toJS).dartify() != 'external') {
-          $a.addEventListener(
-            "click",
-            (event) {
-              event.preventDefault();
-              _goTo($a.getProperty('href'.toJS).dartify().toString());
-              /*
-                go($a
-                    .getProperty('href'.toJS)
-                    .dartify()
-                    .toString()
-                    .split('/')
-                    .where((str) => str.isNotEmpty));
-                    */
-            }.toJS,
-          );
-          /* With dart:html
-          $a.onClick.listen((e) {
-            e.preventDefault();
-            //_goTo($a.attributes['href']!);
-            //go($a.attributes['href'].split('/').where((str) => str.isNotEmpty));
-          });
-          */
-        }
+      final $a = anchors.item(i) as Element;
+      final href = $a.getAttribute('href');
+      if (href != null &&
+          !$a.hasAttribute('download') &&
+          !$a.hasAttribute('target') &&
+          $a.getAttribute('rel') != 'external') {
+        // A typed parameter, as a function converted with `toJS` may not
+        // take `dynamic`, which the web compilers reject.
+        $a.addEventListener(
+          'click',
+          (Event event) {
+            event.preventDefault();
+            _goTo(href);
+          }.toJS,
+        );
       }
-
-      $a?.setProperty('dynamic'.toJS, 'true'.toJS);
-      //$a.attributes['dynamic'] = 'true';
+      $a.setAttribute('dynamic', 'true');
     }
   }
 
@@ -177,8 +161,8 @@ class _HashRouter<T> extends _BrowserRouterImpl<T> {
   @override
   void _listen() {
     window.addEventListener(
-      'hash',
-      (e) {
+      'hashchange',
+      (Event e) {
         handleHash(e);
       }.toJS,
     );
@@ -222,7 +206,7 @@ class _PushStateRouter<T> extends _BrowserRouterImpl<T> {
       thisPath = route.path;
     }
     window.history.pushState(
-      {'path': route.path, 'params': {}}.toJSBox,
+      {'path': route.path}.jsify(),
       thisPath,
       relativeUri,
     );
@@ -231,9 +215,11 @@ class _PushStateRouter<T> extends _BrowserRouterImpl<T> {
     //}
   }
 
-  void handleState(Object? state) {
-    if (state is Map && state.containsKey('path')) {
-      var path = state['path'].toString();
+  /// Resolves the route of a history entry's [state], as [_goTo] saved it.
+  void handleState(JSAny? state) {
+    final data = state.dartify();
+    if (data is Map && data['path'] is String) {
+      final path = data['path'] as String;
       final resolved = resolveAbsolute(path).first;
 
       if (resolved.route != _current) {

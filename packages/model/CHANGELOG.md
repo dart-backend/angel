@@ -1,5 +1,11 @@
 # Change Log
 
+## 10.2.0
+
+### Changes in 10.2.0
+
+* **SDK:** Requires Dart 3.14 or later, where it required 3.13
+
 ## 10.1.0
 
 ### Deprecations in 10.1.0
