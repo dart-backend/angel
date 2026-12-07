@@ -8,6 +8,11 @@
 
 * **Docs:** The README tells how to install and use the package
 
+### Changes in 10.0.0
+
+* **SDK:** Requires Dart 3.14 or later, where it required 3.13
+* **Dependencies:** Depends on `build` 5.0.0 or later, where it depended on 4.0.0
+* **Dev dependencies:** `build_web_compilers` 4.10.0 or later, where it was 4.8.0
 
 ## 9.1.0
 

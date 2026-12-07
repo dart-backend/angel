@@ -5,6 +5,7 @@
 ### Changes in 10.1.1
 
 * **SDK:** Requires Dart 3.14 or later, where it required 3.13
+* **Dependencies:** Depends on `build` 5.0.0 or later, where it depended on 4.0.0
 
 ## 10.1.0
 
