@@ -60,6 +60,7 @@ They can broadly be categorized as follows:
    * auth_client & auth_server: Out-of-the-box support for OAuth2 authentication flows, as a client and as a server. The server follows OAuth 2.1 (PKCE by default, no implicit grant), with token introspection, revocation, dynamic client registration and mutual TLS.
    * oidc_server: An OpenID Connect Provider built on auth_server: ID tokens, a JWKS endpoint, discovery, UserInfo and logout.
    * auth_twitter: Authentication with Twitter OAuth 1.0a.
+   * auth_saml2: SAML 2.0 single sign-on, as a service provider, with Okta, Microsoft Entra ID, ADFS, Keycloak and other identity providers.
    * security: Security middleware: CSRF protection, signed cookies and rate limiting.
    * cors: Middleware to handle Cross-Origin Resource Sharing effortlessly.
 4. Frontend & Template Rendering

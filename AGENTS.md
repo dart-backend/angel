@@ -31,6 +31,7 @@ The framework is divided into several categories of packages:
 3. **Authentication & Security**:
    - `auth`: Core authentication abstractions and strategies.
    - `auth_client`, `auth_server`: OAuth2 authentication flows, as a client and as a server.
+   - `auth_saml2`: SAML 2.0 single sign-on as a service provider (`Saml2Strategy`), on `xml_crypto` for XML signatures. `ResponseValidator` makes the checks that `xml_crypto` leaves to its caller (which element is signed, by which key, with which algorithm): keep its tests of signature wrapping passing.
    - `security`: Security middleware: CSRF protection (`CsrfFilter`), signed cookies (`CookieSigner`) and rate limiting.
    - `cors`: Cross-Origin Resource Sharing handling.
 
