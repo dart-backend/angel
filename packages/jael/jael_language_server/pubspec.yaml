@@ -8,7 +8,7 @@ issue_tracker: https://github.com/dart-backend/angel/
 publish_to: none
 resolution: workspace
 environment:
-  sdk: '>=3.13.0 <4.0.0'
+  sdk: '>=3.14.0 <4.0.0'
 dependencies:
   args: ^2.4.0
 #  dart_language_server: ^0.1.16

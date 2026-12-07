@@ -7,7 +7,7 @@ issue_tracker: https://github.com/dart-backend/angel/issues
 
 resolution: workspace
 environment:
-  sdk: '>=3.13.0 <4.0.0'
+  sdk: '>=3.14.0 <4.0.0'
 dependencies:
   collection: ^1.17.0
   quiver: ^3.2.0
