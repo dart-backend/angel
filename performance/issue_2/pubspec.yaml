@@ -3,7 +3,7 @@ description: Compares Angel3, Shelf, Relic and plain dart:io on the apps of issu
 publish_to: none
 
 environment:
-  sdk: ^3.13.0
+  sdk: ^3.14.0
 
 dependencies:
   angel3_mock_request: ^10.0.0
