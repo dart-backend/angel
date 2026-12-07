@@ -1,13 +1,13 @@
 # Change Log
 
-## 10.2.1
+## 10.3.0
 
-### Changes in 10.2.1
+### Changes in 10.3.0
 
 * **SDK:** Requires Dart 3.14 or later, where it required 3.13
 * **Dev dependencies:** `build_web_compilers` 4.10.0 or later, where it was 4.8.0
 
-### Fixes in 10.2.1
+### Fixes in 10.3.0
 
 * **Browser:** An app that imports `package:angel3_route/browser.dart` compiles to JavaScript, where the web compilers failed with `Function converted via 'toJS' contains invalid types in its function signature` (in `prepareAnchors` and the hash router's `listen`)
 * **Hash routing:** The hash router listens for `hashchange`, so it resolves the route when the hash changes, where it listened for an event named `hash`, which browsers never fire, and resolved the route only once, when it started
@@ -58,7 +58,6 @@
 * **Bad input:** A parameter that cannot be read (malformed percent-encoding, a non-number for an `int`) makes the route not match, instead of throwing
 * **Cache:** The resolve cache holds at most `maxSize` results (default 1024), and its key includes the relative path, so results of other paths are not returned
 * **Docs:** The README tells how to install and use the package
-
 
 ## 9.1.0
 
