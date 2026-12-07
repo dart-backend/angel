@@ -9,16 +9,19 @@ void main() {
 
   setUp(() {
     clock = now;
-    store = MemorySaml2Store(clock: () => clock)
-      ..saveRequest('_request1', now.add(const Duration(minutes: 10)));
+    store = MemorySaml2Store(clock: () => clock);
   });
 
-  Future<Saml2Assertion> validate(String xml, [Saml2Options? options]) =>
-      ResponseValidator(
-        options ?? testOptions(),
-        store,
-        clock: () => clock,
-      ).validate(encode(xml));
+  /// Validates [xml] as posted by a browser that waits for [requestIds].
+  Future<Saml2Assertion> validate(
+    String xml, [
+    Saml2Options? options,
+    Set<String> requestIds = const {'_request1'},
+  ]) => ResponseValidator(
+    options ?? testOptions(),
+    store,
+    clock: () => clock,
+  ).validate(encode(xml), requestIds: requestIds);
 
   Matcher refusedWith(String reason) => throwsA(
     isA<Saml2Exception>().having((e) => e.message, 'message', contains(reason)),
@@ -245,6 +248,24 @@ void main() {
     });
   });
 
+  test('reads times without a time zone as UTC', () async {
+    // As some IdPs send them: the server's local time would move them.
+    final xml = sign(
+      responseXml().replaceAllMapped(
+        RegExp(r'(\d\d:\d\d:\d\d(?:\.\d+)?)Z"'),
+        (m) => '${m[1]}"',
+      ),
+      'Assertion',
+    );
+    expect(xml, isNot(contains('Z"')));
+    final a = await validate(xml);
+    expect(a.authnInstant, now);
+
+    clock = now.add(const Duration(minutes: 8));
+    store = MemorySaml2Store(clock: () => clock);
+    expect(validate(xml), refusedWith('expired'));
+  });
+
   test('reads a NameID with a comment in it whole', () async {
     // Canonicalization drops comments, so the signature covers
     // "admin@example.com.evil.test": a reader that stops at the comment
@@ -392,26 +413,24 @@ void main() {
       );
     });
 
-    test('that answers an unknown request', () {
+    test('that answers a request of another browser', () {
       expect(
         validate(sign(responseXml(inResponseTo: '_other'), 'Assertion')),
-        refusedWith('unknown request'),
+        refusedWith('no request of the browser'),
       );
     });
 
-    test('that answers an expired request', () {
-      clock = now.add(const Duration(minutes: 11));
-      final xml = sign(
-        responseXml(validFor: const Duration(minutes: 20)),
-        'Assertion',
+    test('posted by a browser that waits for no request', () {
+      expect(
+        validate(sign(responseXml(), 'Assertion'), null, const {}),
+        refusedWith('no request of the browser'),
       );
-      expect(validate(xml), refusedWith('unknown request'));
     });
 
     test('a second time', () async {
       final xml = sign(responseXml(), 'Assertion');
       await validate(xml);
-      expect(validate(xml), refusedWith('unknown request'));
+      expect(validate(xml), refusedWith('used before'));
     });
 
     test('a second time, IdP-initiated', () async {

@@ -44,10 +44,20 @@ void main() {
 
   tearDown(() => client.close());
 
-  /// Starts a login, and returns the IdP URL it redirects to.
+  /// The cookies that [rs] sets. They have no `Expires`, so its commas
+  /// only join them.
+  List<Cookie> setCookies(dynamic rs) {
+    final header = (rs.headers as Map<String, String>)['set-cookie'];
+    if (header == null) return [];
+    return header.split(',').map(Cookie.fromSetCookieValue).toList();
+  }
+
+  /// Starts a login, keeps its cookies as the browser does, and returns the
+  /// IdP URL it redirects to.
   Future<Uri> startLogin([String query = '']) async {
     final rs = await client.get(Uri.parse('/auth/saml$query'));
     expect(rs.statusCode, 302);
+    client.cookies.addAll(setCookies(rs));
     return Uri.parse(rs.headers['location']!);
   }
 
@@ -126,7 +136,58 @@ void main() {
     final xml = sign(responseXml(inResponseTo: id), 'Assertion');
     expect((await postResponse(xml)).statusCode, 200);
     expect((await postResponse(xml)).statusCode, 401);
-    expect(errors.single.message, contains('unknown request'));
+    expect(errors.single.message, contains('used before'));
+  });
+
+  test('keeps the request in a cookie of the browser', () async {
+    final id = requestOf(await startLogin()).getAttribute('ID')!;
+    final cookie = client.cookies.single;
+    expect(cookie.name, '__Host-saml2-$id');
+    expect(cookie.httpOnly, isTrue);
+    expect(cookie.secure, isTrue);
+    expect(cookie.sameSite, SameSite.none);
+    expect(cookie.path, '/');
+    expect(cookie.domain, isNull);
+    expect(cookie.maxAge, const Duration(minutes: 10).inSeconds);
+  });
+
+  test('keeps the requests of several logins at once', () async {
+    final first = requestOf(await startLogin()).getAttribute('ID')!;
+    final second = requestOf(await startLogin()).getAttribute('ID')!;
+    expect(client.cookies, hasLength(2));
+    for (final id in [second, first]) {
+      final rs = await postResponse(
+        sign(
+          responseXml(inResponseTo: id).replaceAll('_assertion1', '_a$id'),
+          'Assertion',
+        ),
+      );
+      expect(rs.statusCode, 200);
+    }
+    expect(errors, isEmpty);
+  });
+
+  test('forgets a request once it is answered', () async {
+    final id = requestOf(await startLogin()).getAttribute('ID')!;
+    final rs = await postResponse(
+      sign(responseXml(inResponseTo: id), 'Assertion'),
+    );
+    expect(rs.statusCode, 200);
+    final cleared = setCookies(rs).where((c) => c.name == '__Host-saml2-$id');
+    expect(cleared.single.maxAge, 0);
+  });
+
+  test('refuses a response posted from another browser', () async {
+    // The attacker starts a login, and posts the IdP's response to them from
+    // the victim's browser, which waits for no request: login CSRF.
+    final id = requestOf(await startLogin()).getAttribute('ID')!;
+    client.cookies.clear();
+    final rs = await postResponse(
+      sign(responseXml(inResponseTo: id), 'Assertion'),
+    );
+    expect(rs.statusCode, 401);
+    expect(verified, isEmpty);
+    expect(errors.single.message, contains('no request of the browser'));
   });
 
   test('serves the SP metadata', () async {

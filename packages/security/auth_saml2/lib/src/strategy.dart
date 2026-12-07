@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Cookie, SameSite;
 
 import 'package:angel3_auth/angel3_auth.dart';
 import 'package:angel3_framework/angel3_framework.dart';
@@ -96,15 +97,21 @@ class Saml2Strategy<User> extends AuthStrategy<User> {
     }
 
     final relayState = safeRelayState(req.queryParameters['RelayState']);
-    await res.redirect(await loginUrl(relayState: relayState));
+    await res.redirect(loginUrl(res, relayState: relayState));
     return null;
   }
 
-  /// The IdP's sign-in URL with a new request, which is remembered for
-  /// [Saml2Options.requestLifetime].
-  Future<Uri> loginUrl({String? relayState}) async {
+  /// The IdP's sign-in URL with a new request.
+  ///
+  /// The request is kept in a cookie of the browser, set on [res], for
+  /// [Saml2Options.requestLifetime]: the IdP's response is accepted only from
+  /// the browser that started the login, and nothing is stored on the server.
+  Uri loginUrl(ResponseContext res, {String? relayState}) {
     final request = AuthnRequest(options, issueInstant: _now());
-    await store.saveRequest(request.id, _now().add(options.requestLifetime));
+    res.cookies.add(
+      _requestCookie(request.id, '1')
+        ..maxAge = options.requestLifetime.inSeconds,
+    );
     return request.redirectUrl(relayState: safeRelayState(relayState));
   }
 
@@ -114,7 +121,15 @@ class Saml2Strategy<User> extends AuthStrategy<User> {
     ResponseContext res,
   ) async {
     try {
-      final assertion = await _validator.validate(samlResponse);
+      final assertion = await _validator.validate(
+        samlResponse,
+        requestIds: _requestIds(req),
+      );
+      final inResponseTo = assertion.inResponseTo;
+      if (inResponseTo != null) {
+        // Answered: the browser no longer waits for it.
+        res.cookies.add(_requestCookie(inResponseTo, '')..maxAge = 0);
+      }
       final relayState = safeRelayState(req.bodyAsMap['RelayState']);
       return await verifier(assertion.withRelayState(relayState), req, res);
     } on Saml2Exception catch (e) {
@@ -123,6 +138,36 @@ class Saml2Strategy<User> extends AuthStrategy<User> {
       return null;
     }
   }
+
+  /// The prefix of the names of the cookies that keep the requests. Over
+  /// HTTPS, `__Host-` stops another site of the domain, as a subdomain, from
+  /// setting one, which would let it post its own response again.
+  String get _cookiePrefix => _secure ? '__Host-saml2-' : 'saml2-';
+
+  bool get _secure => options.acsUrl.scheme == 'https';
+
+  /// The cookie of the request [id]. It is sent with the IdP's `POST`, which
+  /// comes from another site: over HTTPS it is `SameSite=None`, which
+  /// browsers allow only on secure cookies. Over HTTP, as in development, it
+  /// has no `SameSite`, which browsers treat as `Lax`.
+  Cookie _requestCookie(String id, String value) {
+    final cookie = Cookie('$_cookiePrefix$id', value)
+      ..httpOnly = true
+      ..path = '/';
+    if (_secure) {
+      cookie
+        ..secure = true
+        ..sameSite = SameSite.none;
+    }
+    return cookie;
+  }
+
+  /// The requests that the browser of [req] waits for, from its cookies.
+  Set<String> _requestIds(RequestContext req) => {
+    for (final cookie in req.cookies)
+      if (cookie.name.startsWith(_cookiePrefix))
+        cookie.name.substring(_cookiePrefix.length),
+  };
 
   /// Serves [Saml2Options.spMetadata].
   FutureOr<bool> metadataHandler(RequestContext req, ResponseContext res) {

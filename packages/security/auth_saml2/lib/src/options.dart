@@ -42,7 +42,8 @@ class Saml2Options {
   /// How far the clocks of this server and the IdP's may differ.
   final Duration clockSkew;
 
-  /// How long a request waits for its response.
+  /// How long a request waits for its response: the lifetime of the cookie
+  /// that keeps it in the browser that started the login.
   final Duration requestLifetime;
 
   /// The signature algorithms accepted, by URI.
