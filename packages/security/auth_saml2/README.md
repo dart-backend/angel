@@ -112,9 +112,9 @@ A response is accepted only if:
 
 ## Tested with
 
-* Keycloak 26.4, signing both the response and the assertion with RSA-SHA256: a real response is a test fixture. Logins were also run end to end in Chrome, with the ACS URL on HTTPS and Keycloak on another site: Chrome sent the `__Host-` cookie with Keycloak's `POST`, a response posted again was refused, and so was a response posted by a browser that did not start its login
+* Keycloak 26.4, signing both the response and the assertion with RSA-SHA256: a real response is a test fixture. Logins were also run end to end in Chrome and Firefox, with the ACS URL on HTTPS and Keycloak on another site: both browsers sent the `__Host-` cookie with Keycloak's `POST`, a response posted again was refused, and so was a response posted by a browser that did not start its login
 
-* SimpleSAMLphp 1.19, signing both the response and the assertion with RSA-SHA256: a real response is a test fixture, and the same logins were run end to end in Chrome. It sends a transient name ID, whatever `nameIdFormat` asks for, and the user's email as the `email` attribute: read the user from an attribute, as the example does, rather than from `nameId`
+* SimpleSAMLphp 1.19, signing both the response and the assertion with RSA-SHA256: a real response is a test fixture, and the same logins were run end to end in Chrome and Firefox. It sends a transient name ID, whatever `nameIdFormat` asks for, and the user's email as the `email` attribute: read the user from an attribute, as the example does, rather than from `nameId`
 
 Other IdPs, such as Okta, Microsoft Entra ID and ADFS, have not been tried yet.
 
