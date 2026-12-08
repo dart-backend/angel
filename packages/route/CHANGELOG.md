@@ -16,7 +16,7 @@
 * **Push state:** The back and forward buttons resolve the route of the history entry, which the push state router saves as a JavaScript object, where it saved a boxed Dart object, which `handleState` did not read, so it resolved no route. `handleState` takes the entry's state as a `JSAny?`
 * **Listening:** `BrowserRouter(listen: true)` starts listening, where it threw `Bad state: The router is already listening for page changes`, as it called `listen` twice
 * **Push state:** A page without a `<base href>` throws the `StateError` that says so, where it threw a null check error
-* **Push state:** Going back to a history entry whose path has no route resolves nothing, where it threw `Bad state: No element`
+* **Push state:** Going to a path without a route, as a link's, or back to a history entry whose path has no route, changes the location and resolves nothing, as with the hash router, where it threw `Bad state: No element`
 * **Parameters:** Going to the same route with other parameters, as from `/user/1` to `/user/2`, fires `onResolve` and `onRoute`, where the routers ignored it. The push state router saves the path in the history entry, where it saved the route's, as `/user/:id`, so going back restores the entry's parameters
 * **Example:** The push state example's `<base href>` is `/push_state/`, so its page loads its script from `push_state/`, where it looked for it at the root of the site
 

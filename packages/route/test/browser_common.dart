@@ -29,13 +29,14 @@ class Links {
   late final HTMLAnchorElement newTab = _add('/a')..target = '_blank';
   late final HTMLAnchorElement download = _add('/a')
     ..setAttribute('download', '');
+  late final HTMLAnchorElement missing = _add('/missing');
 
   /// Whether a router took a click: the page stops every click after the
   /// links' own listeners, so that no link leaves the test's page.
   bool? _routed;
 
   Links() {
-    for (final link in [routed, external, newTab, download]) {
+    for (final link in [routed, external, newTab, download, missing]) {
       link.textContent = 'a link to ${link.getAttribute('href')}';
     }
     document.addEventListener(

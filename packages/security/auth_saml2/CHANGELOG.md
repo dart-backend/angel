@@ -12,5 +12,5 @@
 * **Store:** `Saml2Store` remembers the used assertions until they expire; `MemorySaml2Store` keeps them in memory, for one server. When it holds `maxEntries` (100000) that have not expired, it refuses new logins rather than forget one, and it drops the expired ones in order of expiry
 * **Times:** A time without a time zone, as some IdPs send, is read as UTC, not as the server's local time
 * **Signatures:** A signed assertion in a signed response is checked on a copy of the assertion alone, with the namespaces it inherits declared on it, which canonicalizes as in the response. `xml_crypto` takes the namespaces above a `<SignedInfo>`, which a canonicalization with an `<InclusiveNamespaces PrefixList>` adds, from the first `<SignedInfo>` of the document, the response's, so it refused a valid assertion signature whose prefix list names a prefix declared within the response but not on it
-* **Interoperability:** Tested with a real response of Keycloak 26.4, which signs the response and the assertion, kept as a test fixture
+* **Interoperability:** Tested with real responses of Keycloak 26.4 and SimpleSAMLphp 1.19, which sign the response and the assertion, kept as test fixtures
 * **Relay state:** A `RelayState` that is a path on the site is passed to the IdP and back, in `Saml2Assertion.relayState`; any other is dropped

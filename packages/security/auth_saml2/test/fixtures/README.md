@@ -16,3 +16,10 @@ run locally in Podman for the test (realm `saml-test`, user `alice`, a SAML
 client for `https://sp.example.com/saml` that signs the response and the
 assertion with RSA-SHA256). The response answers an `AuthnRequest` of this
 package. Its realm and key no longer exist.
+
+`simplesamlphp_metadata.xml` and `simplesamlphp_response.xml` come from
+SimpleSAMLphp 1.19.9, the `kenchan0130/simplesamlphp` image run locally in
+Podman for the test, as it comes (user `user1`, an SP of
+`https://localhost:8443/saml`). Its signing key is the image's, public, and its
+certificate expired in 2020. The response answers an `AuthnRequest` of this
+package.

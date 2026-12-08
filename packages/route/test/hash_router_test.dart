@@ -82,6 +82,13 @@ void main() {
     expect(window.location.hash, '#/b/a');
   });
 
+  test('goes to a link without a route, and resolves nothing', () async {
+    expect(links.click(links.missing), isTrue);
+    await settle();
+    expect(window.location.hash, '#/missing');
+    expect(resolved, isEmpty);
+  });
+
   test('leaves the links that the browser should follow', () {
     for (final link in [links.external, links.newTab, links.download]) {
       expect(links.click(link), isFalse, reason: link.textContent);

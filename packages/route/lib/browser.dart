@@ -174,29 +174,25 @@ class _PushStateRouter<T> extends _BrowserRouterImpl<T> {
     if (listen) this.listen();
   }
 
+  /// Goes to [uri], and resolves its route. A path without a route, as a
+  /// link's, still changes the location, as with the hash router, and
+  /// resolves nothing.
   @override
   void _goTo(String uri) {
-    final resolved = resolveAbsolute(uri).first;
     var relativeUri = uri;
-
     if (_basePath.isNotEmpty) {
       relativeUri = p.join(_basePath, uri.replaceAll(_straySlashes, ''));
     }
 
-    //if (resolved == null) {
-    //  _onResolve.add(null);
-    //  _onRoute.add(_current = null);
-    //} else {
-    final route = resolved.route;
-    var thisPath = route.name ?? '';
-    if (thisPath.isEmpty) {
-      thisPath = route.path;
-    }
+    final route = resolveAbsolute(uri).firstOrNull?.route;
+    final name = route?.name ?? '';
     // The path, not the route's, so that going back restores its parameters.
-    window.history.pushState({'path': uri}.jsify(), thisPath, relativeUri);
-    _onResolve.add(resolved);
-    _onRoute.add(_current = route);
-    //}
+    window.history.pushState(
+      {'path': uri}.jsify(),
+      name.isNotEmpty ? name : (route?.path ?? uri),
+      relativeUri,
+    );
+    _resolve(uri);
   }
 
   /// Resolves the route of a history entry's [state], as [_goTo] saved it.
