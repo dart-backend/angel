@@ -62,13 +62,21 @@ class SignatureChecker {
 
     _checkSignedInfo(signature, id, name);
 
+    // xml_crypto takes the namespaces above a <SignedInfo>, for a PrefixList,
+    // from the first <SignedInfo> of the document, which is the response's
+    // when it is signed too: check an inner element on a copy of it alone,
+    // where its <SignedInfo> is the first.
+    final source = element == document.rootElement
+        ? text
+        : _standalone(element);
+
     Object? lastError;
     for (final certificate in certificates) {
       try {
         final signed = SignedXml()
           ..keyInfoProvider = _TrustedKey(certificate)
           ..loadSignature(signature);
-        if (signed.checkSignature(text)) return true;
+        if (signed.checkSignature(source)) return true;
       } on Object catch (e) {
         // A key of another type, or a malformed signature value.
         lastError = e;
@@ -144,6 +152,32 @@ class SignatureChecker {
       }
     }
   }
+}
+
+/// [element] alone, as XML, with the namespaces it inherits declared on it.
+///
+/// Its exclusive canonicalization, and so its signature, is the same as in
+/// its document: a declaration is rendered only where it is used, or named by
+/// a PrefixList, whether it is inherited or on the element.
+String _standalone(XmlElement element) {
+  final declared = <String, String>{};
+  for (XmlNode? node = element; node is XmlElement; node = node.parent) {
+    for (final attribute in node.attributes) {
+      final name = attribute.name;
+      final prefix = name.prefix == 'xmlns'
+          ? name.local
+          : (name.qualified == 'xmlns' ? '' : null);
+      if (prefix != null) declared.putIfAbsent(prefix, () => attribute.value);
+    }
+  }
+  final copy = element.copy();
+  for (final MapEntry(key: prefix, value: uri) in declared.entries) {
+    final qualified = prefix.isEmpty ? 'xmlns' : 'xmlns:$prefix';
+    if (copy.getAttributeNode(qualified) == null) {
+      copy.attributes.add(XmlAttribute(XmlName(qualified), uri));
+    }
+  }
+  return copy.toXmlString();
 }
 
 /// Gives `xml_crypto` one trusted certificate, whatever the signature's

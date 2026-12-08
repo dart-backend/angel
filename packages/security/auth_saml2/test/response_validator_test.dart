@@ -248,6 +248,66 @@ void main() {
     });
   });
 
+  group('accepts a SignedInfo canonicalized with a PrefixList', () {
+    const samlNs = 'xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion"';
+
+    /// The response, with the assertion namespace declared on the
+    /// `<Assertion>` and the response's `<Issuer>`, not on the `<Response>`:
+    /// the PrefixList's prefix is then declared only above the assertion's
+    /// signature, not above the response's.
+    String scopedXml() => responseXml()
+        .replaceFirst(' $samlNs', '')
+        .replaceFirst('<saml:Issuer>', '<saml:Issuer $samlNs>')
+        .replaceFirst('<saml:Assertion ', '<saml:Assertion $samlNs ');
+
+    test('on the assertion', () async {
+      final xml = sign(scopedXml(), 'Assertion', prefixList: 'saml');
+      expect(xml, contains('PrefixList="saml"'));
+      final options = testOptions(wantAssertionsSigned: true);
+      expect((await validate(xml, options)).nameId, 'alice@example.com');
+    });
+
+    test('on the assertion, in a signed response', () async {
+      // As IdPs do: the assertion is signed first, then the response.
+      final xml = sign(
+        sign(scopedXml(), 'Assertion', prefixList: 'saml'),
+        'Response',
+        prefixList: 'samlp',
+      );
+      final options = testOptions(
+        wantAssertionsSigned: true,
+        wantResponseSigned: true,
+      );
+      expect((await validate(xml, options)).nameId, 'alice@example.com');
+    });
+
+    test('that names a prefix the assertion inherits', () async {
+      // samlp is declared on the <Response> only, and not used in the
+      // assertion: the PrefixList alone puts it in the canonical form.
+      final xml = sign(
+        sign(scopedXml(), 'Assertion', prefixList: 'samlp saml'),
+        'Response',
+      );
+      expect(xml, contains('PrefixList="samlp saml"'));
+      final options = testOptions(
+        wantAssertionsSigned: true,
+        wantResponseSigned: true,
+      );
+      expect((await validate(xml, options)).nameId, 'alice@example.com');
+    });
+
+    test('and refuses it changed', () {
+      final xml = sign(
+        sign(scopedXml(), 'Assertion', prefixList: 'samlp saml'),
+        'Response',
+      ).replaceFirst('alice@example.com</saml:NameID>', 'admin</saml:NameID>');
+      expect(
+        validate(xml, testOptions(wantAssertionsSigned: true)),
+        refusedWith('not valid'),
+      );
+    });
+  });
+
   test('reads times without a time zone as UTC', () async {
     // As some IdPs send them: the server's local time would move them.
     final xml = sign(
