@@ -105,7 +105,9 @@ See [the tests](test/) for good examples.
 
 ## In the Browser
 
-Supports both hashed routes and pushState. The `BrowserRouter` interface exposes a `Stream<RoutingResult> onRoute`, which can be listened to for changes. It will fire `"NULL"` whenever no route is matched.
+Supports both hashed routes and pushState. The `BrowserRouter` interface exposes `onResolve`, a `Stream<RoutingResult>`, and `onRoute`, a `Stream<Route>`, which can be listened to for changes. They fire nothing when no route matches the location, and `currentRoute` is then `null`.
+
+The browser tests run in Chrome: `dart test -p chrome`.
 
 `angel3_route` will also automatically intercept `<a>` elements and redirect them to your routes.
 

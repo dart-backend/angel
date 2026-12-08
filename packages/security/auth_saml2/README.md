@@ -112,7 +112,7 @@ A response is accepted only if:
 
 ## Tested with
 
-* Keycloak 26.4, signing both the response and the assertion with RSA-SHA256: a real response is a test fixture
+* Keycloak 26.4, signing both the response and the assertion with RSA-SHA256: a real response is a test fixture. Logins were also run end to end in Chrome, with the ACS URL on HTTPS and Keycloak on another site: Chrome sent the `__Host-` cookie with Keycloak's `POST`, a response posted again was refused, and so was a response posted by a browser that did not start its login
 
 Other IdPs, such as Okta, Microsoft Entra ID and ADFS, have not been tried yet.
 

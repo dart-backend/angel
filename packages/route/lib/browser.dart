@@ -61,9 +61,20 @@ abstract class _BrowserRouterImpl<T> extends Router<T>
   @override
   Stream<Route<T?>> get onRoute => _onRoute.stream;
 
-  _BrowserRouterImpl({bool listen = false}) : super() {
-    if (listen != false) this.listen();
+  // Each router listens, when asked to, once it is ready.
+  _BrowserRouterImpl() : super() {
     prepareAnchors();
+  }
+
+  /// Resolves [path], and fires its route, if it has one.
+  void _resolve(String path) {
+    final resolved = resolveAbsolute(path).firstOrNull;
+    if (resolved == null) {
+      _current = null;
+    } else {
+      _onResolve.add(resolved);
+      _onRoute.add(_current = resolved.route);
+    }
   }
 
   @override
@@ -116,7 +127,7 @@ class EventCallback {
 }
 
 class _HashRouter<T> extends _BrowserRouterImpl<T> {
-  _HashRouter({required bool listen}) : super(listen: listen) {
+  _HashRouter({required bool listen}) : super() {
     if (listen) {
       this.listen();
     }
@@ -127,36 +138,11 @@ class _HashRouter<T> extends _BrowserRouterImpl<T> {
     window.location.hash = '#$uri';
   }
 
-  void handleHash([_]) {
-    final path = window.location.hash.replaceAll(_hash, '');
-    var allResolved = resolveAbsolute(path);
+  /// Resolves the route of the location's hash. The hash changed, so it
+  /// fires even on the same route, whose parameters may have changed.
+  void handleHash([_]) => _resolve(window.location.hash.replaceAll(_hash, ''));
 
-    if (allResolved.isEmpty) {
-      // TODO: Need fixing
-      //_onResolve.add(null);
-      //_onRoute.add(_current = null);
-      _current = null;
-    } else {
-      var resolved = allResolved.first;
-      if (resolved.route != _current) {
-        _onResolve.add(resolved);
-        _onRoute.add(_current = resolved.route);
-      }
-    }
-  }
-
-  void handlePath(String path) {
-    final resolved = resolveAbsolute(path).first;
-
-    //if (resolved == null) {
-    //  _onResolve.add(null);
-    //  _onRoute.add(_current = null);
-    //} else
-    if (resolved.route != _current) {
-      _onResolve.add(resolved);
-      _onRoute.add(_current = resolved.route);
-    }
-  }
+  void handlePath(String path) => _resolve(path);
 
   @override
   void _listen() {
@@ -175,10 +161,11 @@ class _HashRouter<T> extends _BrowserRouterImpl<T> {
 class _PushStateRouter<T> extends _BrowserRouterImpl<T> {
   late String _basePath;
 
-  _PushStateRouter({required bool listen}) : super(listen: listen) {
-    var $base = window.document.querySelector('base[href]') as HTMLBaseElement;
+  _PushStateRouter({required bool listen}) : super() {
+    final $base =
+        window.document.querySelector('base[href]') as HTMLBaseElement?;
 
-    if ($base.href.isNotEmpty != true) {
+    if ($base == null || $base.href.isEmpty) {
       throw StateError(
         'You must have a <base href="<base-url-here>"> element present in your document to run the push state router.',
       );
@@ -205,11 +192,8 @@ class _PushStateRouter<T> extends _BrowserRouterImpl<T> {
     if (thisPath.isEmpty) {
       thisPath = route.path;
     }
-    window.history.pushState(
-      {'path': route.path}.jsify(),
-      thisPath,
-      relativeUri,
-    );
+    // The path, not the route's, so that going back restores its parameters.
+    window.history.pushState({'path': uri}.jsify(), thisPath, relativeUri);
     _onResolve.add(resolved);
     _onRoute.add(_current = route);
     //}
@@ -218,22 +202,10 @@ class _PushStateRouter<T> extends _BrowserRouterImpl<T> {
   /// Resolves the route of a history entry's [state], as [_goTo] saved it.
   void handleState(JSAny? state) {
     final data = state.dartify();
-    if (data is Map && data['path'] is String) {
-      final path = data['path'] as String;
-      final resolved = resolveAbsolute(path).first;
-
-      if (resolved.route != _current) {
-        //properties.addAll(state['properties'] ?? {});
-        _onResolve.add(resolved);
-        _onRoute.add(_current = resolved.route);
-      } else {
-        //_onResolve.add(null);
-        //_onRoute.add(_current = null);
-        _current = null;
-      }
+    final path = data is Map ? data['path'] : null;
+    if (path is String) {
+      _resolve(path);
     } else {
-      //_onResolve.add(null);
-      //_onRoute.add(_current = null);
       _current = null;
     }
   }

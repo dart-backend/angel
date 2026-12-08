@@ -1,0 +1,4 @@
+# The browser tests run each file in an iframe of one tab, and the iframes
+# share the tab's history: run one file at a time, so that one's history.back()
+# goes back in its own history.
+concurrency: 1
