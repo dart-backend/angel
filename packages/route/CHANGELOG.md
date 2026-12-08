@@ -6,6 +6,7 @@
 
 * **SDK:** Requires Dart 3.14 or later, where it required 3.13
 * **Dev dependencies:** `build_web_compilers` 4.10.0 or later, where it was 4.8.0
+* **Tests:** The hash and push state routers are tested in Chrome (`dart test -p chrome`). `server_test.dart` runs on the VM only, and the test files run one at a time, as the browser tests share the tab's history
 
 ### Fixes in 10.3.0
 
@@ -13,6 +14,10 @@
 * **Hash routing:** The hash router listens for `hashchange`, so it resolves the route when the hash changes, where it listened for an event named `hash`, which browsers never fire, and resolved the route only once, when it started
 * **Links:** `prepareAnchors` routes the clicks of the links that have an `href` attribute, and no `download` or `target` attribute or `rel="external"`, and goes to their `href` as written, as `/a`. It took over every link that was not `rel="external"`, by checking the JavaScript properties of the link, which every link has, in place of its attributes, and went to the link's absolute URL, which the router did not resolve. A link is prepared once, and marked with a `dynamic` attribute
 * **Push state:** The back and forward buttons resolve the route of the history entry, which the push state router saves as a JavaScript object, where it saved a boxed Dart object, which `handleState` did not read, so it resolved no route. `handleState` takes the entry's state as a `JSAny?`
+* **Listening:** `BrowserRouter(listen: true)` starts listening, where it threw `Bad state: The router is already listening for page changes`, as it called `listen` twice
+* **Push state:** A page without a `<base href>` throws the `StateError` that says so, where it threw a null check error
+* **Push state:** Going to a path without a route, as a link's, or back to a history entry whose path has no route, changes the location and resolves nothing, as with the hash router, where it threw `Bad state: No element`
+* **Parameters:** Going to the same route with other parameters, as from `/user/1` to `/user/2`, fires `onResolve` and `onRoute`, where the routers ignored it. The push state router saves the path in the history entry, where it saved the route's, as `/user/:id`, so going back restores the entry's parameters
 * **Example:** The push state example's `<base href>` is `/push_state/`, so its page loads its script from `push_state/`, where it looked for it at the root of the site
 
 ## 10.2.0

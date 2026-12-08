@@ -9,16 +9,19 @@ void main() {
 
   setUp(() {
     clock = now;
-    store = MemorySaml2Store(clock: () => clock)
-      ..saveRequest('_request1', now.add(const Duration(minutes: 10)));
+    store = MemorySaml2Store(clock: () => clock);
   });
 
-  Future<Saml2Assertion> validate(String xml, [Saml2Options? options]) =>
-      ResponseValidator(
-        options ?? testOptions(),
-        store,
-        clock: () => clock,
-      ).validate(encode(xml));
+  /// Validates [xml] as posted by a browser that waits for [requestIds].
+  Future<Saml2Assertion> validate(
+    String xml, [
+    Saml2Options? options,
+    Set<String> requestIds = const {'_request1'},
+  ]) => ResponseValidator(
+    options ?? testOptions(),
+    store,
+    clock: () => clock,
+  ).validate(encode(xml), requestIds: requestIds);
 
   Matcher refusedWith(String reason) => throwsA(
     isA<Saml2Exception>().having((e) => e.message, 'message', contains(reason)),
@@ -115,7 +118,25 @@ void main() {
     test('by another key', () {
       expect(
         validate(sign(responseXml(), 'Assertion', key: 'attacker.key')),
-        refusedWith('not valid'),
+        refusedWith("not valid with the IdP's certificate."),
+      );
+    });
+
+    test('by another key, naming what failed with each certificate', () {
+      final options = testOptions(
+        certificates: [fixture('idp_ec.crt'), fixture('attacker.crt')],
+      );
+      expect(
+        validate(sign(responseXml(), 'Assertion'), options),
+        throwsA(
+          isA<Saml2Exception>()
+              .having((e) => e.message, 'message', contains('certificate 1: '))
+              .having(
+                (e) => e.message,
+                'message',
+                isNot(contains('certificate 2')),
+              ),
+        ),
       );
     });
 
@@ -124,7 +145,7 @@ void main() {
         'alice@example.com</saml:NameID>',
         'bob@example.com</saml:NameID>',
       );
-      expect(validate(xml), refusedWith('not valid'));
+      expect(validate(xml), refusedWith('changed after it was signed'));
     });
 
     test('with SHA-1, by default', () {
@@ -243,6 +264,84 @@ void main() {
       );
       expect(validate(xml), refusedWith('Several elements have the ID'));
     });
+  });
+
+  group('accepts a SignedInfo canonicalized with a PrefixList', () {
+    const samlNs = 'xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion"';
+
+    /// The response, with the assertion namespace declared on the
+    /// `<Assertion>` and the response's `<Issuer>`, not on the `<Response>`:
+    /// the PrefixList's prefix is then declared only above the assertion's
+    /// signature, not above the response's.
+    String scopedXml() => responseXml()
+        .replaceFirst(' $samlNs', '')
+        .replaceFirst('<saml:Issuer>', '<saml:Issuer $samlNs>')
+        .replaceFirst('<saml:Assertion ', '<saml:Assertion $samlNs ');
+
+    test('on the assertion', () async {
+      final xml = sign(scopedXml(), 'Assertion', prefixList: 'saml');
+      expect(xml, contains('PrefixList="saml"'));
+      final options = testOptions(wantAssertionsSigned: true);
+      expect((await validate(xml, options)).nameId, 'alice@example.com');
+    });
+
+    test('on the assertion, in a signed response', () async {
+      // As IdPs do: the assertion is signed first, then the response.
+      final xml = sign(
+        sign(scopedXml(), 'Assertion', prefixList: 'saml'),
+        'Response',
+        prefixList: 'samlp',
+      );
+      final options = testOptions(
+        wantAssertionsSigned: true,
+        wantResponseSigned: true,
+      );
+      expect((await validate(xml, options)).nameId, 'alice@example.com');
+    });
+
+    test('that names a prefix the assertion inherits', () async {
+      // samlp is declared on the <Response> only, and not used in the
+      // assertion: the PrefixList alone puts it in the canonical form.
+      final xml = sign(
+        sign(scopedXml(), 'Assertion', prefixList: 'samlp saml'),
+        'Response',
+      );
+      expect(xml, contains('PrefixList="samlp saml"'));
+      final options = testOptions(
+        wantAssertionsSigned: true,
+        wantResponseSigned: true,
+      );
+      expect((await validate(xml, options)).nameId, 'alice@example.com');
+    });
+
+    test('and refuses it changed', () {
+      final xml = sign(
+        sign(scopedXml(), 'Assertion', prefixList: 'samlp saml'),
+        'Response',
+      ).replaceFirst('alice@example.com</saml:NameID>', 'admin</saml:NameID>');
+      expect(
+        validate(xml, testOptions(wantAssertionsSigned: true)),
+        refusedWith('not valid'),
+      );
+    });
+  });
+
+  test('reads times without a time zone as UTC', () async {
+    // As some IdPs send them: the server's local time would move them.
+    final xml = sign(
+      responseXml().replaceAllMapped(
+        RegExp(r'(\d\d:\d\d:\d\d(?:\.\d+)?)Z"'),
+        (m) => '${m[1]}"',
+      ),
+      'Assertion',
+    );
+    expect(xml, isNot(contains('Z"')));
+    final a = await validate(xml);
+    expect(a.authnInstant, now);
+
+    clock = now.add(const Duration(minutes: 8));
+    store = MemorySaml2Store(clock: () => clock);
+    expect(validate(xml), refusedWith('expired'));
   });
 
   test('reads a NameID with a comment in it whole', () async {
@@ -392,26 +491,24 @@ void main() {
       );
     });
 
-    test('that answers an unknown request', () {
+    test('that answers a request of another browser', () {
       expect(
         validate(sign(responseXml(inResponseTo: '_other'), 'Assertion')),
-        refusedWith('unknown request'),
+        refusedWith('no request of the browser'),
       );
     });
 
-    test('that answers an expired request', () {
-      clock = now.add(const Duration(minutes: 11));
-      final xml = sign(
-        responseXml(validFor: const Duration(minutes: 20)),
-        'Assertion',
+    test('posted by a browser that waits for no request', () {
+      expect(
+        validate(sign(responseXml(), 'Assertion'), null, const {}),
+        refusedWith('no request of the browser'),
       );
-      expect(validate(xml), refusedWith('unknown request'));
     });
 
     test('a second time', () async {
       final xml = sign(responseXml(), 'Assertion');
       await validate(xml);
-      expect(validate(xml), refusedWith('unknown request'));
+      expect(validate(xml), refusedWith('used before'));
     });
 
     test('a second time, IdP-initiated', () async {

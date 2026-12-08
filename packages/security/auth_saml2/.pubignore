@@ -1,0 +1,3 @@
+# The test keys: pub refuses to publish private keys. The tests that sign
+# responses need them, so they run from the repository only.
+test/fixtures/*.key

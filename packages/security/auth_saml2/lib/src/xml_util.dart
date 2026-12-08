@@ -49,11 +49,17 @@ String? attributeOf(XmlElement element, String name) =>
 
 /// Parses an `xs:dateTime` attribute of [element], or returns `null` if it is
 /// absent.
+///
+/// SAML's times are UTC. One without a time zone, as some IdPs send, is read
+/// as UTC too, not as the server's local time, which would move it by the
+/// server's offset from UTC.
 DateTime? dateTimeOf(XmlElement element, String name) {
   final value = element.getAttribute(name);
   if (value == null) return null;
+  final trimmed = value.trim();
   try {
-    return DateTime.parse(value.trim()).toUtc();
+    return DateTime.parse(_timeZone.hasMatch(trimmed) ? trimmed : '${trimmed}Z')
+        .toUtc();
   } on FormatException {
     throw Saml2Exception('$name="$value" is not a date and time.');
   }
@@ -75,3 +81,6 @@ String certificateToPem(String certificate) {
   return '-----BEGIN CERTIFICATE-----\n${lines.join('\n')}\n'
       '-----END CERTIFICATE-----\n';
 }
+
+/// The time zone at the end of a date and time: `Z`, or an offset.
+final _timeZone = RegExp(r'(Z|[+-]\d\d(:?\d\d)?)$', caseSensitive: false);

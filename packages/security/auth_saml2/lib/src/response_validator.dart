@@ -24,8 +24,8 @@ import 'xml_util.dart';
 ///   every signature in it is valid;
 /// * its `Destination`, if any, is [Saml2Options.acsUrl], and its `Issuer`
 ///   and the assertion's are the IdP's entity ID;
-/// * it answers a request that is waiting, once, or IdP-initiated logins are
-///   allowed;
+/// * it answers a request that the browser posting it started, one of the
+///   `requestIds` given to [validate], or IdP-initiated logins are allowed;
 /// * a bearer `<SubjectConfirmation>` names [Saml2Options.acsUrl] as its
 ///   `Recipient` and the same request, and has not expired;
 /// * its `<Conditions>` are met, with an `<AudienceRestriction>` that names
@@ -47,8 +47,16 @@ class ResponseValidator {
 
   /// Checks [samlResponse], the base64 `SAMLResponse` of the IdP's form.
   ///
+  /// [requestIds] are the requests that the browser posting the response is
+  /// waiting for, as `Saml2Strategy` keeps them in its cookies: the response
+  /// must answer one of them, so that a response cannot be posted from
+  /// another browser, as to sign its user in to the attacker's account.
+  ///
   /// Throws a [Saml2Exception] that says why a response is refused.
-  Future<Saml2Assertion> validate(String samlResponse) async {
+  Future<Saml2Assertion> validate(
+    String samlResponse, {
+    Set<String> requestIds = const {},
+  }) async {
     if (samlResponse.length > options.maxResponseLength) {
       throw Saml2Exception('The response is too long.');
     }
@@ -133,8 +141,10 @@ class ResponseValidator {
       if (!options.allowIdpInitiated) {
         throw Saml2Exception('The response answers no request.');
       }
-    } else if (!await store.consumeRequest(inResponseTo)) {
-      throw Saml2Exception('The response answers an unknown request.');
+    } else if (!requestIds.contains(inResponseTo)) {
+      throw Saml2Exception(
+        'The response answers no request of the browser that posted it.',
+      );
     }
 
     final expires = conditionsUntil == null

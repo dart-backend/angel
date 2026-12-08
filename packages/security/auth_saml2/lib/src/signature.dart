@@ -62,21 +62,44 @@ class SignatureChecker {
 
     _checkSignedInfo(signature, id, name);
 
-    Object? lastError;
-    for (final certificate in certificates) {
+    // xml_crypto takes the namespaces above a <SignedInfo>, for a PrefixList,
+    // from the first <SignedInfo> of the document, which is the response's
+    // when it is signed too: check an inner element on a copy of it alone,
+    // where its <SignedInfo> is the first.
+    final source = element == document.rootElement
+        ? text
+        : _standalone(element);
+
+    // Why each certificate failed, when it was more than not matching.
+    final errors = <int, Object>{};
+    for (final (index, certificate) in certificates.indexed) {
       try {
         final signed = SignedXml()
           ..keyInfoProvider = _TrustedKey(certificate)
           ..loadSignature(signature);
-        if (signed.checkSignature(text)) return true;
+        if (signed.checkSignature(source)) return true;
+        // xml_crypto checks the digests before the signature value, and they
+        // do not depend on the certificate: no other one can do better.
+        if (signed.validationErrors.any((e) => e.contains('digest'))) {
+          throw Saml2Exception(
+            'The signature of $name is not valid: what it signs was changed '
+            'after it was signed.',
+          );
+        }
+      } on Saml2Exception {
+        rethrow;
       } on Object catch (e) {
         // A key of another type, or a malformed signature value.
-        lastError = e;
+        errors[index] = e;
       }
     }
+    final details = certificates.length == 1
+        ? errors.values.map((e) => ': $e')
+        : errors.entries.map((e) => '; certificate ${e.key + 1}: ${e.value}');
     throw Saml2Exception(
-      'The signature of $name is not valid with the IdP\'s certificates'
-      '${lastError == null ? '' : ': $lastError'}.',
+      'The signature of $name is not valid with the IdP\'s '
+      '${certificates.length == 1 ? 'certificate' : 'certificates'}'
+      '${details.join()}.',
     );
   }
 
@@ -144,6 +167,32 @@ class SignatureChecker {
       }
     }
   }
+}
+
+/// [element] alone, as XML, with the namespaces it inherits declared on it.
+///
+/// Its exclusive canonicalization, and so its signature, is the same as in
+/// its document: a declaration is rendered only where it is used, or named by
+/// a PrefixList, whether it is inherited or on the element.
+String _standalone(XmlElement element) {
+  final declared = <String, String>{};
+  for (XmlNode? node = element; node is XmlElement; node = node.parent) {
+    for (final attribute in node.attributes) {
+      final name = attribute.name;
+      final prefix = name.prefix == 'xmlns'
+          ? name.local
+          : (name.qualified == 'xmlns' ? '' : null);
+      if (prefix != null) declared.putIfAbsent(prefix, () => attribute.value);
+    }
+  }
+  final copy = element.copy();
+  for (final MapEntry(key: prefix, value: uri) in declared.entries) {
+    final qualified = prefix.isEmpty ? 'xmlns' : 'xmlns:$prefix';
+    if (copy.getAttributeNode(qualified) == null) {
+      copy.attributes.add(XmlAttribute(XmlName(qualified), uri));
+    }
+  }
+  return copy.toXmlString();
 }
 
 /// Gives `xml_crypto` one trusted certificate, whatever the signature's

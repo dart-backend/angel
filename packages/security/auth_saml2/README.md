@@ -90,9 +90,13 @@ A `RelayState` query parameter on the `GET` route, a path on this site, is sent 
 
 A refused response is logged on the `angel3_auth_saml2` logger, with the reason, and passed to `onError` if it is set. `AngelAuth` then answers as for any failed login: `failureRedirect`, or a 401. Don't show the reason to the user: it can help an attacker.
 
+### Cookies
+
+Each login's request is kept in a cookie of the browser that started it, `__Host-saml2-<request ID>`, for `requestLifetime`: the IdP's response is accepted only from that browser, so that an attacker cannot post the response to their own login from someone else's browser and sign them in to the attacker's account. The cookie is `HttpOnly`, and over HTTPS `Secure` and `SameSite=None`, as the IdP's `POST` comes from another site. Serve the ACS URL over HTTPS: over HTTP, as in development, the cookie has no `SameSite`, and browsers may not send it with the IdP's `POST`.
+
 ### Several servers
 
-`MemorySaml2Store` keeps the waiting requests and the used assertions in memory, so the IdP's response must reach the server that sent the user there. Behind a load balancer, implement `Saml2Store` on a store that every instance shares, such as Redis, and pass it as `store:`.
+The requests are in the browser's cookies, so any server can receive the IdP's response. `MemorySaml2Store` keeps the used assertions in memory, until they expire, so that each is accepted once: behind a load balancer, implement `Saml2Store` on a store that every instance shares, such as Redis, and pass it as `store:`. When `MemorySaml2Store` holds `maxEntries` assertions that have not expired, it refuses new logins until some expire, rather than forget one that could then be used again.
 
 ## What is checked
 
@@ -102,13 +106,15 @@ A response is accepted only if:
 * it holds exactly one `<Assertion>`, unencrypted, and no other element of the document has the `ID` of a signed element;
 * the `<Response>`, the `<Assertion>` or both carry a valid enveloped signature of themselves, by one of `IdentityProvider.signingCertificates` (never a certificate inside the response), with RSA-SHA256/512 or ECDSA-SHA256 and SHA-256/512 digests, unless `allowedSignatureAlgorithms` and `allowedDigestAlgorithms` say otherwise. `wantResponseSigned` and `wantAssertionsSigned` require either signature;
 * its `Destination`, `Recipient` and `Audience` are this SP's, and its issuer is the IdP;
-* its `NotBefore` and `NotOnOrAfter` times hold, within `clockSkew`;
-* it answers a request that this SP sent within `requestLifetime`, once. IdP-initiated logins, which answer no request, are refused unless `allowIdpInitiated` is set;
+* its `NotBefore` and `NotOnOrAfter` times hold, within `clockSkew`. A time without a time zone is read as UTC;
+* it answers a request that the browser posting it started, within `requestLifetime`. IdP-initiated logins, which answer no request, are refused unless `allowIdpInitiated` is set;
 * its assertion has not been used before.
 
 ## Tested with
 
-* Keycloak 26.4, signing both the response and the assertion with RSA-SHA256: a real response is a test fixture
+* Keycloak 26.4, signing both the response and the assertion with RSA-SHA256: a real response is a test fixture. Logins were also run end to end in Chrome and Firefox, with the ACS URL on HTTPS and Keycloak on another site: both browsers sent the `__Host-` cookie with Keycloak's `POST`, a response posted again was refused, and so was a response posted by a browser that did not start its login
+
+* SimpleSAMLphp 1.19, signing both the response and the assertion with RSA-SHA256: a real response is a test fixture, and the same logins were run end to end in Chrome and Firefox. It sends a transient name ID, whatever `nameIdFormat` asks for, and the user's email as the `email` attribute: read the user from an attribute, as the example does, rather than from `nameId`
 
 Other IdPs, such as Okta, Microsoft Entra ID and ADFS, have not been tried yet.
 

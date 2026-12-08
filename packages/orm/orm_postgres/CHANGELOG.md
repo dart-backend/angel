@@ -6,6 +6,10 @@
 
 * **SDK:** Requires Dart 3.14 or later, where it required 3.13
 
+### Fixes in 10.3.0
+
+* **Reconnecting:** A query on a connection that the server closed, as on a restart, is recognized as unsent by the connection's state, where it was by the driver's message `connection is not open`, which `postgres` 3.7.1 replaced with the server's reason, as `57P01`. With `postgres` 3.7.1, the executor did not warn, without an endpoint, that the connection cannot be replaced, and, with one, did not send again on a new connection a query that found the connection closed as it was sent
+
 ## 10.2.0
 
 ### New in 10.2.0

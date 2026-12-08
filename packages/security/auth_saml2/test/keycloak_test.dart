@@ -15,8 +15,7 @@ void main() {
   late Saml2Options options;
 
   setUp(() {
-    store = MemorySaml2Store(clock: () => issued)
-      ..saveRequest(requestId, issued.add(const Duration(minutes: 10)));
+    store = MemorySaml2Store(clock: () => issued);
     options = Saml2Options(
       spEntityId: 'https://sp.example.com/saml',
       acsUrl: Uri.parse('https://sp.example.com/auth/saml/acs'),
@@ -30,7 +29,7 @@ void main() {
     options,
     store,
     clock: () => issued,
-  ).validate(encode(xml));
+  ).validate(encode(xml), requestIds: {requestId});
 
   test('reads Keycloak\'s metadata', () {
     expect(options.idp.entityId, 'http://127.0.0.1:8180/realms/saml-test');
@@ -65,7 +64,10 @@ void main() {
         options,
         store,
         clock: () => issued.add(const Duration(minutes: 10)),
-      ).validate(encode(fixture('keycloak_response.xml'))),
+      ).validate(
+        encode(fixture('keycloak_response.xml')),
+        requestIds: {requestId},
+      ),
       throwsA(isA<Saml2Exception>()),
     );
   });

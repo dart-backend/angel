@@ -96,17 +96,21 @@ String responseXml({
 
 /// Signs the element [localName] (`Assertion` or `Response`) of [xml], as
 /// IdPs do: an enveloped signature after its `<Issuer>`.
+///
+/// [prefixList] is the `PrefixList` of the `<InclusiveNamespaces>` of the
+/// canonicalization of its `<SignedInfo>`, as some IdPs send.
 String sign(
   String xml,
   String localName, {
   String key = 'idp.key',
   String algorithm = SignatureAlgorithms.rsaSha256,
   String digest = DigestAlgorithms.sha256,
+  String? prefixList,
 }) {
   final issuer = localName == 'Response'
       ? "/*/*[local-name()='Issuer']"
       : "//*[local-name()='$localName']/*[local-name()='Issuer']";
-  final signer = SignedXml()
+  final signer = SignedXml('', {'inclusiveNamespacesPrefixList': ?prefixList})
     ..signingKey = utf8.encode(fixture(key))
     ..signatureAlgorithm = algorithm
     ..addReference("//*[local-name()='$localName']", [
