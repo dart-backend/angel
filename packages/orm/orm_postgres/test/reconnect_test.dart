@@ -141,13 +141,15 @@ void main() {
       addTearDown(executor.close);
       await breakConnection(executor);
 
+      // The driver's error: "connection is not open" until postgres 3.7.0, the
+      // server's reason, as 57P01 for pg_terminate_backend, since 3.7.1.
       await expectLater(
         executor.query('x', 'SELECT 1', {}),
         throwsA(
           isA<PgException>().having(
             (e) => e.message,
             'message',
-            contains('connection is not open'),
+            anyOf(contains('connection is not open'), contains('terminat')),
           ),
         ),
       );

@@ -134,6 +134,11 @@ class PostgreSqlExecutor extends QueryExecutor {
     // The session the query runs on, which another query may replace: a
     // connection that broke, as during an earlier query, is replaced first.
     var session = await _openSession();
+    // A connection closed before the query is sent, as one that broke since
+    // [_openSession], sends nothing: the driver throws first. Told by its
+    // state, not by the error, which since postgres 3.7.1 is the server's
+    // reason, as `57P01`, where it was "connection is not open".
+    final unsent = session is Connection && !session.isOpen;
     try {
       return await _execute(session, query, param);
     } catch (err, st) {
@@ -143,9 +148,7 @@ class PostgreSqlExecutor extends QueryExecutor {
       // The query was not sent, as the connection was found closed on
       // sending it: it is sent again, on a new connection. A query that was
       // sent is not, as it may have run; the next one replaces the connection.
-      if (err is PgException &&
-          err.message.contains("connection is not open") &&
-          session is Connection) {
+      if (unsent && err is PgException) {
         if (_endpoint == null) {
           // Once for the connection, not for each query that fails on it.
           if (!identical(_warnedBroken, session)) {
