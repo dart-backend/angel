@@ -118,7 +118,25 @@ void main() {
     test('by another key', () {
       expect(
         validate(sign(responseXml(), 'Assertion', key: 'attacker.key')),
-        refusedWith('not valid'),
+        refusedWith("not valid with the IdP's certificate."),
+      );
+    });
+
+    test('by another key, naming what failed with each certificate', () {
+      final options = testOptions(
+        certificates: [fixture('idp_ec.crt'), fixture('attacker.crt')],
+      );
+      expect(
+        validate(sign(responseXml(), 'Assertion'), options),
+        throwsA(
+          isA<Saml2Exception>()
+              .having((e) => e.message, 'message', contains('certificate 1: '))
+              .having(
+                (e) => e.message,
+                'message',
+                isNot(contains('certificate 2')),
+              ),
+        ),
       );
     });
 
@@ -127,7 +145,7 @@ void main() {
         'alice@example.com</saml:NameID>',
         'bob@example.com</saml:NameID>',
       );
-      expect(validate(xml), refusedWith('not valid'));
+      expect(validate(xml), refusedWith('changed after it was signed'));
     });
 
     test('with SHA-1, by default', () {

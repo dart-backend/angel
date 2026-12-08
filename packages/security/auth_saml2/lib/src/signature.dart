@@ -70,21 +70,36 @@ class SignatureChecker {
         ? text
         : _standalone(element);
 
-    Object? lastError;
-    for (final certificate in certificates) {
+    // Why each certificate failed, when it was more than not matching.
+    final errors = <int, Object>{};
+    for (final (index, certificate) in certificates.indexed) {
       try {
         final signed = SignedXml()
           ..keyInfoProvider = _TrustedKey(certificate)
           ..loadSignature(signature);
         if (signed.checkSignature(source)) return true;
+        // xml_crypto checks the digests before the signature value, and they
+        // do not depend on the certificate: no other one can do better.
+        if (signed.validationErrors.any((e) => e.contains('digest'))) {
+          throw Saml2Exception(
+            'The signature of $name is not valid: what it signs was changed '
+            'after it was signed.',
+          );
+        }
+      } on Saml2Exception {
+        rethrow;
       } on Object catch (e) {
         // A key of another type, or a malformed signature value.
-        lastError = e;
+        errors[index] = e;
       }
     }
+    final details = certificates.length == 1
+        ? errors.values.map((e) => ': $e')
+        : errors.entries.map((e) => '; certificate ${e.key + 1}: ${e.value}');
     throw Saml2Exception(
-      'The signature of $name is not valid with the IdP\'s certificates'
-      '${lastError == null ? '' : ': $lastError'}.',
+      'The signature of $name is not valid with the IdP\'s '
+      '${certificates.length == 1 ? 'certificate' : 'certificates'}'
+      '${details.join()}.',
     );
   }
 
