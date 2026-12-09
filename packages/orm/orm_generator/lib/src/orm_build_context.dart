@@ -207,6 +207,7 @@ Future<OrmBuildContext?> buildOrmContext(
       length: column.length,
       precision: column.precision,
       scale: column.scale,
+      name: column.name,
       indexType: column.indexType,
       // The type the annotation declares, if any; otherwise inferred.
       type:
@@ -331,16 +332,12 @@ Future<OrmBuildContext?> buildOrmContext(
       }
 
       if (type == RelationshipType.hasOne || type == RelationshipType.hasMany) {
-        localKey ??= ctx.buildContext.resolveFieldName(
-          keyName(ctx, 'local key'),
-        );
+        localKey ??= ctx.columnName(keyName(ctx, 'local key'));
         // print(
         //     'Local key on ${buildCtx.originalClassName}.${field.name} defaulted to $localKey');
         foreignKey ??= '${rc.snakeCase}_$localKey';
       } else if (type == RelationshipType.belongsTo) {
-        foreignKey ??= ctx.buildContext.resolveFieldName(
-          keyName(foreign!, 'foreign key'),
-        );
+        foreignKey ??= ctx.columnName(keyName(foreign!, 'foreign key'));
         localKey ??= '${rcc.snakeCase}_$foreignKey';
       }
 
@@ -427,6 +424,7 @@ Future<OrmBuildContext?> buildOrmContext(
         length: column.length,
         precision: column.precision,
         scale: column.scale,
+        name: column.name,
         type: column.type,
         indexType: column.indexType,
         defaultValue: column.defaultValue,
@@ -594,9 +592,16 @@ Column reviveColumn(ConstantReader cr) {
     precision: cr.peek('precision')?.intValue,
     scale: cr.peek('scale')?.intValue,
     defaultValue: cr.peek('defaultValue')?.objectValue,
+    name: _columnNameOf(cr),
     type: columnType,
     indexType: indexType,
   );
+}
+
+/// The `name` of a `@Column`, or null when it gives none.
+String? _columnNameOf(ConstantReader cr) {
+  var name = cr.peek('name')?.stringValue;
+  return name == null || name.isEmpty ? null : name;
 }
 
 const TypeChecker relationshipTypeChecker = TypeChecker.typeNamed(Relationship);
@@ -615,6 +620,28 @@ class OrmBuildContext {
   final Map<String, RelationshipReader> relations = {};
 
   OrmBuildContext(this.buildContext, this.ormAnnotation, this.tableName);
+
+  /// The SQL column of the field [name]: the `name` of its `@Column`, if it
+  /// gives one, or else its serialized name.
+  ///
+  /// The annotation is read when [columns] does not hold the field yet, as
+  /// for the key of a relation that comes before it.
+  String? columnName(String name) {
+    var given = columns[name]?.name;
+    if (given == null && !columns.containsKey(name)) {
+      for (var field in buildContext.fields) {
+        if (field.displayName != name) continue;
+        var annotation = columnTypeChecker.firstAnnotationOf(
+          _findElement(field),
+        );
+        if (annotation != null) {
+          given = _columnNameOf(ConstantReader(annotation));
+        }
+        break;
+      }
+    }
+    return given ?? buildContext.resolveFieldName(name);
+  }
 
   bool isNotCustomExprField(OrmField field) {
     var col = columns[field.displayName];

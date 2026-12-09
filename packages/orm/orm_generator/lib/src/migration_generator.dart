@@ -128,7 +128,7 @@ class MigrationGenerator extends GeneratorForAnnotation<Orm> {
               // Skip custom-expression columns.
               if (col.hasExpression) return;
 
-              var key = ctx.buildContext.resolveFieldName(name);
+              var key = ctx.columnName(name);
 
               if (dup.contains(key)) {
                 return;

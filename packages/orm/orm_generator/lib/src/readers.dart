@@ -77,7 +77,7 @@ class RelationshipReader {
 
   OrmField findLocalField(OrmBuildContext ctx) {
     return ctx.effectiveFields.firstWhere(
-      (f) => ctx.buildContext.resolveFieldName(f.displayName) == localKey,
+      (f) => ctx.columnName(f.displayName) == localKey,
       orElse: () {
         throw '${ctx.buildContext.clazz.displayName} has no field that maps to the name "$localKey", '
             'but it has a @HasMany() relation that expects such a field.';
@@ -88,7 +88,7 @@ class RelationshipReader {
   OrmField findForeignField(OrmBuildContext ctx) {
     var foreign = throughContext ?? this.foreign!;
     return foreign.effectiveFields.firstWhere(
-      (f) => foreign.buildContext.resolveFieldName(f.displayName) == foreignKey,
+      (f) => foreign.columnName(f.displayName) == foreignKey,
       orElse: () {
         throw '${foreign.buildContext.clazz.displayName} has no field that maps to the name "$foreignKey", '
             'but ${ctx.buildContext.clazz.displayName} has a @HasMany() relation that expects such a field.';
