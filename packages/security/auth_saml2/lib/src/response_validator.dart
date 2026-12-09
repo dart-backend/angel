@@ -4,6 +4,7 @@ import 'package:xml/xml.dart';
 
 import 'assertion.dart';
 import 'constants.dart';
+import 'encryption.dart';
 import 'exception.dart';
 import 'options.dart';
 import 'signature.dart';
@@ -16,8 +17,12 @@ import 'xml_util.dart';
 ///
 /// * it is a `<Response>` of SAML 2.0, without a document type declaration;
 /// * its status is `Success`;
-/// * it holds exactly one `<Assertion>`, unencrypted, as a child, and no
-///   other element of the document shares its `ID`;
+/// * it holds exactly one `<Assertion>` or `<EncryptedAssertion>`, as a
+///   child, and no other element of the document shares the assertion's
+///   `ID`. An encrypted assertion is decrypted with
+///   [Saml2Options.spCredentials], once the response's signature, which
+///   covers it, has been checked; [Saml2Options.wantAssertionsEncrypted]
+///   requires one;
 /// * the `<Response>`, the `<Assertion>`, or both are signed, as
 ///   [Saml2Options.wantResponseSigned] and [Saml2Options.wantAssertionsSigned]
 ///   require, with an allowed algorithm and a certificate of the IdP, and
@@ -83,27 +88,71 @@ class ResponseValidator {
     _checkIssuer(response, required: false);
     _checkStatus(response);
 
-    if (document.descendantElements.any(
-      (e) => isElement(e, 'EncryptedAssertion', Saml2Namespaces.assertion),
-    )) {
-      throw Saml2Exception('Encrypted assertions are not supported.');
-    }
-    final assertions = document.descendantElements
+    final encrypted = document.descendantElements
+        .where(
+          (e) => isElement(e, 'EncryptedAssertion', Saml2Namespaces.assertion),
+        )
+        .toList();
+    final plain = document.descendantElements
         .where((e) => isElement(e, 'Assertion', Saml2Namespaces.assertion))
         .toList();
-    if (assertions.length != 1 || assertions.single.parent != response) {
+    final found = [...encrypted, ...plain];
+    if (found.length != 1 || found.single.parent != response) {
       throw Saml2Exception('The response must hold one <Assertion>.');
     }
-    final assertion = assertions.single;
+    final wasEncrypted = encrypted.isNotEmpty;
+    if (options.wantAssertionsEncrypted && !wasEncrypted) {
+      throw Saml2Exception('The <Assertion> is not encrypted.');
+    }
 
     // Signatures elsewhere would not be checked: refuse them.
     final signatures = document.descendantElements.where(
       (e) => isElement(e, 'Signature', Saml2Namespaces.xmlDsig),
     );
-    if (signatures.any((s) => s.parent != response && s.parent != assertion)) {
+    if (signatures.any(
+      (s) => s.parent != response && s.parent != found.single,
+    )) {
       throw Saml2Exception('The response has a signature out of place.');
     }
+    // Checked before anything is decrypted: it covers the encrypted
+    // assertion as received.
     final responseSigned = _signatures.verify(text, document, response);
+
+    final XmlElement assertion;
+    if (wasEncrypted) {
+      final key = options.spCredentials;
+      if (key == null) {
+        throw Saml2Exception(
+          'The assertion is encrypted, and no spCredentials decrypt it.',
+        );
+      }
+      assertion = decryptElement(
+        encrypted.single,
+        key: key,
+        recipient: options.spEntityId,
+        algorithms: options.allowedEncryptionAlgorithms,
+      );
+      if (!isElement(assertion, 'Assertion', Saml2Namespaces.assertion) ||
+          assertion.descendantElements.any(
+            (e) =>
+                isElement(e, 'Assertion', Saml2Namespaces.assertion) ||
+                isElement(e, 'EncryptedAssertion', Saml2Namespaces.assertion),
+          )) {
+        throw Saml2Exception('The response must hold one <Assertion>.');
+      }
+      if (assertion.descendantElements.any(
+        (e) =>
+            isElement(e, 'Signature', Saml2Namespaces.xmlDsig) &&
+            e.parent != assertion,
+      )) {
+        throw Saml2Exception('The response has a signature out of place.');
+      }
+      // In its place, so that the checks below, as of its ID, see it in the
+      // document.
+      encrypted.single.replace(assertion);
+    } else {
+      assertion = plain.single;
+    }
     final assertionSigned = _signatures.verify(text, document, assertion);
     if (!responseSigned && !assertionSigned) {
       throw Saml2Exception('The response is not signed.');
@@ -188,6 +237,8 @@ class ResponseValidator {
       issuer: issuer,
       nameId: nameIdValue,
       nameIdFormat: attributeOf(nameId, 'Format'),
+      nameQualifier: attributeOf(nameId, 'NameQualifier'),
+      spNameQualifier: attributeOf(nameId, 'SPNameQualifier'),
       sessionIndex: authn == null ? null : attributeOf(authn, 'SessionIndex'),
       authnInstant: authn == null ? null : dateTimeOf(authn, 'AuthnInstant'),
       sessionNotOnOrAfter: sessionNotOnOrAfter,

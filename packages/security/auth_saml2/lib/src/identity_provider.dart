@@ -13,6 +13,17 @@ class IdentityProvider {
   /// Where users are sent to sign in, with the HTTP-Redirect binding.
   final Uri ssoUrl;
 
+  /// Where logout requests are sent, with the HTTP-Redirect binding, for
+  /// single logout; `null` if the IdP has no single logout.
+  final Uri? sloUrl;
+
+  /// Where logout responses are sent, if not to [sloUrl].
+  final Uri? sloResponseUrl;
+
+  /// Whether the IdP asks for signed `<AuthnRequest>`s: set
+  /// `Saml2Options.signRequests` then.
+  final bool wantAuthnRequestsSigned;
+
   /// The certificates whose keys may sign the IdP's responses, as PEM.
   ///
   /// List more than one while the IdP changes keys. Only these are trusted:
@@ -23,6 +34,9 @@ class IdentityProvider {
     required this.entityId,
     required this.ssoUrl,
     required List<String> signingCertificates,
+    this.sloUrl,
+    this.sloResponseUrl,
+    this.wantAuthnRequestsSigned = false,
   }) : signingCertificates = List.unmodifiable(
          signingCertificates.map(certificateToPem),
        ) {
@@ -39,8 +53,9 @@ class IdentityProvider {
   }
 
   /// Reads the IdP's settings from its SAML metadata: the `entityID` of its
-  /// `<EntityDescriptor>`, the HTTP-Redirect `<SingleSignOnService>` of its
-  /// `<IDPSSODescriptor>`, and the certificates of its signing
+  /// `<EntityDescriptor>`, the HTTP-Redirect `<SingleSignOnService>` and
+  /// `<SingleLogoutService>` of its `<IDPSSODescriptor>`, whether it wants
+  /// signed requests, and the certificates of its signing
   /// `<KeyDescriptor>`s.
   ///
   /// Download the metadata over HTTPS, or from the IdP's admin console: it
@@ -72,6 +87,24 @@ class IdentityProvider {
       );
     }
 
+    final slo = childrenNamed(
+      idp,
+      'SingleLogoutService',
+      Saml2Namespaces.metadata,
+    ).where((e) => attributeOf(e, 'Binding') == Saml2Bindings.httpRedirect);
+    Uri? sloUrl;
+    Uri? sloResponseUrl;
+    if (slo.isNotEmpty) {
+      final sloLocation = attributeOf(slo.first, 'Location');
+      if (sloLocation != null && sloLocation.isNotEmpty) {
+        sloUrl = Uri.parse(sloLocation);
+      }
+      final responseLocation = attributeOf(slo.first, 'ResponseLocation');
+      if (responseLocation != null && responseLocation.isNotEmpty) {
+        sloResponseUrl = Uri.parse(responseLocation);
+      }
+    }
+
     final certificates = <String>[];
     for (final key in childrenNamed(
       idp,
@@ -96,6 +129,10 @@ class IdentityProvider {
       entityId: entityId,
       ssoUrl: Uri.parse(location),
       signingCertificates: certificates,
+      sloUrl: sloUrl,
+      sloResponseUrl: sloResponseUrl,
+      wantAuthnRequestsSigned:
+          attributeOf(idp, 'WantAuthnRequestsSigned') == 'true',
     );
   }
 }

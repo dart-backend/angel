@@ -11,8 +11,10 @@ environment:
 dependencies:
   angel3_auth: ^10.0.0
   angel3_framework: ^10.2.0
+  basic_utils: ^5.8.2
   http_parser: ^4.0.0
   logging: ^1.2.0
+  pointycastle: ^4.0.0
   xml: ^7.2.0
   xml_crypto: ^5.1.0
 dev_dependencies:

@@ -80,7 +80,61 @@ Give the IdP's administrator the metadata at `/auth/saml/metadata`, or these set
 * **Entity ID** (audience): `spEntityId`
 * **ACS URL** (single sign-on URL, reply URL): `acsUrl`, with the HTTP-POST binding
 * **Name ID format**: `nameIdFormat`, if set
-* **Signing**: the response or the assertion signed, with RSA-SHA256. AuthnRequests are not signed
+* **Signing**: the response or the assertion signed, with RSA-SHA256. AuthnRequests are signed if `signRequests` is set
+* **Encryption**: the assertion encrypted for the certificate of `spCredentials`, if you want it encrypted
+* **Single logout URL**: `sloUrl`, with the HTTP-Redirect or HTTP-POST binding, if you use single logout
+
+### The SP's key
+
+Signed requests, encrypted assertions and single logout need a key of the SP, an RSA key of 2048 bits or more, with its certificate, which the metadata publishes:
+
+```bash
+openssl req -x509 -newkey rsa:3072 -nodes -keyout sp.key -out sp.crt -days 3650 -subj "/CN=app.example.com"
+```
+
+```dart
+Saml2Options(
+  // ...
+  spCredentials: SpCredentials(
+    privateKey: await File('sp.key').readAsString(), // PKCS#8 or PKCS#1 PEM
+    certificate: await File('sp.crt').readAsString(),
+  ),
+  signRequests: true,            // sign AuthnRequests and LogoutRequests
+  wantAssertionsEncrypted: true, // refuse an assertion that isn't encrypted
+)
+```
+
+Keep the key out of the repository, as any secret. With `spCredentials`, an encrypted assertion (`<EncryptedAssertion>`) is decrypted, with AES-GCM or AES-CBC, its key with RSA-OAEP, unless `allowedEncryptionAlgorithms` says otherwise; RSA 1.5 and Triple DES are refused. `wantAssertionsEncrypted` refuses an assertion that isn't encrypted. Requests are signed with RSA-SHA256 (`requestSignatureAlgorithm`) in the HTTP-Redirect binding. Set `signRequests` when the IdP's metadata has `WantAuthnRequestsSigned="true"`: the strategy logs a warning otherwise.
+
+### Single logout
+
+Set `sloUrl`, and route it, as a `GET` and a `POST`, to `logoutHandler`. Keep `Saml2Assertion.subject` (its `toJson()`) in the user's session when they sign in, to log them out with:
+
+```dart
+final saml = Saml2Strategy<User>(
+  Saml2Options(
+    // ...
+    sloUrl: Uri.parse('https://app.example.com/auth/saml/slo'),
+    spCredentials: credentials,
+    signRequests: true,
+  ),
+  verifier,
+  // The IdP asks to log a user out: end their sessions here.
+  onLogoutRequest: (request, req, res) =>
+      sessions.endFor(request.subject.nameId, request.sessionIndexes),
+);
+
+app.get('/auth/saml/slo', saml.logoutHandler);
+app.post('/auth/saml/slo', saml.logoutHandler);
+
+// The user logs out: end their session here, then at the IdP.
+app.post('/logout', (req, res) async {
+  final subject = Saml2Subject.fromJson(await sessions.end(req));
+  return res.redirect(saml.logoutUrl(res, subject, relayState: '/bye'));
+});
+```
+
+The IdP logs the user out of itself and of its other applications, then sends its answer to `logoutHandler`, which calls `onLoggedOut`, or redirects to the `relayState`. When the user logs out at the IdP, or at another of its applications, the IdP sends `logoutHandler` a logout request, which calls `onLogoutRequest` and answers the IdP with a signed `<LogoutResponse>`: without `onLogoutRequest`, or if it throws, the answer says that logout failed here. Logout messages are accepted only if signed by the IdP (signed queries in the HTTP-Redirect binding, enveloped signatures in HTTP-POST), sent to `sloUrl`, recent, and, for a response, answering a request of the browser; a logout request is accepted once.
 
 ### Where the user was going
 
@@ -103,7 +157,7 @@ The requests are in the browser's cookies, so any server can receive the IdP's r
 A response is accepted only if:
 
 * it has no document type declaration, and is a SAML 2.0 `<Response>` with the status `Success`;
-* it holds exactly one `<Assertion>`, unencrypted, and no other element of the document has the `ID` of a signed element;
+* it holds exactly one `<Assertion>` or `<EncryptedAssertion>`, and no other element of the document has the `ID` of a signed element. An encrypted assertion is decrypted with the key of `spCredentials`, once the response's signature, if any, is checked, with an algorithm of `allowedEncryptionAlgorithms`, and must hold one `<Assertion>` and nothing else signed; every failure to decrypt it gives the same error. `wantAssertionsEncrypted` requires it encrypted;
 * the `<Response>`, the `<Assertion>` or both carry a valid enveloped signature of themselves, by one of `IdentityProvider.signingCertificates` (never a certificate inside the response), with RSA-SHA256/512 or ECDSA-SHA256 and SHA-256/512 digests, unless `allowedSignatureAlgorithms` and `allowedDigestAlgorithms` say otherwise. `wantResponseSigned` and `wantAssertionsSigned` require either signature;
 * its `Destination`, `Recipient` and `Audience` are this SP's, and its issuer is the IdP;
 * its `NotBefore` and `NotOnOrAfter` times hold, within `clockSkew`. A time without a time zone is read as UTC;
@@ -112,14 +166,8 @@ A response is accepted only if:
 
 ## Tested with
 
-* Keycloak 26.4, signing both the response and the assertion with RSA-SHA256: a real response is a test fixture. Logins were also run end to end in Chrome and Firefox, with the ACS URL on HTTPS and Keycloak on another site: both browsers sent the `__Host-` cookie with Keycloak's `POST`, a response posted again was refused, and so was a response posted by a browser that did not start its login
+* Keycloak 26.4, signing both the response and the assertion with RSA-SHA256: a real response is a test fixture. Logins were also run end to end in Chrome and Firefox, with the ACS URL on HTTPS and Keycloak on another site: both browsers sent the `__Host-` cookie with Keycloak's `POST`, a response posted again was refused, and so was a response posted by a browser that did not start its login. In Chrome, Keycloak required and accepted signed AuthnRequests, its encrypted assertions (AES-256-GCM, RSA-OAEP with SHA-256) were decrypted, one of them is a test fixture, and single logout started at either end worked in both bindings
 
-* SimpleSAMLphp 1.19, signing both the response and the assertion with RSA-SHA256: a real response is a test fixture, and the same logins were run end to end in Chrome and Firefox. It sends a transient name ID, whatever `nameIdFormat` asks for, and the user's email as the `email` attribute: read the user from an attribute, as the example does, rather than from `nameId`
+* SimpleSAMLphp 1.19, signing both the response and the assertion with RSA-SHA256: a real response is a test fixture, and the same logins were run end to end in Chrome and Firefox. It sends a transient name ID, whatever `nameIdFormat` asks for, and the user's email as the `email` attribute: read the user from an attribute, as the example does, rather than from `nameId`. In Chrome, it accepted signed AuthnRequests, its encrypted assertions (AES-128-CBC, RSA-OAEP) were decrypted, one of them is a test fixture, and single logout started at either end worked in the HTTP-Redirect binding
 
 Other IdPs, such as Okta, Microsoft Entra ID and ADFS, have not been tried yet.
-
-## Not supported yet
-
-* Encrypted assertions (`<EncryptedAssertion>`): such a response is refused
-* Signed AuthnRequests
-* Single logout

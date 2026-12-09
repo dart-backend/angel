@@ -4,6 +4,8 @@ abstract final class Saml2Namespaces {
   static const assertion = 'urn:oasis:names:tc:SAML:2.0:assertion';
   static const metadata = 'urn:oasis:names:tc:SAML:2.0:metadata';
   static const xmlDsig = 'http://www.w3.org/2000/09/xmldsig#';
+  static const xmlEnc = 'http://www.w3.org/2001/04/xmlenc#';
+  static const xmlEnc11 = 'http://www.w3.org/2009/xmlenc11#';
 }
 
 /// The SAML 2.0 bindings this package uses: requests go to the IdP by
@@ -52,6 +54,39 @@ abstract final class DigestAlgorithms {
 
   /// The algorithms accepted by default.
   static const secure = {sha256, sha512};
+}
+
+/// XML Encryption algorithms, by their URIs: of the data, and of the key
+/// that encrypts it for this application.
+abstract final class EncryptionAlgorithms {
+  static const aes128Cbc = 'http://www.w3.org/2001/04/xmlenc#aes128-cbc';
+  static const aes192Cbc = 'http://www.w3.org/2001/04/xmlenc#aes192-cbc';
+  static const aes256Cbc = 'http://www.w3.org/2001/04/xmlenc#aes256-cbc';
+  static const aes128Gcm = 'http://www.w3.org/2009/xmlenc11#aes128-gcm';
+  static const aes192Gcm = 'http://www.w3.org/2009/xmlenc11#aes192-gcm';
+  static const aes256Gcm = 'http://www.w3.org/2009/xmlenc11#aes256-gcm';
+
+  /// RSA-OAEP, with MGF1 of SHA-1, and SHA-1 or the digest of its
+  /// `<DigestMethod>`.
+  static const rsaOaepMgf1p = 'http://www.w3.org/2001/04/xmlenc#rsa-oaep-mgf1p';
+
+  /// RSA-OAEP, with the digest of its `<DigestMethod>` and the MGF1 of its
+  /// `<MGF>`, both SHA-1 by default.
+  static const rsaOaep = 'http://www.w3.org/2009/xmlenc11#rsa-oaep';
+
+  /// The algorithms accepted by default: every one this package supports.
+  /// RSA 1.5 (`xmlenc#rsa-1_5`), open to Bleichenbacher's attack, and
+  /// Triple DES are never accepted.
+  static const secure = {
+    aes128Cbc,
+    aes192Cbc,
+    aes256Cbc,
+    aes128Gcm,
+    aes192Gcm,
+    aes256Gcm,
+    rsaOaepMgf1p,
+    rsaOaep,
+  };
 }
 
 /// The canonicalization and transform algorithms a signature may use.

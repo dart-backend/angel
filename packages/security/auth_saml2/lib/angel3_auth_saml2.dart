@@ -9,9 +9,12 @@ export 'src/constants.dart'
         Saml2Bindings,
         NameIdFormats,
         SignatureAlgorithms,
-        DigestAlgorithms;
+        DigestAlgorithms,
+        EncryptionAlgorithms;
+export 'src/credentials.dart';
 export 'src/exception.dart';
 export 'src/identity_provider.dart';
+export 'src/logout.dart';
 export 'src/options.dart';
 export 'src/response_validator.dart';
 export 'src/store.dart';

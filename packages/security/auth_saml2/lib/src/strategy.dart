@@ -9,6 +9,7 @@ import 'package:logging/logging.dart';
 import 'assertion.dart';
 import 'authn_request.dart';
 import 'exception.dart';
+import 'logout.dart';
 import 'options.dart';
 import 'response_validator.dart';
 import 'store.dart';
@@ -17,6 +18,23 @@ import 'store.dart';
 /// to refuse them.
 typedef Saml2Verifier<User> = FutureOr<User?> Function(
   Saml2Assertion assertion,
+  RequestContext req,
+  ResponseContext res,
+);
+
+/// Ends the user's sessions here that the IdP's [request] names, as it logs
+/// them out of every application: by its `subject`, and its
+/// `sessionIndexes`, if any. Throw to tell the IdP it failed.
+typedef Saml2LogoutRequestHandler = FutureOr<void> Function(
+  Saml2LogoutRequest request,
+  RequestContext req,
+  ResponseContext res,
+);
+
+/// Answers the user's browser once the IdP has logged them out, as with a
+/// redirect to [relayState], the path given to `logoutUrl`.
+typedef Saml2LoggedOutHandler = FutureOr<void> Function(
+  String? relayState,
   RequestContext req,
   ResponseContext res,
 );
@@ -34,6 +52,18 @@ typedef Saml2Verifier<User> = FutureOr<User?> Function(
 ///
 /// [metadataHandler] serves this application's metadata for the IdP.
 ///
+/// For single logout, set [Saml2Options.sloUrl], and route it, as a `GET`
+/// and a `POST`, to [logoutHandler]:
+///
+/// * to log a user out of the IdP, and of its other applications, end their
+///   session here, then send them to [logoutUrl], with the
+///   [Saml2Assertion.subject] they signed in with. The IdP's answer comes
+///   back to [logoutHandler], which calls [onLoggedOut], or redirects to the
+///   `relayState`;
+/// * when the user logs out at the IdP, or at another of its applications,
+///   the IdP sends a logout request to [logoutHandler], which calls
+///   [onLogoutRequest] to end their sessions here, and answers the IdP.
+///
 /// A refused response is logged, with the reason, and passed to [onError] if
 /// it is set; [AngelAuth] then answers as for any failed login, with
 /// `failureRedirect` or a 401.
@@ -50,8 +80,17 @@ class Saml2Strategy<User> extends AuthStrategy<User> {
   )?
   onError;
 
+  /// Ends the sessions that the IdP's logout request names. Without it, the
+  /// IdP is told that logout failed here.
+  final Saml2LogoutRequestHandler? onLogoutRequest;
+
+  /// Answers the browser once the IdP has logged the user out. Without it,
+  /// [logoutHandler] redirects to the `relayState` of [logoutUrl], or `/`.
+  final Saml2LoggedOutHandler? onLoggedOut;
+
   final DateTime Function() _now;
   final ResponseValidator _validator;
+  final LogoutValidator _logoutValidator;
   final _log = Logger('angel3_auth_saml2');
 
   /// [store] defaults to a [MemorySaml2Store], and [clock], the time of
@@ -62,6 +101,8 @@ class Saml2Strategy<User> extends AuthStrategy<User> {
     Saml2Store? store,
     FutureOr<void> Function(Saml2Exception, RequestContext, ResponseContext)?
     onError,
+    Saml2LogoutRequestHandler? onLogoutRequest,
+    Saml2LoggedOutHandler? onLoggedOut,
     DateTime Function()? clock,
   }) {
     final now = clock ?? DateTime.now;
@@ -70,6 +111,8 @@ class Saml2Strategy<User> extends AuthStrategy<User> {
       verifier,
       store ?? MemorySaml2Store(clock: now),
       onError,
+      onLogoutRequest,
+      onLoggedOut,
       now,
     );
   }
@@ -79,8 +122,17 @@ class Saml2Strategy<User> extends AuthStrategy<User> {
     this.verifier,
     this.store,
     this.onError,
+    this.onLogoutRequest,
+    this.onLoggedOut,
     this._now,
-  ) : _validator = ResponseValidator(options, store, clock: _now);
+  ) : _validator = ResponseValidator(options, store, clock: _now),
+      _logoutValidator = LogoutValidator(options, store, clock: _now) {
+    if (options.idp.wantAuthnRequestsSigned && !options.signRequests) {
+      _log.warning(
+        'The IdP wants signed requests: set Saml2Options.signRequests.',
+      );
+    }
+  }
 
   @override
   Future<User?> authenticate(
@@ -136,6 +188,128 @@ class Saml2Strategy<User> extends AuthStrategy<User> {
       _log.warning('Refused a SAML response: ${e.message}');
       await onError?.call(e, req, res);
       return null;
+    }
+  }
+
+  /// The IdP's logout URL with a new `<LogoutRequest>` for [subject], the
+  /// [Saml2Assertion.subject] the user signed in with: send the user there
+  /// once their session here has ended. The IdP ends theirs, and those at
+  /// its other applications, and sends them back to [logoutHandler].
+  ///
+  /// As with [loginUrl], the request is kept in a cookie of the browser, set
+  /// on [res], so that the IdP's response is accepted only from it.
+  Uri logoutUrl(
+    ResponseContext res,
+    Saml2Subject subject, {
+    String? relayState,
+  }) {
+    if (options.sloUrl == null || options.idp.sloUrl == null) {
+      throw StateError(
+        'Single logout needs Saml2Options.sloUrl and the IdP\'s sloUrl.',
+      );
+    }
+    final request = LogoutRequest(options, subject, issueInstant: _now());
+    res.cookies.add(
+      _requestCookie(request.id, '1')
+        ..maxAge = options.requestLifetime.inSeconds,
+    );
+    return request.redirectUrl(relayState: safeRelayState(relayState));
+  }
+
+  /// Serves [Saml2Options.sloUrl], as a `GET` (HTTP-Redirect binding) and a
+  /// `POST` (HTTP-POST binding): the IdP's response to [logoutUrl], and its
+  /// requests to log a user out, as when they log out at the IdP.
+  ///
+  /// A message that is refused is logged, passed to [onError], and answered
+  /// with a 400, unless [onError] answered.
+  Future<bool> logoutHandler(RequestContext req, ResponseContext res) async {
+    LogoutMessage? message(String parameter) {
+      if (req.method == 'POST') {
+        final value = req.bodyAsMap[parameter];
+        final relayState = req.bodyAsMap['RelayState'];
+        return value is String
+            ? LogoutMessage.post(
+                value,
+                relayState: relayState is String ? relayState : null,
+              )
+            : null;
+      }
+      final query = req.uri?.query ?? '';
+      return RegExp('(^|&)$parameter=').hasMatch(query)
+          ? LogoutMessage.redirect(query)
+          : null;
+    }
+
+    if (req.method == 'POST') await req.parseBody();
+    try {
+      final response = message('SAMLResponse');
+      if (response != null) {
+        final answered = _logoutValidator.validateResponse(
+          response,
+          requestIds: _requestIds(req),
+        );
+        res.cookies.add(_requestCookie(answered, '')..maxAge = 0);
+        final relayState = safeRelayState(
+          response.postedRelayState ?? req.queryParameters['RelayState'],
+        );
+        final done = onLoggedOut;
+        if (done != null) {
+          await done(relayState, req, res);
+        } else {
+          await res.redirect(relayState ?? '/');
+        }
+        return false;
+      }
+
+      final request = message('SAMLRequest');
+      if (request == null) {
+        throw Saml2Exception('The request has no SAMLRequest or SAMLResponse.');
+      }
+      final logout = await _logoutValidator.validateRequest(request);
+      var status = LogoutStatus.success;
+      final handler = onLogoutRequest;
+      if (handler == null) {
+        _log.warning(
+          'The IdP asked to log ${logout.subject.nameId} out, and no '
+          'onLogoutRequest ends their sessions.',
+        );
+        status = LogoutStatus.responder;
+      } else {
+        try {
+          await handler(logout, req, res);
+        } catch (e, st) {
+          _log.warning('onLogoutRequest failed', e, st);
+          status = LogoutStatus.responder;
+        }
+      }
+      if (options.idp.sloUrl == null && options.idp.sloResponseUrl == null) {
+        res.write(status == LogoutStatus.success ? 'Logged out.' : 'Failed.');
+        return false;
+      }
+      final relayState = logout.relayState;
+      await res.redirect(
+        LogoutResponse(
+          options,
+          inResponseTo: logout.id,
+          status: status,
+          issueInstant: _now(),
+        ).redirectUrl(
+          relayState:
+              relayState != null &&
+                  relayState.length <= 80 &&
+                  !relayState.contains(RegExp(r'[\x00-\x1f]'))
+              ? relayState
+              : null,
+        ),
+      );
+      return false;
+    } on Saml2Exception catch (e) {
+      _log.warning('Refused a SAML logout message: ${e.message}');
+      await onError?.call(e, req, res);
+      if (res.isOpen) {
+        throw AngelHttpException.badRequest(message: 'Logout failed.');
+      }
+      return false;
     }
   }
 

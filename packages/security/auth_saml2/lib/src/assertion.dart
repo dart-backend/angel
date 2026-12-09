@@ -1,3 +1,5 @@
+import 'logout.dart';
+
 /// A user's identity, from an IdP's response that a [Saml2Strategy] has
 /// checked.
 class Saml2Assertion {
@@ -13,6 +15,11 @@ class Saml2Assertion {
   /// The format of [nameId], such as `NameIdFormats.emailAddress`, if the IdP
   /// gives it.
   final String? nameIdFormat;
+
+  /// The `NameQualifier` and `SPNameQualifier` of the `NameID`, if the IdP
+  /// gives them: a logout request names them again.
+  final String? nameQualifier;
+  final String? spNameQualifier;
 
   /// The IdP's session, for single logout, if the IdP gives it.
   final String? sessionIndex;
@@ -40,6 +47,8 @@ class Saml2Assertion {
     required this.issuer,
     required this.nameId,
     this.nameIdFormat,
+    this.nameQualifier,
+    this.spNameQualifier,
     this.sessionIndex,
     this.authnInstant,
     this.sessionNotOnOrAfter,
@@ -57,12 +66,24 @@ class Saml2Assertion {
     return values == null || values.isEmpty ? null : values.first;
   }
 
+  /// The user's session at the IdP, to keep with theirs here, for single
+  /// logout: `Saml2Strategy.logoutUrl` takes it.
+  Saml2Subject get subject => Saml2Subject(
+    nameId: nameId,
+    nameIdFormat: nameIdFormat,
+    nameQualifier: nameQualifier,
+    spNameQualifier: spNameQualifier,
+    sessionIndex: sessionIndex,
+  );
+
   /// This assertion, with [relayState].
   Saml2Assertion withRelayState(String? relayState) => Saml2Assertion(
     id: id,
     issuer: issuer,
     nameId: nameId,
     nameIdFormat: nameIdFormat,
+    nameQualifier: nameQualifier,
+    spNameQualifier: spNameQualifier,
     sessionIndex: sessionIndex,
     authnInstant: authnInstant,
     sessionNotOnOrAfter: sessionNotOnOrAfter,
