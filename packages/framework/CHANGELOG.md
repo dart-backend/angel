@@ -1,5 +1,12 @@
 # Change Log
 
+## 10.5.0
+
+### New in 10.5.0
+
+* **Handler annotations:** An annotation that extends `HandlerAnnotation` adds its `handler`, a middleware built from the annotation's arguments, to the routes of the `Controller` or controller method it is on, as `angel3_auth`'s `@RequireRole('admin')` does: `@Expose(middleware:)` takes only constant handlers, so top-level functions. Before a method's handler run the middleware of the class's `@Expose`, the handlers of the class's annotations, the controller's `middleware`, the middleware of the method's `@Expose`, then the handlers of the method's annotations. They are read through the reflector
+* **Security requirements:** `SecurityRequirement` has `roles`, alternatives of roles that a request's user must have, a `forbiddenStatus` for a user without them, and a `description` of a check that roles cannot describe, so that documents of an API, such as those of `angel3_openapi`, list them
+
 ## 10.4.0
 
 ### Changes in 10.4.0

@@ -1,15 +1,17 @@
 # Change Log
 
+## 10.2.1
+
+### Fixes in 10.2.1
+
+* **Column names:** The `name` of a `@Column`, as `@Column(name: 'pub') String? get publisher`, names the field's column: in the migration, the query's fields, the reading of rows, `where`, `values`, the fields of a join, and the default keys of relations. It was ignored, and the column was named after the field. The model's JSON keeps the field's name. A table created by an earlier version has the field's column: rename it in a migration, or leave out the `name`
+
 ## 10.2.0
 
 ### Changes in 10.2.0
 
 * **SDK:** Requires Dart 3.14 or later, where it required 3.13
 * **Dependencies:** Depends on `build` 5.0.0 or later, where it depended on 4.0.0
-
-### Fixes in 10.2.0
-
-* **Column names:** The `name` of a `@Column`, as `@Column(name: 'pub') String? get publisher`, names the field's column: in the migration, the query's fields, the reading of rows, `where`, `values`, the fields of a join, and the default keys of relations. It was ignored, and the column was named after the field. The model's JSON keeps the field's name. A table created by an earlier version has the field's column: rename it in a migration, or leave out the `name`
 
 ## 10.1.0
 

@@ -1,5 +1,20 @@
 # Change Log
 
+## 10.3.0
+
+### Breaking changes in 10.3.0
+
+* **Breaking:** `requireAuthentication` refuses a request without a user with a 401 and `WWW-Authenticate: Bearer`, where it answered 403, and is tagged with a requirement of a 401. So does any resolution of the user of a request whose JWT has expired, is of another IP address with `enforceIp`, or is of a user who no longer exists, where it was a 403; `login` and `loginById` of a user who does not exist are still a 403. A 403 now always means a signed-in user who is not allowed: clients that sign in again on a 403 should do so on a 401
+* **Breaking:** An app has one `AngelAuth`: a second, of any `User` type, throws a `StateError` in `configureServer`, where it was accepted, sharing the `token` cookie, the token revival route and the `AngelAuth` of the app's container with the first. Give one `User` type roles for its kinds of user
+
+### New in 10.3.0
+
+* **Roles and permissions:** `Authorities`, the roles and permissions of a request's user, which `AngelAuth` gives of each request, of a user that is `HasAuthorities` or of a new `authoritiesOf`, with the roles a new `roleHierarchy` (`RoleHierarchy`) adds; `await req.authorities` in a handler. Without either, a check throws a `StateError`, a 500, and never passes. `Authorities.fromClaims` reads roles kept in a JWT
+* **Route checks:** `requireRole`, `requireAnyRole`, `requireAllRoles`, `requirePermission`, `requireAnyPermission` and `requireThat`: a 401 with `WWW-Authenticate: Bearer` without a user, a 403 to a user without the authority, whose body does not name it, logged at `FINE` on the `angel3_auth` logger; `OPTIONS` passes. They are tagged with their roles, which `angel3_openapi` 10.2.0 lists in the `security` of their routes, with a 403
+* **Controller annotations:** `@RequireRole`, `@RequireAnyRole`, `@RequireAllRoles`, `@RequirePermission` and `@RequireAnyPermission`, of `HandlerAnnotation` of `angel3_framework` 10.5.0, which this version requires, on a controller or a method
+* **Service hooks:** `restrictToRoles` and `restrictToPermission`; `restrictToOwner`, which lists only the user's records, answers 404 for another's, keeps the owner on `modify` and `update`, and lets `bypassRoles` through; and `associateCurrentUser`, which sets the owner of a new record. Calls without a request pass them, unless `allowInternal` is `false`
+* **Identity providers:** `RoleMapping` maps the groups of an identity provider to roles, dropping the groups it does not name
+
 ## 10.2.0
 
 ### Changes in 10.2.0

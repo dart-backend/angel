@@ -219,7 +219,7 @@ void main() {
       var site = Site();
       await site.start();
       var jwt = site.jwt(AuthToken(userId: 'bob'));
-      expect((await site.send('GET', '/me?token=$jwt')).status, 403);
+      expect((await site.send('GET', '/me?token=$jwt')).status, 401);
 
       var allowing = Site(allowTokenInQuery: true);
       await allowing.start();
@@ -509,7 +509,9 @@ void main() {
         '/basic',
         headers: {'authorization': 'Bearer $jwt'},
       );
-      expect(got.status, 403);
+      // A 401 of the JWT, which asks for no Basic credentials.
+      expect(got.status, 401);
+      expect(got.headers.value('www-authenticate'), isNot(contains('Basic')));
     });
 
     test(

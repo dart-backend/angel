@@ -1,5 +1,11 @@
 # Change Log
 
+## 10.2.0
+
+### New in 10.2.0
+
+* **Roles:** The roles of a route's `SecurityRequirement`s, as `angel3_auth`'s `requireRole` tags its handler with, are listed in its operation's `security`, by scheme, as OpenAPI 3.1 allows: `[{"bearer": ["admin"]}]`, or one alternative a role for `requireAnyRole(['analyst', 'admin'])`. The roles of requirements of the same scheme are joined. Their `forbiddenStatus` adds a `403` response, and their `description` is added to the operation's description. This version requires `angel3_framework` 10.5.0
+
 ## 10.1.0
 
 ### Changes in 10.1.0

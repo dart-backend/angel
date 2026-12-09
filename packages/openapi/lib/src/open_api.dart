@@ -252,9 +252,16 @@ class OpenApi {
   }
 
   /// Adds to [operation] the security of [requirements], each of which a
-  /// request must meet, of any one of its schemes, unless the operation
-  /// gives its own (as of `extra`), and the response of each to a request
-  /// that is not authenticated. The schemes are added to [schemes].
+  /// request must meet, of any one of its schemes and any one of its
+  /// alternatives of roles, unless the operation gives its own (as of
+  /// `extra`), and the responses of each to a request that is not
+  /// authenticated, or whose user has not the roles. The schemes are added
+  /// to [schemes].
+  ///
+  /// The roles are listed by scheme, as OpenAPI 3.1 allows of a scheme that
+  /// is not OAuth 2.0: those of requirements of the same scheme are joined.
+  /// The [SecurityRequirement.description]s are added to the operation's
+  /// description.
   static void _secure(
     Map<String, dynamic> operation,
     Set<SecurityRequirement> requirements,
@@ -266,14 +273,30 @@ class OpenApi {
       }
     }
     operation.putIfAbsent('security', () {
-      // Of each requirement one scheme: every combination.
+      // Of each requirement one scheme and one alternative of roles: every
+      // combination, each once.
       var alternatives = [<String, List<String>>{}];
       for (var requirement in requirements) {
-        alternatives = [
-          for (var chosen in alternatives)
-            for (var scheme in requirement.schemes)
-              {...chosen, scheme.name: <String>[]},
-        ];
+        var roleSets = requirement.roles.isEmpty
+            ? const [<String>[]]
+            : requirement.roles;
+        var next = <String, Map<String, List<String>>>{};
+        for (var chosen in alternatives) {
+          for (var scheme in requirement.schemes) {
+            for (var roles in roleSets) {
+              var combined = {
+                ...chosen,
+                scheme.name: {...?chosen[scheme.name], ...roles}.toList(),
+              };
+              var key = [
+                for (var MapEntry(:key, :value) in combined.entries)
+                  '$key:${value.join(',')}',
+              ].join(';');
+              next.putIfAbsent(key, () => combined);
+            }
+          }
+        }
+        alternatives = next.values.toList();
       }
       return alternatives;
     });
@@ -284,7 +307,23 @@ class OpenApi {
           '${requirement.status}',
           () => <String, String>{'description': 'Not authenticated'},
         );
+        if (requirement.forbiddenStatus case var status?) {
+          responses.putIfAbsent(
+            '$status',
+            () => <String, String>{'description': 'Forbidden'},
+          );
+        }
       }
+    }
+    var descriptions = [
+      for (var requirement in requirements) ?requirement.description,
+    ];
+    if (descriptions.isNotEmpty) {
+      var own = operation['description'];
+      var requires = 'Requires: ${descriptions.join('; ')}.';
+      operation['description'] = own is String && own.isNotEmpty
+          ? '$own\n\n$requires'
+          : requires;
     }
   }
 
