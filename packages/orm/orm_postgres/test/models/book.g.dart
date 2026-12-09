@@ -37,7 +37,7 @@ class AuthorMigration extends Migration {
       table.varChar('name', length: 255)
         ..defaultsTo('Tobe Osakwe')
         ..unique();
-      table.varChar('publisher', length: 255);
+      table.varChar('pub', length: 255);
     });
   }
 
@@ -60,26 +60,14 @@ class BookQuery extends Query<Book, BookQueryWhere> {
       _author = AuthorQuery(trampoline: trampoline, parent: this),
       'author_id',
       'id',
-      additionalFields: const [
-        'id',
-        'created_at',
-        'updated_at',
-        'name',
-        'publisher',
-      ],
+      additionalFields: const ['id', 'created_at', 'updated_at', 'name', 'pub'],
       trampoline: trampoline,
     );
     join(
       _partnerAuthor = AuthorQuery(trampoline: trampoline, parent: this),
       'partner_author_id',
       'id',
-      additionalFields: const [
-        'id',
-        'created_at',
-        'updated_at',
-        'name',
-        'publisher',
-      ],
+      additionalFields: const ['id', 'created_at', 'updated_at', 'name', 'pub'],
       trampoline: trampoline,
     );
   }
@@ -293,7 +281,7 @@ class AuthorQuery extends Query<Author, AuthorQueryWhere> {
 
   @override
   List<String> get fields {
-    const localFields = ['id', 'created_at', 'updated_at', 'name', 'publisher'];
+    const localFields = ['id', 'created_at', 'updated_at', 'name', 'pub'];
     return _selectedFields.isEmpty
         ? localFields
         : localFields
@@ -331,8 +319,8 @@ class AuthorQuery extends Query<Author, AuthorQueryWhere> {
       name: fields.contains('name')
           ? (row[fields.indexOf('name')] as String?)
           : null,
-      publisher: fields.contains('publisher')
-          ? (row[fields.indexOf('publisher')] as String?)
+      publisher: fields.contains('pub')
+          ? (row[fields.indexOf('pub')] as String?)
           : null,
     );
     return Optional.of(model);
@@ -350,7 +338,7 @@ class AuthorQueryWhere extends QueryWhere {
       createdAt = DateTimeSqlExpressionBuilder(query, 'created_at'),
       updatedAt = DateTimeSqlExpressionBuilder(query, 'updated_at'),
       name = StringSqlExpressionBuilder(query, 'name'),
-      publisher = StringSqlExpressionBuilder(query, 'publisher');
+      publisher = StringSqlExpressionBuilder(query, 'pub');
 
   final NumericSqlExpressionBuilder<int> id;
 
@@ -399,10 +387,10 @@ class AuthorQueryValues extends MapQueryValues {
   set name(String? value) => values['name'] = value;
 
   String? get publisher {
-    return (values['publisher'] as String?);
+    return (values['pub'] as String?);
   }
 
-  set publisher(String? value) => values['publisher'] = value;
+  set publisher(String? value) => values['pub'] = value;
 
   void copyFrom(Author model) {
     createdAt = model.createdAt;

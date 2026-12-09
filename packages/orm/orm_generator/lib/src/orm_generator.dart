@@ -125,7 +125,7 @@ class OrmGenerator extends GeneratorForAnnotation<Orm> {
 
               /* Remove casts no numeric values
             for (var field in ctx.effectiveFields) {
-              var name = ctx.buildContext.resolveFieldName(field.name);
+              var name = ctx.columnName(field.name);
               var type = ctx.columns[field.name]?.type;
               if (type == null) continue;
               if (floatTypes.contains(type)) {
@@ -182,11 +182,7 @@ class OrmGenerator extends GeneratorForAnnotation<Orm> {
             ..type = MethodType.getter
             ..body = Block((b) {
               var names = ctx.effectiveFields
-                  .map(
-                    (f) => literalString(
-                      ctx.buildContext.resolveFieldName(f.displayName)!,
-                    ),
-                  )
+                  .map((f) => literalString(ctx.columnName(f.displayName)!))
                   .toList();
               b.addExpression(
                 declareConst('localFields').assign(literalConstList(names)),
@@ -320,9 +316,7 @@ class OrmGenerator extends GeneratorForAnnotation<Orm> {
                 // may be a selection of them, in the order of the SELECT.
                 var expr = refer('row').index(
                   refer('fields').property('indexOf').call([
-                    literalString(
-                      ctx.buildContext.resolveFieldName(fieldName) ?? fieldName,
-                    ),
+                    literalString(ctx.columnName(fieldName) ?? fieldName),
                   ]),
                 );
                 if (isSpecialId(ctx, field)) {
@@ -442,11 +436,7 @@ class OrmGenerator extends GeneratorForAnnotation<Orm> {
                 }
                 expr = refer('fields')
                     .property('contains')
-                    .call([
-                      literalString(
-                        ctx.buildContext.resolveFieldName(fieldName)!,
-                      ),
-                    ])
+                    .call([literalString(ctx.columnName(fieldName)!)])
                     .conditional(expr, defaultRef);
                 args[fieldName] = expr;
               }
@@ -593,9 +583,8 @@ class OrmGenerator extends GeneratorForAnnotation<Orm> {
               // Add any manual SQL expressions.
               ctx.columns.forEach((name, col) {
                 if (col.hasExpression) {
-                  var lhs = refer('expressions').index(
-                    literalString(ctx.buildContext.resolveFieldName(name)!),
-                  );
+                  var lhs = refer('expressions')
+                      .index(literalString(ctx.columnName(name)!));
                   var rhs = literalString(col.expression!);
                   b.addExpression(lhs.assign(rhs));
                 }
@@ -609,7 +598,7 @@ class OrmGenerator extends GeneratorForAnnotation<Orm> {
 
               // Note: this is where subquery fields for relations are added.
               ctx.relations.forEach((fieldName, relation) {
-                //var name = ctx.buildContext.resolveFieldName(fieldName);
+                //var name = ctx.columnName(fieldName);
                 if (relation.type == RelationshipType.belongsTo ||
                     relation.type == RelationshipType.hasOne ||
                     relation.type == RelationshipType.hasMany) {
@@ -665,9 +654,7 @@ class OrmGenerator extends GeneratorForAnnotation<Orm> {
                   }
 
                   var additionalStrs = relationForeign.effectiveFields.map(
-                    (f) => relationForeign.buildContext.resolveFieldName(
-                      f.displayName,
-                    ),
+                    (f) => relationForeign.columnName(f.displayName),
                   );
 
                   var additionalFields = <Expression>[];
@@ -902,7 +889,7 @@ class OrmGenerator extends GeneratorForAnnotation<Orm> {
               ..modifier = FieldModifier.final$
               ..type = builderType;
 
-            var literal = ctx.buildContext.resolveFieldName(field.displayName);
+            var literal = ctx.columnName(field.displayName);
             if (literal != null) {
               //log.fine('Literal = ${field.name}  $literal');
               initializers.add(
@@ -978,7 +965,7 @@ class OrmGenerator extends GeneratorForAnnotation<Orm> {
 
               for (var field in ctx.effectiveFields) {
                 var fType = field.type;
-                var name = ctx.buildContext.resolveFieldName(field.displayName);
+                var name = ctx.columnName(field.displayName);
                 var type = ctx.columns[field.displayName]?.type;
                 if (type == null) continue;
                 if (const TypeChecker.typeNamed(List)
@@ -999,7 +986,7 @@ class OrmGenerator extends GeneratorForAnnotation<Orm> {
       // Each field generates a getter and setter
       for (var field in ctx.effectiveNormalFields) {
         var fType = field.type;
-        var name = ctx.buildContext.resolveFieldName(field.displayName);
+        var name = ctx.columnName(field.displayName);
         // The key of a relation is null until it is set, and its column, as
         // the relation may be null.
         var type = convertTypeReference(
@@ -1125,11 +1112,8 @@ class OrmGenerator extends GeneratorForAnnotation<Orm> {
                   var prop = refer('model').property(original);
 
                   // Add only if present
-                  var target = refer('values').index(
-                    literalString(
-                      ctx.buildContext.resolveFieldName(field.displayName)!,
-                    ),
-                  );
+                  var target = refer('values')
+                      .index(literalString(ctx.columnName(field.displayName)!));
 
                   var foreign =
                       customField.relationship.throughContext ??
@@ -1294,8 +1278,7 @@ String _pivotKeyOf(
   if (given != null) {
     var columns = {
       for (var r in through.relations.values) ?r.localKey,
-      for (var name in through.columns.keys)
-        ?through.buildContext.resolveFieldName(name),
+      for (var name in through.columns.keys) ?through.columnName(name),
     };
     if (columns.contains(given)) return given;
     throw InvalidGenerationSourceError(
