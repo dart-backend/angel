@@ -403,7 +403,7 @@ void main() {
         '</samlp:Response>',
         '<saml:EncryptedAssertion/></samlp:Response>',
       );
-      expect(validate(xml), refusedWith('Encrypted assertions'));
+      expect(validate(xml), refusedWith('must hold one <Assertion>'));
     });
 
     test('for another destination', () {

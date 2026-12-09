@@ -1,11 +1,10 @@
-import 'dart:convert';
-import 'dart:io';
 import 'dart:math';
 
 import 'package:xml/xml.dart';
 
 import 'constants.dart';
 import 'options.dart';
+import 'redirect_binding.dart';
 
 final _random = Random.secure();
 
@@ -64,19 +63,30 @@ class AuthnRequest {
   }
 
   /// The IdP's sign-in URL, with this request in the HTTP-Redirect binding:
-  /// deflated, base64-encoded, as `SAMLRequest`, and with [relayState].
-  Uri redirectUrl({String? relayState}) {
-    final deflated = ZLibCodec(
-      raw: true,
-      level: 9,
-    ).encode(utf8.encode(toXml()));
-    final sso = options.idp.ssoUrl;
-    return sso.replace(
-      queryParameters: {
-        ...sso.queryParameters,
-        'SAMLRequest': base64.encode(deflated),
-        'RelayState': ?relayState,
-      },
-    );
-  }
+  /// deflated, base64-encoded, as `SAMLRequest`, with [relayState], and
+  /// signed if [Saml2Options.signRequests] is set.
+  Uri redirectUrl({String? relayState}) => redirectUrlOf(
+    options,
+    options.idp.ssoUrl,
+    'SAMLRequest',
+    toXml(),
+    relayState: relayState,
+  );
 }
+
+/// [target] with [xml], a message of this application, in the HTTP-Redirect
+/// binding, signed as [options] say.
+Uri redirectUrlOf(
+  Saml2Options options,
+  Uri target,
+  String parameter,
+  String xml, {
+  String? relayState,
+}) => redirectUrl(
+  target,
+  parameter,
+  xml,
+  relayState: relayState,
+  signingKey: options.signRequests ? options.spCredentials : null,
+  signatureAlgorithm: options.requestSignatureAlgorithm,
+);

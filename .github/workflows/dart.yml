@@ -148,3 +148,38 @@ jobs:
           POSTGRES_USERNAME: postgres
           POSTGRES_DB: postgres
 
+  job_003:
+    name: Validate route package
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v2
+
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: "3.14.0"
+
+      - id: angel3_route_upgrade
+        name: angel3_route; Upgrade depedencies
+        working-directory: packages/route
+        run: dart pub upgrade
+
+      - name: angel3_route; Verify formatting
+        working-directory: packages/route
+        run: dart format --output=none --set-exit-if-changed .
+
+      # Consider passing '--fatal-infos' for slightly stricter analysis.
+      - name: angel3_route; Analyze source code
+        working-directory: packages/route
+        run: dart analyze
+
+      - name: angel3_route; Run tests
+        working-directory: packages/route
+        run: dart test
+
+      # The hash and push state routers, in the runner's Google Chrome. The
+      # files run one at a time (dart_test.yaml), as they share the tab's
+      # history.
+      - name: angel3_route; Run browser tests
+        working-directory: packages/route
+        run: dart test -p chrome
