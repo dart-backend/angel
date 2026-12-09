@@ -5,6 +5,7 @@ import 'package:logging/logging.dart';
 
 import '../auth_token.dart';
 import '../authorities.dart';
+import '../non_empty.dart';
 import 'challenge.dart';
 
 final _log = Logger('angel3_auth');
@@ -26,9 +27,10 @@ RequestHandler requireRole(String role) => _authorize(
 );
 
 /// Requires the request's user to have one of [roles], as [requireRole]
-/// does.
+/// does. There must be at least one: an empty list throws an
+/// [ArgumentError], as do those of the other checks of a list.
 RequestHandler requireAnyRole(Iterable<String> roles) {
-  var any = roles.toList();
+  var any = nonEmpty(roles, 'roles');
   return _authorize(
     [
       for (var role in any) [role],
@@ -41,7 +43,7 @@ RequestHandler requireAnyRole(Iterable<String> roles) {
 /// Requires the request's user to have every one of [roles], as
 /// [requireRole] does.
 RequestHandler requireAllRoles(Iterable<String> roles) {
-  var all = roles.toList();
+  var all = nonEmpty(roles, 'roles');
   return _authorize(
     [all],
     'the roles ${all.join(', ')}',
@@ -63,7 +65,7 @@ RequestHandler requirePermission(String permission) => _authorize(
 /// Requires the request's user to have one of [permissions], as
 /// [requirePermission] does.
 RequestHandler requireAnyPermission(Iterable<String> permissions) {
-  var any = permissions.toList();
+  var any = nonEmpty(permissions, 'permissions');
   return _authorize(
     [
       for (var permission in any) [permission],
@@ -116,15 +118,8 @@ Future<Authorities> _authoritiesOf(
   RequestContext req,
   ResponseContext res,
 ) async {
-  var container = req.container;
-  if (container == null || !container.has<Future<Authorities>>()) {
-    throw StateError(
-      'The request has no Authorities: configure the app with '
-      'AngelAuth.configureServer before checking roles.',
-    );
-  }
   try {
-    return await container.makeAsync<Authorities>();
+    return await req.authorities;
   } on AngelHttpException catch (e) {
     if (e.statusCode == 401) challenge(res);
     rethrow;

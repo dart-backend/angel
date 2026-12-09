@@ -13,7 +13,14 @@ import 'challenge.dart';
 /// authentication, and a `401`, which documents of the API list.
 RequestHandler forceBasicAuth<User>({String? realm}) {
   return _forceBasicAuth.tag((RequestContext req, ResponseContext res) async {
-    if (await _hasUser<User>(req)) return true;
+    try {
+      if (await _hasUser<User>(req)) return true;
+    } on AngelHttpException catch (e) {
+      // A JWT that is not valid, as one that has expired: asked for again,
+      // not for a password.
+      if (e.statusCode == 401) challenge(res);
+      rethrow;
+    }
 
     res.headers['www-authenticate'] = 'Basic realm="${realm ?? 'angel3_auth'}"';
     throw AngelHttpException.notAuthenticated();

@@ -7,6 +7,7 @@ import 'package:crypto/crypto.dart';
 import 'package:logging/logging.dart';
 
 import 'auth_token.dart';
+import 'middleware/challenge.dart';
 import 'authorities.dart';
 import 'options.dart';
 import 'strategy.dart';
@@ -194,13 +195,13 @@ class AngelAuth<User> {
       var req = container.make<RequestContext>();
       var res = container.make<ResponseContext>();
 
+      // No challenge here: a caller may catch the 401 and go on, as
+      // requireAuthentication(throwError: false) does. Those that answer
+      // with it, as the checks and the hooks, ask for a JWT.
       var result = await _decodeJwt(req, res);
-      if (result != null) {
-        return result;
-      } else {
-        _log.fine('JWT is null');
-        throw AngelHttpException.notAuthenticated();
-      }
+      if (result != null) return result;
+      _log.fine('JWT is null');
+      throw AngelHttpException.notAuthenticated();
     });
 
     appContainer.registerLazySingleton<Future<User>>((container) async {
@@ -259,12 +260,12 @@ class AngelAuth<User> {
     }
   }
 
-  /// Throws a 403 if [token] may not be used by [req]: of another IP address
+  /// Throws a 401 if [token] may not be used by [req]: of another IP address
   /// when [enforceIp].
   void _checkIp(AuthToken token, RequestContext req) {
     if (enforceIp && req.ip != token.ipAddress) {
       _log.warning('JWT cannot be accessed from this IP address');
-      throw AngelHttpException.forbidden(
+      throw AngelHttpException.notAuthenticated(
         message: 'JWT cannot be accessed from this IP address.',
       );
     }
@@ -286,7 +287,7 @@ class AngelAuth<User> {
   }
 
   /// The user of [userId], or a 403 if there is none (any more), or a 401
-  /// if [ofRequest], as of the JWT a request came with.
+  /// if [ofRequest], as of a JWT that a request came with.
   Future<User> _userOf(String userId, {bool ofRequest = false}) async {
     var user = await deserializer(userId);
     if (user == null) {
@@ -352,12 +353,7 @@ class AngelAuth<User> {
     if (jwt != null) {
       var token = AuthToken.validate(jwt, _hs256);
       // A JWT that cannot authenticate the request: a 401, as no JWT.
-      if (enforceIp && req.ip != token.ipAddress) {
-        _log.warning('JWT cannot be accessed from this IP address');
-        throw AngelHttpException.notAuthenticated(
-          message: 'JWT cannot be accessed from this IP address.',
-        );
-      }
+      _checkIp(token, req);
 
       if (token.isExpired()) {
         _log.warning('Expired JWT');
@@ -428,8 +424,21 @@ class AngelAuth<User> {
 
   /// Exchanges a JWT that is still valid, or expired by no more than
   /// [reviveGracePeriod], for a new one, of the user it is of, who must still
-  /// exist.
+  /// exist. A JWT that cannot be revived is a `401`, as one that cannot
+  /// authenticate a request: the client must sign in again.
   Future<Map<String, dynamic>> _reviveJwt(
+    RequestContext req,
+    ResponseContext res,
+  ) async {
+    try {
+      return await _revive(req, res);
+    } on AngelHttpException catch (e) {
+      if (e.statusCode == 401) challenge(res);
+      rethrow;
+    }
+  }
+
+  Future<Map<String, dynamic>> _revive(
     RequestContext req,
     ResponseContext res,
   ) async {
@@ -446,7 +455,7 @@ class AngelAuth<User> {
 
     if (jwt == null || jwt.isEmpty) {
       _log.warning('No JWT provided');
-      throw AngelHttpException.forbidden(message: 'No JWT provided');
+      throw AngelHttpException.notAuthenticated(message: 'No JWT provided');
     }
 
     var token = AuthToken.validate(jwt, _hs256);
@@ -454,10 +463,10 @@ class AngelAuth<User> {
 
     if (token.isExpired(DateTime.now().subtract(reviveGracePeriod))) {
       _log.warning('Expired JWT');
-      throw AngelHttpException.forbidden(message: 'Expired JWT.');
+      throw AngelHttpException.notAuthenticated(message: 'Expired JWT.');
     }
 
-    var user = await _userOf(token.userId);
+    var user = await _userOf(token.userId, ofRequest: true);
     var revived = AuthToken(
       userId: token.userId,
       lifeSpan: _jwtLifeSpan,

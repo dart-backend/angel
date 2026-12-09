@@ -165,14 +165,17 @@ Services get hooks: functions that return a `HookedServiceEventListener`, for `H
 | `restrictToOwner({required String field, required Object? Function(User) idOf, Iterable<String> bypassRoles = const [], Object? Function(Data)? ownerOf})` | Limits each user to their own records, as described below. |
 | `associateCurrentUser({required String field, required Object? Function(User) idOf, Data Function(Data, Object?)? assign})` | On `create`, sets `field` to the user's ID, overwriting any value the client sent. |
 
-The user type comes from the parameter of `idOf`, as in `idOf: (User u) => u.id`: Dart can't take some type arguments of a call and infer the others, which are the service's. Records and data are read as maps; `ownerOf` reads the owner of a record of another type, and `assign` sets the owner of data of another type.
+The user type comes from the parameter of `idOf`, as in `idOf: (User u) => u.id`: Dart can't take some type arguments of a call and infer the others, which are the service's. An untyped `idOf` would look up a user of `dynamic`, so the hooks throw an `ArgumentError` for it. A user whose `idOf` is `null` is refused with a 403, so that no user owns the records that have none. Records and data are read as maps; `ownerOf` reads the owner of a record of another type, and `assign` sets the owner of data of another type.
 
 `restrictToOwner` acts on each method:
 
-- `index`: adds `field` = the user's ID to `params['query']`, which `MapService` and `angel3_orm_service` both read.
+- `index`: adds `field` = the user's ID to `params['query']`, which `MapService` and `angel3_orm_service` both read, and drops any record of another owner from the result, in case the service ignores the query. It filters through `mapResult`, new on `HookedServiceEvent` in `angel3_framework` 10.5.0, which maps a method's result before the `after` hooks run. Unlike `cancel`, the `before` hooks added after it still run, so two owner hooks (tenant, then author) or a role check after it all apply. Records that aren't maps need `ownerOf`, as on the other methods, or it throws a `StateError`: listing them as the query gives them would fail open on a service that ignores it. As an `after` hook, it filters the result of `index` and checks that of `read`, and throws for `modify`, `update` and `remove`, whose change is already made.
 - `read`, `modify`, `update` and `remove`: reads the record through the service first, and throws a 404 unless its `field` is the user's ID. A 404, not a 403, so that IDs of other users' records can't be probed.
 - `modify` and `update` keep the owner: an `update`'s data, and a `modify`'s that has `field`, get `field` set to the user's ID.
 - A user with one of `bypassRoles`, such as `admin`, passes without the limit.
+- `create` isn't checked: `associateCurrentUser` sets the owner of a new record. Data that isn't a map needs `assign` on `modify` and `update`, or they throw, so the owner is always kept.
+- WebSocket events aren't filtered: `angel3_websocket` sends every connected client the `created`, `modified`, `updated` and `removed` events of every record. The app filters them with `ws:filter`, or doesn't expose owner-restricted services over WebSockets.
+- Owners are compared as values, and as text when either is a number or a string, as a URL's ID and a database's may differ in type, and an ID such as a `UuidValue` may be stored as text. Two other objects must be equal, as any two of the default `toString` would match as text. The query of `index` is compared by the service, `MapService` strictly, so `idOf` should return the ID in the type the records store it in.
 
 ```dart
 final posts = app.use('/api/posts', PostService()) as HookedService;
@@ -245,6 +248,8 @@ Responses:
 - No credentials, or invalid ones: 401, with `WWW-Authenticate: Bearer`.
 - Authenticated but without the authority: 403. The body doesn't name the missing role, so that it reveals nothing about the authorization model.
 - A record owned by someone else, through `restrictToOwner`: 404.
+- A JWT that the token revival route can't revive: 401, with `WWW-Authenticate: Bearer`.
+- An empty list of roles or permissions, given to a check: an `ArgumentError` when the route is set up.
 - A misconfiguration, such as no `authoritiesOf` and a `User` that isn't `HasAuthorities`: 500, logged at `SEVERE`. Never a pass.
 
 Each denial is logged at `FINE` on the `angel3_auth` logger, with the user's ID, the method and path, and what was required, for audits. Logging every check is left to the app, as most checks pass.
@@ -284,7 +289,7 @@ All changes but the two above are additive, so each package takes a minor versio
 
 | Order | Package | Change | Version |
 | --- | --- | --- | --- |
-| 1 | `angel3_framework` | `HandlerAnnotation`, read by `Controller`; `SecurityRequirement.roles` | 10.4.0 → 10.5.0 |
+| 1 | `angel3_framework` | `HandlerAnnotation`, read by `Controller`; `SecurityRequirement.roles`; `HookedServiceEvent.mapResult` | 10.4.0 → 10.5.0 |
 | 2 | `angel3_openapi` | Roles in `security`, and the 403 response | 10.1.0 → 10.2.0, requires framework 10.5.0 |
 | 3 | `angel3_auth` | `Authorities`, `HasAuthorities`, `RoleHierarchy`, `RoleMapping`, the middleware, annotations and hooks, `AngelAuth.authoritiesOf` and `roleHierarchy`; `requireAuthentication` answers 401; one `AngelAuth` per app | 10.2.0 → 10.3.0, requires framework 10.5.0 |
 

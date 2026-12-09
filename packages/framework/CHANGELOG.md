@@ -6,6 +6,7 @@
 
 * **Handler annotations:** An annotation that extends `HandlerAnnotation` adds its `handler`, a middleware built from the annotation's arguments, to the routes of the `Controller` or controller method it is on, as `angel3_auth`'s `@RequireRole('admin')` does: `@Expose(middleware:)` takes only constant handlers, so top-level functions. Before a method's handler run the middleware of the class's `@Expose`, the handlers of the class's annotations, the controller's `middleware`, the middleware of the method's `@Expose`, then the handlers of the method's annotations. They are read through the reflector
 * **Security requirements:** `SecurityRequirement` has `roles`, alternatives of roles that a request's user must have, a `forbiddenStatus` for a user without them, and a `description` of a check that roles cannot describe, so that documents of an API, such as those of `angel3_openapi`, list them
+* **Result maps of hooks:** `HookedServiceEvent.mapResult`, of a `before` event, maps the result of the method once the service gives it, or a hook that canceled the call, and before the `after` hooks run, so that a hook can filter what a method returns, as `angel3_auth`'s `restrictToOwner` does, without ending the call as `cancel` does. Maps run last-registered first. `index` accepts a mapped or canceled list of any element type, whose items must be `Data`
 
 ## 10.4.0
 

@@ -210,4 +210,62 @@ void main() {
       {'id': '1'},
     ]);
   });
+
+  group('mapResult', () {
+    late HookedService<String?, Map<String, dynamic>, MapService> typed;
+
+    setUp(() async {
+      typed = HookedService(MapService());
+      await typed.inner.create({'title': 'a', 'owner': 'x'});
+      await typed.inner.create({'title': 'b', 'owner': 'y'});
+    });
+
+    List<Object?> onlyX(Object? result) => [
+      for (var item in result as List)
+        if ((item as Map)['owner'] == 'x') item,
+    ];
+
+    test('maps the result, and the hooks after it still run', () async {
+      var ran = <String>[];
+      typed.beforeIndexed
+        ..listen((e) {
+          ran.add('first');
+          e.mapResult(onlyX);
+        })
+        ..listen((e) => ran.add('second'));
+      typed.afterIndexed.listen((e) => ran.add('after ${e.result.length}'));
+      var items = await typed.index();
+      expect(items.map((i) => i['title']), ['a']);
+      expect(ran, ['first', 'second', 'after 1']);
+    });
+
+    test('maps run last-registered first, each of the one before', () async {
+      typed.beforeRead
+        ..listen(
+          (e) => e.mapResult(
+            (r) => <String, dynamic>{...r as Map, 'trail': 'outer'},
+          ),
+        )
+        ..listen(
+          (e) => e.mapResult(
+            (r) => <String, dynamic>{...r as Map, 'trail': 'inner'},
+          ),
+        );
+      var id = typed.inner.items.first['id'] as String;
+      expect((await typed.read(id))['trail'], 'outer');
+    });
+
+    test('maps the result of a hook that canceled the call', () async {
+      typed.beforeIndexed
+        ..listen((e) => e.mapResult(onlyX))
+        ..listen((e) => e.cancel(typed.inner.items.toList()));
+      var items = await typed.index();
+      expect(items.map((i) => i['title']), ['a']);
+    });
+
+    test('of an after event is a StateError', () async {
+      typed.afterIndexed.listen((e) => e.mapResult((r) => r));
+      await expectLater(typed.index(), throwsStateError);
+    });
+  });
 }

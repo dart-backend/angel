@@ -120,12 +120,24 @@ final class RoleMapping {
 /// The [Authorities] of a request.
 extension RequestAuthorities on RequestContext {
   /// The [Authorities] of the request's user, as `AngelAuth` resolves them.
-  /// Throws a 401 if the request has no user, as with no JWT.
-  Future<Authorities> get authorities {
+  /// Throws a 401 if the request has no user, as with no JWT, and a
+  /// [StateError] if the app has no `AngelAuth`.
+  ///
+  /// They are always of `AngelAuth`, of the request's user: an [Authorities]
+  /// registered in a container is not read, as one of the app's container
+  /// would be of every request, even one without a user.
+  Future<Authorities> get authorities async {
     var container = this.container;
     if (container == null) {
-      throw AngelHttpException.notAuthenticated();
+      throw StateError('The request has no container, of its Authorities.');
     }
-    return container.makeAsync<Authorities>();
+    if (!container.has<Future<Authorities>>()) {
+      throw StateError(
+        'The request has no Authorities: configure the app with '
+        'AngelAuth.configureServer before checking roles.',
+      );
+    }
+    // Not makeAsync, which would take an Authorities registered first.
+    return container.make<Future<Authorities>>();
   }
 }

@@ -18,6 +18,65 @@ class User implements HasAuthorities {
   const User(this.id, {this.roles = const {}, this.permissions = const {}});
 }
 
+/// An ID that is neither a number nor a string, as a `UuidValue`.
+class Uuid {
+  final String text;
+  const Uuid(this.text);
+  @override
+  bool operator ==(Object other) => other is Uuid && other.text == text;
+  @override
+  int get hashCode => text.hashCode;
+  @override
+  String toString() => text;
+  String toJson() => text;
+}
+
+/// A record that is not a map, as of `angel3_orm_service`.
+class Post {
+  final String id;
+  final String authorId;
+  const Post(this.id, this.authorId);
+  Map<String, String> toJson() => {'id': id, 'authorId': authorId};
+}
+
+/// A service of [Post]s that reads the owner query, as an ORM service does.
+class PostService extends Service<String, Post> {
+  final posts = [const Post('1', 'alice'), const Post('2', 'bob')];
+
+  /// Whether [index] reads the owner query: a service may not.
+  final bool readsQuery;
+
+  PostService({this.readsQuery = true});
+
+  @override
+  Future<List<Post>> index([Map<String, dynamic>? params]) async {
+    var query = params?['query'] as Map?;
+    var authorId = readsQuery ? (query?['authorId']) : null;
+    return [
+      for (var post in posts)
+        if (authorId == null || post.authorId == authorId) post,
+    ];
+  }
+
+  @override
+  Future<Post> read(String id, [Map<String, dynamic>? params]) async =>
+      posts.firstWhere((post) => post.id == id);
+
+  @override
+  Future<Post> update(
+    String id,
+    Post data, [
+    Map<String, dynamic>? params,
+  ]) async {
+    posts[posts.indexWhere((post) => post.id == id)] = data;
+    return data;
+  }
+
+  @override
+  Future<Post> modify(String id, Post data, [Map<String, dynamic>? params]) =>
+      update(id, data, params);
+}
+
 /// A user type that knows no roles, for `authoritiesOf`.
 class Plain {
   final String id;
@@ -272,6 +331,13 @@ void main() {
       expect(rq.response.statusCode, 401);
     });
 
+    test('of an empty list throw', () {
+      expect(() => requireAnyRole([]), throwsArgumentError);
+      expect(() => requireAllRoles([]), throwsArgumentError);
+      expect(() => requireAnyPermission([]), throwsArgumentError);
+      expect(() => restrictToRoles([]), throwsArgumentError);
+    });
+
     test('are tagged with their roles, for documents', () {
       SecurityRequirement of(RequestHandler h) =>
           SecurityRequirement.of(h).single;
@@ -325,6 +391,20 @@ void main() {
   });
 
   group('resolution', () {
+    test('Authorities registered in the app container are not used', () async {
+      var site = Site();
+      await site.start();
+      site.app.container.registerSingleton(const Authorities(roles: {'judge'}));
+      site.app.get(
+        '/court',
+        (req, res) => 'ok',
+        middleware: [requireRole('judge')],
+      );
+      // No JWT: no user, whatever the app's container holds.
+      expect((await site.send('GET', '/court')).status, 401);
+      expect((await site.send('GET', '/court', as: 'carol')).status, 403);
+    });
+
     test('authoritiesOf is used over HasAuthorities', () async {
       var site = Site(
         authoritiesOf: (user, token) => Authorities(roles: {'from-${user.id}'}),
@@ -453,6 +533,280 @@ void main() {
       expect(inner().items.map((p) => p['title']), contains('Alice\'s'));
       var bobs = idOf('Bob\'s');
       expect((await site.send('GET', '/posts/$bobs', as: 'bob')).status, 200);
+    });
+
+    test('restrictToOwner drops others\' records of a service that ignores '
+        'the query', () async {
+      var open =
+          site.app.use('/open', MapService(allowQuery: false)) as HookedService;
+      open.beforeAll(
+        restrictToOwner(field: 'authorId', idOf: (User u) => u.id),
+      );
+      await open.create({'title': 'Alice\'s', 'authorId': 'alice'});
+      await open.create({'title': 'Bob\'s', 'authorId': 'bob'});
+      var got = await site.send('GET', '/open', as: 'bob');
+      expect(got.status, 200);
+      expect((got.body as List).map((p) => (p as Map)['title']), ['Bob\'s']);
+    });
+
+    test('a user without an ID is a 403, and owns no record', () async {
+      var anon = site.app.use('/anon', MapService()) as HookedService;
+      anon
+        ..beforeAll(restrictToOwner(field: 'authorId', idOf: (User u) => null))
+        ..beforeCreated.listen(
+          associateCurrentUser(field: 'authorId', idOf: (User u) => null),
+        );
+      // A record without an owner, as of server code.
+      var orphan = await anon.create({'title': 'Orphan'}) as Map;
+      var path = '/anon/${orphan['id']}';
+      expect((await site.send('GET', path, as: 'bob')).status, 403);
+      expect((await site.send('DELETE', path, as: 'bob')).status, 403);
+      expect((await site.send('GET', '/anon', as: 'bob')).status, 403);
+      expect(
+        (await site.send('POST', '/anon', as: 'bob', body: {})).status,
+        403,
+      );
+      expect(await anon.index(), hasLength(1));
+    });
+
+    test('owners of numbers and strings of the same text match', () async {
+      var sevens = site.app.use('/sevens', MapService()) as HookedService;
+      sevens.beforeAll(
+        restrictToOwner(field: 'authorId', idOf: (User u) => '7'),
+      );
+      // Owners of numbers, as of a database, and of other text.
+      var seven = await sevens.create({'authorId': 7}) as Map;
+      var eight = await sevens.create({'authorId': 8}) as Map;
+      var got = await site.send('GET', '/sevens', as: 'bob');
+      expect((got.body as List).map((p) => (p as Map)['id']), [seven['id']]);
+      expect(
+        (await site.send('GET', '/sevens/${seven['id']}', as: 'bob')).status,
+        200,
+      );
+      expect(
+        (await site.send('GET', '/sevens/${eight['id']}', as: 'bob')).status,
+        404,
+      );
+    });
+
+    test('stacked owner hooks and later checks all run on index', () async {
+      var shared = site.app.use('/shared', MapService()) as HookedService;
+      shared
+        ..beforeAll(restrictToOwner(field: 'team', idOf: (User u) => 'red'))
+        ..beforeAll(restrictToOwner(field: 'authorId', idOf: (User u) => u.id))
+        ..beforeAll(restrictToRoles(['editor']));
+      await shared.create({
+        'title': 'Bob red',
+        'team': 'red',
+        'authorId': 'bob',
+      });
+      await shared.create({
+        'title': 'Alice red',
+        'team': 'red',
+        'authorId': 'alice',
+      });
+      await shared.create({
+        'title': 'Bob blue',
+        'team': 'blue',
+        'authorId': 'bob',
+      });
+      var got = await site.send('GET', '/shared', as: 'bob');
+      expect((got.body as List).map((p) => (p as Map)['title']), ['Bob red']);
+      // A role check after the owner hooks is not skipped.
+      expect((await site.send('GET', '/shared', as: 'carol')).status, 403);
+    });
+
+    test('records that are not maps need ownerOf, on index too', () async {
+      var typed = site.app.use('/typed', PostService()) as HookedService;
+      typed.beforeAll(
+        restrictToOwner(field: 'authorId', idOf: (User u) => u.id),
+      );
+      // A StateError, a 500, not the records of the query unchecked.
+      expect((await site.send('GET', '/typed', as: 'bob')).status, 500);
+    });
+
+    test(
+      'index canceled without a result by an earlier hook is empty',
+      () async {
+        var quiet = site.app.use('/quiet', MapService()) as HookedService;
+        quiet
+          ..beforeAll(
+            restrictToOwner(field: 'authorId', idOf: (User u) => u.id),
+          )
+          ..beforeIndexed.listen((e) => e.cancel());
+        await quiet.create({'authorId': 'bob'});
+        var got = await site.send('GET', '/quiet', as: 'bob');
+        expect(got.status, 200);
+        expect(got.body, isEmpty);
+      },
+    );
+
+    test('as an after hook, it lets create pass', () async {
+      var late = site.app.use('/late', MapService()) as HookedService;
+      late.afterAll(restrictToOwner(field: 'authorId', idOf: (User u) => u.id));
+      var got = await site.send(
+        'POST',
+        '/late',
+        as: 'bob',
+        body: {'authorId': 'bob'},
+      );
+      expect(got.status, 201);
+      expect((late.inner as MapService).items, hasLength(1));
+    });
+
+    test('as an after hook, it filters index and checks read', () async {
+      var late = site.app.use('/late', MapService()) as HookedService;
+      late.afterAll(restrictToOwner(field: 'authorId', idOf: (User u) => u.id));
+      var bobs =
+          await late.create({'title': 'Bob\'s', 'authorId': 'bob'}) as Map;
+      var alices =
+          await late.create({'title': 'Alice\'s', 'authorId': 'alice'}) as Map;
+      var got = await site.send('GET', '/late', as: 'bob');
+      expect((got.body as List).map((p) => (p as Map)['title']), ['Bob\'s']);
+      expect(
+        (await site.send('GET', '/late/${bobs['id']}', as: 'bob')).status,
+        200,
+      );
+      expect(
+        (await site.send('GET', '/late/${alices['id']}', as: 'bob')).status,
+        404,
+      );
+      // Too late for a change, made already: a StateError.
+      expect(
+        (await site.send('DELETE', '/late/${bobs['id']}', as: 'bob')).status,
+        500,
+      );
+    });
+
+    test('a 401 of a hook asks for a JWT', () async {
+      var got = await site.send('GET', '/posts');
+      expect(got.status, 401);
+      expect(got.headers.value('www-authenticate'), 'Bearer');
+    });
+
+    test('ownerOf filters records that are not maps', () async {
+      var ignoring = PostService(readsQuery: false);
+      var typed = HookedService<String, Post, PostService>(ignoring);
+      typed.beforeAll(
+        restrictToOwner(
+          field: 'authorId',
+          idOf: (User u) => u.id,
+          ownerOf: (Post p) => p.authorId,
+        ),
+      );
+      // The service ignores the query: the result is filtered.
+      var rq = MockHttpRequest('GET', Uri.parse('/'));
+      await rq.close();
+      var req = await site.http.createRequestContext(rq, rq.response);
+      var res = await site.http.createResponseContext(rq, rq.response, req);
+      req.container!.registerSingleton<User>(users['bob']!);
+      req.container!.registerSingleton(const Authorities());
+      var posts = await typed.index({
+        '__requestctx': req,
+        '__responsectx': res,
+      });
+      expect(posts.map((p) => p.id), ['2']);
+    });
+
+    test('IDs of objects match their text, and equal objects', () async {
+      var uuids = site.app.use('/uuids', MapService()) as HookedService;
+      uuids.beforeAll(
+        restrictToOwner(field: 'authorId', idOf: (User u) => Uuid(u.id)),
+      );
+      var text =
+          await uuids.create({'title': 'Text', 'authorId': 'bob'}) as Map;
+      var object = await uuids.create({
+        'title': 'Object',
+        'authorId': const Uuid('bob'),
+      }) as Map;
+      var other = await uuids.create({
+        'title': 'Other',
+        'authorId': const Uuid('alice'),
+      }) as Map;
+      Future<int> status(Map record) async =>
+          (await site.send('GET', '/uuids/${record['id']}', as: 'bob')).status;
+      expect(await status(text), 200);
+      expect(await status(object), 200);
+      expect(await status(other), 404);
+    });
+
+    group('typed data on modify and update', () {
+      late PostService store;
+      late HookedService<String, Post, PostService> typed;
+
+      Future<Map<String, dynamic>> paramsOf(String user) async {
+        var rq = MockHttpRequest('GET', Uri.parse('/'));
+        await rq.close();
+        var req = await site.http.createRequestContext(rq, rq.response);
+        var res = await site.http.createResponseContext(rq, rq.response, req);
+        req.container!.registerSingleton<User>(users[user]!);
+        return {'__requestctx': req, '__responsectx': res};
+      }
+
+      setUp(() {
+        store = PostService();
+        typed = HookedService(store);
+      });
+
+      test('without assign throws, keeping the record', () async {
+        typed.beforeAll(
+          restrictToOwner(
+            field: 'authorId',
+            idOf: (User u) => u.id,
+            ownerOf: (Post p) => p.authorId,
+          ),
+        );
+        // Bob would give his post to Alice.
+        await expectLater(
+          typed.update('2', const Post('2', 'alice'), await paramsOf('bob')),
+          throwsStateError,
+        );
+        await expectLater(
+          typed.modify('2', const Post('2', 'alice'), await paramsOf('bob')),
+          throwsStateError,
+        );
+        expect(store.posts[1].authorId, 'bob');
+      });
+
+      test('with assign keeps the owner', () async {
+        typed.beforeAll(
+          restrictToOwner(
+            field: 'authorId',
+            idOf: (User u) => u.id,
+            ownerOf: (Post p) => p.authorId,
+            assign: (Post p, id) => Post(p.id, '$id'),
+          ),
+        );
+        var saved = await typed.update(
+          '2',
+          const Post('2', 'alice'),
+          await paramsOf('bob'),
+        );
+        expect(saved.authorId, 'bob');
+        expect(store.posts[1].authorId, 'bob');
+      });
+    });
+
+    test('a nullable user type throws', () {
+      expect(
+        () => restrictToOwner(field: 'authorId', idOf: (User? u) => u?.id),
+        throwsArgumentError,
+      );
+      expect(
+        () => associateCurrentUser(field: 'authorId', idOf: (User? u) => u?.id),
+        throwsArgumentError,
+      );
+    });
+
+    test('an untyped idOf throws', () {
+      expect(
+        () => restrictToOwner(field: 'authorId', idOf: (u) => u),
+        throwsArgumentError,
+      );
+      expect(
+        () => associateCurrentUser(field: 'authorId', idOf: (u) => u),
+        throwsArgumentError,
+      );
     });
 
     test('a bypass role is not limited', () async {
