@@ -45,7 +45,7 @@ final saml = Saml2Strategy<User>(
   // Find or create the user of a checked assertion, or return null.
   (assertion, req, res) => users.findOrCreate(
     email: assertion.attribute('email') ?? assertion.nameId,
-    groups: assertion.attributes['groups'] ?? const [],
+    roles: roleMapping.rolesOf(assertion.attributes['groups'] ?? const []),
   ),
 );
 auth.strategies['saml'] = saml;
@@ -59,6 +59,15 @@ app.post(
     AngelAuthOptions(successRedirect: '/', failureRedirect: '/login-failed'),
   ),
 );
+```
+
+`roleMapping` maps the IdP's groups to the app's roles, for the role checks of `angel3_auth` 10.3.0, such as `requireRole('admin')`. Groups it doesn't name give no role, so a group created at the IdP can't grant one by its name:
+
+```dart
+const roleMapping = RoleMapping({
+  'cn=app-admins,ou=groups,dc=example,dc=com': {'admin'},
+  'Engineering': {'editor'},
+});
 ```
 
 See the [example](example/example.dart) for a complete app.

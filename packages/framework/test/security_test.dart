@@ -29,4 +29,27 @@ void main() {
     ]);
     expect(SecurityRequirement.of(chain([(req, res) => true])), isEmpty);
   });
+
+  test('a requirement requires no roles unless given', () {
+    const plain = SecurityRequirement([SecurityScheme.bearer]);
+    expect(plain.roles, [isEmpty]);
+    expect(plain.forbiddenStatus, isNull);
+    expect(plain.description, isNull);
+
+    const admin = SecurityRequirement(
+      [SecurityScheme.bearer],
+      roles: [
+        ['analyst'],
+        ['admin'],
+      ],
+      forbiddenStatus: 403,
+      description: 'during office hours',
+    );
+    expect(admin.roles, [
+      ['analyst'],
+      ['admin'],
+    ]);
+    expect(admin.forbiddenStatus, 403);
+    expect(admin.description, 'during office hours');
+  });
 }

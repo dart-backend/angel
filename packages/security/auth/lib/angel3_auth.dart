@@ -1,6 +1,10 @@
 library;
 
+export 'src/annotations.dart';
+export 'src/authorities.dart';
+export 'src/hooks.dart';
 export 'src/middleware/require_auth.dart';
+export 'src/middleware/require_authority.dart';
 export 'src/strategies/strategies.dart';
 export 'src/auth_token.dart';
 export 'src/configuration.dart';

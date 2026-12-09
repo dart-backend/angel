@@ -251,7 +251,8 @@ class AngelWebSocket {
   ///
   /// The JWT is refused, as by `AngelAuth` over HTTP, if its signature is
   /// wrong, if it has expired, if `AngelAuth.enforceIp` and it was issued to
-  /// another IP address, or if it names no user.
+  /// another IP address, or if it names no user: with a `401`, so that the
+  /// client signs in again.
   Future handleAuth(WebSocketAction action, WebSocketContext socket) async {
     if (allowAuth == false) {
       socket.sendError(
@@ -270,7 +271,7 @@ class AngelWebSocket {
         var token = AuthToken.validate(jwt, auth.hmac);
 
         if (auth.enforceIp && socket.request.ip != token.ipAddress) {
-          throw AngelHttpException.forbidden(
+          throw AngelHttpException.notAuthenticated(
             message: 'JWT cannot be accessed from this IP address.',
           );
         }
@@ -280,7 +281,7 @@ class AngelWebSocket {
             Duration(milliseconds: token.lifeSpan.toInt()),
           );
           if (!expiry.isAfter(DateTime.now())) {
-            throw AngelHttpException.forbidden(message: 'Expired JWT.');
+            throw AngelHttpException.notAuthenticated(message: 'Expired JWT.');
           }
         }
 

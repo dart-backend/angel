@@ -2,6 +2,7 @@ library;
 
 import 'package:angel3_http_exception/angel3_http_exception.dart';
 
+import 'controller.dart' show Controller;
 import 'hooked_service.dart' show HookedServiceEventListener;
 import 'request_context.dart';
 import 'routable.dart';
@@ -11,6 +12,27 @@ class Middleware {
   final Iterable<RequestHandler> handlers;
 
   const Middleware(this.handlers);
+}
+
+/// An annotation that adds a middleware to the routes of the [Controller],
+/// or of the controller method, that it is on, as `angel3_auth`'s
+/// `@RequireRole('admin')` does.
+///
+/// Unlike `@Expose(middleware: [...])`, whose handlers must be constants and
+/// so top-level functions, its [handler] can be built from the annotation's
+/// arguments. A controller runs, before a method's handler: the middleware of
+/// its class's `@Expose`, the [handler]s of its class's annotations, its
+/// `middleware`, the middleware of the method's `@Expose`, then the
+/// [handler]s of the method's annotations. A method's annotations add to its
+/// class's, and never replace them.
+///
+/// Annotations are read through the reflector: without reflection, or with a
+/// reflector that has no information about the controller, they are not.
+abstract class HandlerAnnotation {
+  const HandlerAnnotation();
+
+  /// The middleware this annotation adds, read once per route.
+  RequestHandler get handler;
 }
 
 /// Attaches hooks to a [HookedService].

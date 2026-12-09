@@ -45,7 +45,32 @@ final class SecurityRequirement {
   /// The status of the response to a request that is not authenticated.
   final int status;
 
-  const SecurityRequirement(this.schemes, {this.status = 401});
+  /// The roles a request's user must have, as alternatives: the user must
+  /// have every role of at least one of them. The default, one empty
+  /// alternative, requires none.
+  ///
+  /// `[['admin']]` requires `admin`, `[['analyst'], ['admin']]` either, and
+  /// `[['a', 'b']]` both. OpenAPI 3.1 lists them in each operation's
+  /// `security`, by scheme. Permissions are listed as roles, as OpenAPI has
+  /// no place of their own for them.
+  final List<List<String>> roles;
+
+  /// The status of the response to an authenticated request whose user does
+  /// not have the [roles], or `null` if the requirement has no roles or
+  /// [description] to check.
+  final int? forbiddenStatus;
+
+  /// What a request must meet beyond its [roles], in words, for a check that
+  /// roles cannot describe, such as one on the time of day.
+  final String? description;
+
+  const SecurityRequirement(
+    this.schemes, {
+    this.status = 401,
+    this.roles = const [[]],
+    this.forbiddenStatus,
+    this.description,
+  });
 
   /// Tags [handler] with this requirement, besides those it has, and
   /// returns it.

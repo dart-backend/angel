@@ -106,6 +106,7 @@ class Controller {
       // Pre-reflect methods
       final handlers = <RequestHandler>[
         ...exposeDecl.middleware,
+        ..._annotationHandlers(classMirror.annotations),
         ...middleware,
       ];
       classMirror.declarations.forEach(
@@ -119,6 +120,15 @@ class Controller {
     // Return the name.
     return exposeDecl.as?.isNotEmpty == true ? exposeDecl.as! : name;
   }
+
+  /// The handlers of the [HandlerAnnotation]s among [annotations], in their
+  /// order.
+  static List<RequestHandler> _annotationHandlers(
+    Iterable<ReflectedInstance> annotations,
+  ) => [
+    for (var annotation in annotations)
+      if (annotation.reflectee case HandlerAnnotation a) a.handler,
+  ];
 
   /// Whether the public method [declaration], found through the reflector,
   /// is a route of this controller. All are, but those annotated
@@ -176,6 +186,7 @@ class Controller {
         var middleware = <RequestHandler>[
           ...handlers,
           ...exposeDecl.middleware,
+          ..._annotationHandlers(decl.function!.annotations),
         ];
         var name = exposeDecl.as?.isNotEmpty == true
             ? exposeDecl.as

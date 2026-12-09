@@ -24,7 +24,7 @@ void main() {
     app = Angel();
   });
 
-  test('a route of requireAuthentication needs a bearer JWT, or a 403', () {
+  test('a route of requireAuthentication needs a bearer JWT, or a 401', () {
     app.get(
       '/me',
       (req, res) => {},
@@ -35,7 +35,7 @@ void main() {
     expect(me['security'], [
       {'bearer': <String>[]},
     ]);
-    expect((me['responses'] as Map).keys, ['200', '403']);
+    expect((me['responses'] as Map).keys, ['200', '401']);
     expect(
       ((document()['components'] as Map)['securitySchemes'] as Map)['bearer'],
       SecurityScheme.bearer.definition,
@@ -81,7 +81,7 @@ void main() {
       expect(operation['security'], [
         {'bearer': <String>[]},
       ], reason: '$method $path');
-      expect(operation['responses'] as Map, contains('403'));
+      expect(operation['responses'] as Map, contains('401'));
       // Documented as the service's operation.
       expect(operation['tags'], ['api/todos']);
     }
@@ -146,5 +146,162 @@ void main() {
     var components = document()['components'] as Map;
     expect((components['securitySchemes'] as Map).keys, {'bearer', 'oauth'});
     expect(components['schemas'], contains('User'));
+  });
+
+  group('roles', () {
+    RequestHandler tagged(SecurityRequirement requirement) =>
+        requirement.tag((RequestContext req, ResponseContext res) => true);
+
+    const bearer = [SecurityScheme.bearer];
+
+    test('of one role, listed by scheme, with a 401 and a 403', () {
+      app.get(
+        '/admin',
+        (req, res) => {},
+        middleware: [
+          tagged(
+            const SecurityRequirement(
+              bearer,
+              roles: [
+                ['admin'],
+              ],
+              forbiddenStatus: 403,
+            ),
+          ),
+        ],
+      );
+      var admin = operationOf('get', '/admin');
+      expect(admin['security'], [
+        {
+          'bearer': ['admin'],
+        },
+      ]);
+      expect((admin['responses'] as Map).keys, ['200', '401', '403']);
+    });
+
+    test('of any of several roles, one alternative each', () {
+      app.get(
+        '/reports',
+        (req, res) => {},
+        middleware: [
+          tagged(
+            const SecurityRequirement(
+              bearer,
+              roles: [
+                ['analyst'],
+                ['admin'],
+              ],
+              forbiddenStatus: 403,
+            ),
+          ),
+        ],
+      );
+      expect(operationOf('get', '/reports')['security'], [
+        {
+          'bearer': ['analyst'],
+        },
+        {
+          'bearer': ['admin'],
+        },
+      ]);
+    });
+
+    test('of two requirements of one scheme, joined', () {
+      app.get(
+        '/both',
+        (req, res) => {},
+        middleware: [
+          tagged(
+            const SecurityRequirement(
+              bearer,
+              roles: [
+                ['editor'],
+              ],
+            ),
+          ),
+          tagged(
+            const SecurityRequirement(
+              bearer,
+              roles: [
+                ['a'],
+                ['b'],
+              ],
+            ),
+          ),
+        ],
+      );
+      expect(operationOf('get', '/both')['security'], [
+        {
+          'bearer': ['editor', 'a'],
+        },
+        {
+          'bearer': ['editor', 'b'],
+        },
+      ]);
+    });
+
+    test('a requirement without roles adds none', () {
+      app.get(
+        '/mixed',
+        (req, res) => {},
+        middleware: [
+          tagged(const SecurityRequirement(bearer)),
+          tagged(
+            const SecurityRequirement(
+              bearer,
+              roles: [
+                ['admin'],
+              ],
+            ),
+          ),
+        ],
+      );
+      expect(operationOf('get', '/mixed')['security'], [
+        {
+          'bearer': ['admin'],
+        },
+      ]);
+    });
+
+    test('a description is added to the operation\'s', () {
+      app.get(
+        '/night',
+        (req, res) => {},
+        middleware: [
+          tagged(
+            const SecurityRequirement(
+              bearer,
+              forbiddenStatus: 403,
+              description: 'outside office hours',
+            ),
+          ),
+        ],
+      );
+      var night = operationOf('get', '/night');
+      expect(night['description'], 'Requires: outside office hours.');
+      expect(night['security'], [
+        {'bearer': <String>[]},
+      ]);
+    });
+  });
+
+  test('of angel3_auth\'s role checks', () {
+    app.get(
+      '/reports',
+      (req, res) => {},
+      middleware: [
+        requireAnyRole(['analyst', 'admin']),
+      ],
+    );
+    var reports = operationOf('get', '/reports');
+    expect(reports['security'], [
+      {
+        'bearer': ['analyst'],
+      },
+      {
+        'bearer': ['admin'],
+      },
+    ]);
+    expect((reports['responses'] as Map).keys, ['200', '401', '403']);
   });
 }

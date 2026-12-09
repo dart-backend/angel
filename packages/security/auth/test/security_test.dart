@@ -109,7 +109,16 @@ void main() {
         '/auth/token',
         headers: {'authorization': 'Bearer ${site.jwt(old)}'},
       );
-      expect(got.status, 403);
+      expect(got.status, 401);
+      expect(got.headers.value('www-authenticate'), 'Bearer');
+    });
+
+    test('without a JWT is a 401', () async {
+      var site = Site();
+      await site.start();
+      var got = await site.send('POST', '/auth/token', body: {});
+      expect(got.status, 401);
+      expect(got.headers.value('www-authenticate'), 'Bearer');
     });
 
     test('of a valid JWT gives a new one', () async {
@@ -161,7 +170,7 @@ void main() {
           'authorization': 'Bearer ${site.jwt(AuthToken(userId: 'gone'))}',
         },
       );
-      expect(got.status, 403);
+      expect(got.status, 401);
     });
   });
 
@@ -219,7 +228,7 @@ void main() {
       var site = Site();
       await site.start();
       var jwt = site.jwt(AuthToken(userId: 'bob'));
-      expect((await site.send('GET', '/me?token=$jwt')).status, 403);
+      expect((await site.send('GET', '/me?token=$jwt')).status, 401);
 
       var allowing = Site(allowTokenInQuery: true);
       await allowing.start();
@@ -509,7 +518,9 @@ void main() {
         '/basic',
         headers: {'authorization': 'Bearer $jwt'},
       );
-      expect(got.status, 403);
+      // A 401 of the JWT, which asks for a JWT, not Basic credentials.
+      expect(got.status, 401);
+      expect(got.headers.value('www-authenticate'), 'Bearer');
     });
 
     test(
@@ -518,6 +529,25 @@ void main() {
         expect((await site.send('GET', '/optional')).body, {'ok': false});
       },
     );
+
+    test('requireAuthentication of throwError: false is false of an expired '
+        'JWT, without a challenge', () async {
+      var jwt = site.jwt(
+        AuthToken(
+          userId: 'alice',
+          lifeSpan: 1000,
+          issuedAt: DateTime.now().subtract(const Duration(days: 7)),
+        ),
+      );
+      var got = await site.send(
+        'GET',
+        '/optional',
+        headers: {'authorization': 'Bearer $jwt'},
+      );
+      expect(got.status, 200);
+      expect(got.body, {'ok': false});
+      expect(got.headers.value('www-authenticate'), isNull);
+    });
 
     test('onLogin is not told of a login that tokenCallback refuses, nor of '
         'a user signed in already', () async {

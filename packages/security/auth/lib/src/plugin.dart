@@ -7,6 +7,8 @@ import 'package:crypto/crypto.dart';
 import 'package:logging/logging.dart';
 
 import 'auth_token.dart';
+import 'middleware/challenge.dart';
+import 'authorities.dart';
 import 'options.dart';
 import 'strategy.dart';
 
@@ -87,6 +89,18 @@ class AngelAuth<User> {
   /// Deserializes a unique identifier into its associated identity. In most cases, this is a user object or model instance.
   FutureOr<User> Function(String) deserializer;
 
+  /// The roles and permissions of a request's user and JWT, for a `User`
+  /// class that does not implement [HasAuthorities], or roles kept in the
+  /// JWT, as with [Authorities.fromClaims]. Without it, the user must be
+  /// [HasAuthorities] for checks such as `requireRole` to work: a check of a
+  /// user that is not throws a [StateError], a 500, and never passes.
+  final FutureOr<Authorities> Function(User user, AuthToken token)?
+  authoritiesOf;
+
+  /// The roles that include others, applied to the [Authorities] of every
+  /// request.
+  final RoleHierarchy? roleHierarchy;
+
   /// Fires the result of [deserializer] whenever a user signs in to the
   /// application, to those listening then.
   ///
@@ -131,6 +145,8 @@ class AngelAuth<User> {
     this.secureCookies = true,
     this.reviveTokenEndpoint = '/auth/token',
     this.reviveGracePeriod = Duration.zero,
+    this.authoritiesOf,
+    this.roleHierarchy,
   }) : super() {
     _hs256 = Hmac(sha256, (jwtKey ?? _randomString()).codeUnits);
     _jwtLifeSpan = (jwtLifeSpan ?? defaultJwtLifeSpan).toInt();
@@ -144,14 +160,28 @@ class AngelAuth<User> {
 
   /// Configures an Angel server to decode and validate JSON Web tokens on demand,
   /// whenever an instance of [User] is injected.
+  ///
+  /// An app has one [AngelAuth]: another, of any `User` type, throws a
+  /// [StateError], as the two would share the `token` cookie, the
+  /// [reviveTokenEndpoint] and the [Authorities] of each request. Use one
+  /// `User` type, with roles for its kinds of user.
   Future<void> configureServer(Angel app) async {
     var appContainer = app.container;
     // Of an app that this instance configured already: of no second
-    // registration, revival route or shutdown hook. Another instance, of
-    // the same [User], throws, as it would not be used.
+    // registration, revival route or shutdown hook.
     if (appContainer.has<AngelAuth<User>>() &&
         identical(appContainer.make<AngelAuth<User>>(), this)) {
       return;
+    }
+    if (appContainer.has<AngelAuth>() || appContainer.has<AngelAuth<User>>()) {
+      var other = appContainer.has<AngelAuth>()
+          ? appContainer.make<AngelAuth>()
+          : appContainer.make<AngelAuth<User>>();
+      throw StateError(
+        'This app already has an AngelAuth, of ${other.runtimeType}, so it '
+        'cannot have this $runtimeType: an app has one AngelAuth, of one '
+        'User type. Give that type roles for its kinds of user.',
+      );
     }
 
     appContainer.registerSingleton(this);
@@ -165,13 +195,13 @@ class AngelAuth<User> {
       var req = container.make<RequestContext>();
       var res = container.make<ResponseContext>();
 
+      // No challenge here: a caller may catch the 401 and go on, as
+      // requireAuthentication(throwError: false) does. Those that answer
+      // with it, as the checks and the hooks, ask for a JWT.
       var result = await _decodeJwt(req, res);
-      if (result != null) {
-        return result;
-      } else {
-        _log.warning('JWT is null');
-        throw AngelHttpException.forbidden();
-      }
+      if (result != null) return result;
+      _log.fine('JWT is null');
+      throw AngelHttpException.notAuthenticated();
     });
 
     appContainer.registerLazySingleton<Future<User>>((container) async {
@@ -183,6 +213,13 @@ class AngelAuth<User> {
       var result = await container.makeAsync<_AuthResult<User>>();
       return result.token;
     });
+
+    // Not a lazy singleton, which would keep the first result, even a 401,
+    // for the life of the container: of a WebSocket, that of the socket,
+    // which may sign in after a call refused for want of a user.
+    appContainer.registerFactory<Future<Authorities>>(
+      (container) => _storedAuthoritiesOf(container.make<RequestContext>()),
+    );
 
     app.post(reviveTokenEndpoint, _reviveJwt);
 
@@ -226,12 +263,12 @@ class AngelAuth<User> {
     }
   }
 
-  /// Throws a 403 if [token] may not be used by [req]: of another IP address
+  /// Throws a 401 if [token] may not be used by [req]: of another IP address
   /// when [enforceIp].
   void _checkIp(AuthToken token, RequestContext req) {
     if (enforceIp && req.ip != token.ipAddress) {
       _log.warning('JWT cannot be accessed from this IP address');
-      throw AngelHttpException.forbidden(
+      throw AngelHttpException.notAuthenticated(
         message: 'JWT cannot be accessed from this IP address.',
       );
     }
@@ -252,16 +289,88 @@ class AngelAuth<User> {
     }
   }
 
-  /// The user of [userId], or a 403 if there is none (any more).
-  Future<User> _userOf(String userId) async {
+  /// The user of [userId], or a 403 if there is none (any more), or a 401
+  /// if [ofRequest], as of a JWT that a request came with.
+  Future<User> _userOf(String userId, {bool ofRequest = false}) async {
     var user = await deserializer(userId);
     if (user == null) {
       _log.warning('The user of a JWT does not exist');
-      throw AngelHttpException.forbidden(
-        message: 'The user of the JWT does not exist.',
-      );
+      const message = 'The user of the JWT does not exist.';
+      throw ofRequest
+          ? AngelHttpException.notAuthenticated(message: message)
+          : AngelHttpException.forbidden(message: message);
     }
     return user;
+  }
+
+  /// The [Authorities] of the user of [req]: of the user it has already, as
+  /// of a login, or else of its JWT.
+  /// The [Authorities] of each request, with the user they are of.
+  final Expando<_StoredAuthorities<User>> _storedAuthorities = Expando(
+    'authorities',
+  );
+
+  /// The [Authorities] of [req]'s user, as [_authoritiesOf] gives them, once
+  /// per user of the request: read again when its user changes, as when a
+  /// WebSocket signs in, and never kept of a failure, as a `401`.
+  Future<Authorities> _storedAuthoritiesOf(RequestContext req) async {
+    var container = req.container!;
+    var stored = _storedAuthorities[req];
+    if (stored != null &&
+        container.has<User>() &&
+        identical(stored.user, container.make<User>())) {
+      return stored.authorities;
+    }
+    var authorities = await _authoritiesOf(req);
+    if (container.has<User>()) {
+      _storedAuthorities[req] = _StoredAuthorities(
+        container.make<User>(),
+        authorities,
+      );
+    }
+    return authorities;
+  }
+
+  Future<Authorities> _authoritiesOf(RequestContext req) async {
+    var container = req.container!;
+    User user;
+    AuthToken token;
+    if (container.has<User>() && container.has<AuthToken>()) {
+      user = container.make<User>();
+      token = container.make<AuthToken>();
+    } else {
+      var result = await container.makeAsync<_AuthResult<User>>();
+      (user, token) = (result.user, result.token);
+    }
+
+    Authorities authorities;
+    if (authoritiesOf case var of?) {
+      authorities = await of(user, token);
+    } else if (user case HasAuthorities u) {
+      authorities = Authorities(
+        roles: u.roles.toSet(),
+        permissions: u.permissions.toSet(),
+      );
+    } else {
+      _log.severe(
+        'The roles of a user of ${user.runtimeType} are unknown: give '
+        'AngelAuth an authoritiesOf, or make ${user.runtimeType} '
+        'HasAuthorities.',
+      );
+      throw StateError(
+        'The roles of a user of ${user.runtimeType} are unknown: give '
+        'AngelAuth an authoritiesOf, or make ${user.runtimeType} '
+        'HasAuthorities.',
+      );
+    }
+
+    var hierarchy = roleHierarchy;
+    return hierarchy == null
+        ? authorities
+        : Authorities(
+            roles: hierarchy.expand(authorities.roles),
+            permissions: authorities.permissions,
+          );
   }
 
   Future<_AuthResult<User>?> _decodeJwt(
@@ -272,14 +381,15 @@ class AngelAuth<User> {
 
     if (jwt != null) {
       var token = AuthToken.validate(jwt, _hs256);
+      // A JWT that cannot authenticate the request: a 401, as no JWT.
       _checkIp(token, req);
 
       if (token.isExpired()) {
         _log.warning('Expired JWT');
-        throw AngelHttpException.forbidden(message: 'Expired JWT.');
+        throw AngelHttpException.notAuthenticated(message: 'Expired JWT.');
       }
 
-      var user = await _userOf(token.userId);
+      var user = await _userOf(token.userId, ofRequest: true);
       // The JWT came with the request: one of an `Authorization` header is
       // not put in a cookie, and one of a cookie is already there.
       _apply(req, res, token, user, setCookie: false);
@@ -343,8 +453,21 @@ class AngelAuth<User> {
 
   /// Exchanges a JWT that is still valid, or expired by no more than
   /// [reviveGracePeriod], for a new one, of the user it is of, who must still
-  /// exist.
+  /// exist. A JWT that cannot be revived is a `401`, as one that cannot
+  /// authenticate a request: the client must sign in again.
   Future<Map<String, dynamic>> _reviveJwt(
+    RequestContext req,
+    ResponseContext res,
+  ) async {
+    try {
+      return await _revive(req, res);
+    } on AngelHttpException catch (e) {
+      if (e.statusCode == 401) challenge(res);
+      rethrow;
+    }
+  }
+
+  Future<Map<String, dynamic>> _revive(
     RequestContext req,
     ResponseContext res,
   ) async {
@@ -361,7 +484,7 @@ class AngelAuth<User> {
 
     if (jwt == null || jwt.isEmpty) {
       _log.warning('No JWT provided');
-      throw AngelHttpException.forbidden(message: 'No JWT provided');
+      throw AngelHttpException.notAuthenticated(message: 'No JWT provided');
     }
 
     var token = AuthToken.validate(jwt, _hs256);
@@ -369,10 +492,10 @@ class AngelAuth<User> {
 
     if (token.isExpired(DateTime.now().subtract(reviveGracePeriod))) {
       _log.warning('Expired JWT');
-      throw AngelHttpException.forbidden(message: 'Expired JWT.');
+      throw AngelHttpException.notAuthenticated(message: 'Expired JWT.');
     }
 
-    var user = await _userOf(token.userId);
+    var user = await _userOf(token.userId, ofRequest: true);
     var revived = AuthToken(
       userId: token.userId,
       lifeSpan: _jwtLifeSpan,
@@ -572,6 +695,13 @@ class AngelAuth<User> {
       return res.isOpen;
     };
   }
+}
+
+/// [authorities] of [user], as [AngelAuth._storedAuthoritiesOf] keeps them.
+class _StoredAuthorities<User> {
+  final User user;
+  final Authorities authorities;
+  _StoredAuthorities(this.user, this.authorities);
 }
 
 class _AuthResult<User> {

@@ -320,7 +320,7 @@ class HookedService<Id, Data, T extends Service<Id, Data>>
             params: localParams,
           ),
         )
-        .then((before) {
+        .then((before) async {
           if (before._canceled) {
             return afterIndexed
                 ._emit(
@@ -331,13 +331,15 @@ class HookedService<Id, Data, T extends Service<Id, Data>>
                     inner,
                     HookedServiceEvent.indexed,
                     params: localParams,
-                    result: before.result,
+                    result: await before._mapResult(before.result),
                   ),
                 )
-                .then((after) => _canceledList(after.result));
+                .then((after) => _resultList(after.result));
           }
 
-          return inner.index(localParams).then((result) {
+          return inner.index(localParams).then(before._mapResult).then((
+            result,
+          ) {
             return afterIndexed
                 ._emit(
                   HookedServiceEvent(
@@ -350,7 +352,7 @@ class HookedService<Id, Data, T extends Service<Id, Data>>
                     result: result,
                   ),
                 )
-                .then((after) => after.result as List<Data>);
+                .then((after) => _resultList(after.result));
           });
         });
   }
@@ -370,7 +372,7 @@ class HookedService<Id, Data, T extends Service<Id, Data>>
             params: localParams,
           ),
         )
-        .then((before) {
+        .then((before) async {
           if (before._canceled) {
             return afterRead
                 ._emit(
@@ -382,13 +384,15 @@ class HookedService<Id, Data, T extends Service<Id, Data>>
                     HookedServiceEvent.read,
                     id: id,
                     params: localParams,
-                    result: before.result,
+                    result: await before._mapResult(before.result),
                   ),
                 )
                 .then((after) => _canceledResult(after));
           }
 
-          return inner.read(id, localParams).then((result) {
+          return inner.read(id, localParams).then(before._mapResult).then((
+            result,
+          ) {
             return afterRead
                 ._emit(
                   HookedServiceEvent(
@@ -422,7 +426,7 @@ class HookedService<Id, Data, T extends Service<Id, Data>>
             params: localParams,
           ),
         )
-        .then((before) {
+        .then((before) async {
           if (before._canceled) {
             return afterCreated
                 ._emit(
@@ -434,28 +438,31 @@ class HookedService<Id, Data, T extends Service<Id, Data>>
                     HookedServiceEvent.created,
                     data: before.data,
                     params: localParams,
-                    result: before.result,
+                    result: await before._mapResult(before.result),
                   ),
                 )
                 .then((after) => _canceledResult(after));
           }
 
-          return inner.create(before.data as Data, localParams).then((result) {
-            return afterCreated
-                ._emit(
-                  HookedServiceEvent(
-                    true,
-                    _getRequest(params),
-                    _getResponse(params),
-                    inner,
-                    HookedServiceEvent.created,
-                    data: before.data,
-                    params: localParams,
-                    result: result,
-                  ),
-                )
-                .then((after) => after.result as Data);
-          });
+          return inner
+              .create(before.data as Data, localParams)
+              .then(before._mapResult)
+              .then((result) {
+                return afterCreated
+                    ._emit(
+                      HookedServiceEvent(
+                        true,
+                        _getRequest(params),
+                        _getResponse(params),
+                        inner,
+                        HookedServiceEvent.created,
+                        data: before.data,
+                        params: localParams,
+                        result: result,
+                      ),
+                    )
+                    .then((after) => after.result as Data);
+              });
         });
   }
 
@@ -475,7 +482,7 @@ class HookedService<Id, Data, T extends Service<Id, Data>>
             params: localParams,
           ),
         )
-        .then((before) {
+        .then((before) async {
           if (before._canceled) {
             return afterModified
                 ._emit(
@@ -488,31 +495,32 @@ class HookedService<Id, Data, T extends Service<Id, Data>>
                     id: id,
                     data: before.data,
                     params: localParams,
-                    result: before.result,
+                    result: await before._mapResult(before.result),
                   ),
                 )
                 .then((after) => _canceledResult(after));
           }
 
-          return inner.modify(id, before.data as Data, localParams).then((
-            result,
-          ) {
-            return afterModified
-                ._emit(
-                  HookedServiceEvent(
-                    true,
-                    _getRequest(params),
-                    _getResponse(params),
-                    inner,
-                    HookedServiceEvent.modified,
-                    id: id,
-                    data: before.data,
-                    params: localParams,
-                    result: result,
-                  ),
-                )
-                .then((after) => after.result as Data);
-          });
+          return inner
+              .modify(id, before.data as Data, localParams)
+              .then(before._mapResult)
+              .then((result) {
+                return afterModified
+                    ._emit(
+                      HookedServiceEvent(
+                        true,
+                        _getRequest(params),
+                        _getResponse(params),
+                        inner,
+                        HookedServiceEvent.modified,
+                        id: id,
+                        data: before.data,
+                        params: localParams,
+                        result: result,
+                      ),
+                    )
+                    .then((after) => after.result as Data);
+              });
         });
   }
 
@@ -532,7 +540,7 @@ class HookedService<Id, Data, T extends Service<Id, Data>>
             params: localParams,
           ),
         )
-        .then((before) {
+        .then((before) async {
           if (before._canceled) {
             return afterUpdated
                 ._emit(
@@ -545,31 +553,32 @@ class HookedService<Id, Data, T extends Service<Id, Data>>
                     id: id,
                     data: before.data,
                     params: localParams,
-                    result: before.result,
+                    result: await before._mapResult(before.result),
                   ),
                 )
                 .then((after) => _canceledResult(after));
           }
 
-          return inner.update(id, before.data as Data, localParams).then((
-            result,
-          ) {
-            return afterUpdated
-                ._emit(
-                  HookedServiceEvent(
-                    true,
-                    _getRequest(params),
-                    _getResponse(params),
-                    inner,
-                    HookedServiceEvent.updated,
-                    id: id,
-                    data: before.data,
-                    params: localParams,
-                    result: result,
-                  ),
-                )
-                .then((after) => after.result as Data);
-          });
+          return inner
+              .update(id, before.data as Data, localParams)
+              .then(before._mapResult)
+              .then((result) {
+                return afterUpdated
+                    ._emit(
+                      HookedServiceEvent(
+                        true,
+                        _getRequest(params),
+                        _getResponse(params),
+                        inner,
+                        HookedServiceEvent.updated,
+                        id: id,
+                        data: before.data,
+                        params: localParams,
+                        result: result,
+                      ),
+                    )
+                    .then((after) => after.result as Data);
+              });
         });
   }
 
@@ -588,7 +597,7 @@ class HookedService<Id, Data, T extends Service<Id, Data>>
             params: localParams,
           ),
         )
-        .then((before) {
+        .then((before) async {
           if (before._canceled) {
             return afterRemoved
                 ._emit(
@@ -600,13 +609,15 @@ class HookedService<Id, Data, T extends Service<Id, Data>>
                     HookedServiceEvent.removed,
                     id: id,
                     params: localParams,
-                    result: before.result,
+                    result: await before._mapResult(before.result),
                   ),
                 )
                 .then((after) => _canceledResult(after));
           }
 
-          return inner.remove(id, localParams).then((result) {
+          return inner.remove(id, localParams).then(before._mapResult).then((
+            result,
+          ) {
             return afterRemoved
                 ._emit(
                   HookedServiceEvent(
@@ -635,13 +646,13 @@ class HookedService<Id, Data, T extends Service<Id, Data>>
     );
   }
 
-  /// Like [_canceledResult], for `index`; no result means no items.
-  List<Data> _canceledList(Object? result) {
+  /// The result of `index`, of the service or of a hook that canceled it or
+  /// mapped its result; no result, of a canceled call, means no items.
+  List<Data> _resultList(Object? result) {
+    if (result is List<Data>) return result;
     if (result == null) return <Data>[];
     if (result is List) return List<Data>.from(result);
-    throw StateError(
-      'A hook canceled indexed with a result that is not a List.',
-    );
+    throw StateError('A hook gave indexed a result that is not a List.');
   }
 
   /// Fires an `after` event. This will not be propagated to clients,
@@ -724,6 +735,38 @@ class HookedServiceEvent<Id, Data, T extends Service<Id, Data>> {
   void cancel([Object? result]) {
     _canceled = true;
     this.result = result ?? this.result;
+  }
+
+  /// Of a `before` event: maps the result of the method with [map], once
+  /// the service gives it, or a hook that canceled the call, and before the
+  /// `after` hooks run. A hook can so filter what the method returns, as the
+  /// records of another user, without ending the call, which [cancel] does:
+  /// the hooks after it still run.
+  ///
+  /// Maps run in the reverse order of their registration, the last one
+  /// first, as middleware unwinds; each gets the result of the one before,
+  /// and must give one of the method's type: a `Data`, or for `index` a
+  /// list of them.
+  /// One of an `after` event is a [StateError]: set [result] there instead.
+  void mapResult(FutureOr<Object?> Function(Object? result) map) {
+    if (isAfter) {
+      throw StateError(
+        'mapResult is of before events: set the result of an after event.',
+      );
+    }
+    (_resultMaps ??= []).add(map);
+  }
+
+  List<FutureOr<Object?> Function(Object? result)>? _resultMaps;
+
+  /// [result], mapped by the maps of [mapResult].
+  Future<Object?> _mapResult(Object? result) async {
+    var maps = _resultMaps;
+    if (maps == null) return result;
+    for (var map in maps.reversed) {
+      result = await map(result);
+    }
+    return result;
   }
 
   /// Resolves a service from the application.

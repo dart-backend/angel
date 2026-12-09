@@ -24,7 +24,7 @@ In your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  angel3_auth: ^10.0.0
+  angel3_auth: ^10.3.0
 ```
 
 ## Strategies
@@ -115,9 +115,9 @@ To sign a user in from your own code, use `login` with an `AuthToken` you have v
 
 A handler gets the request's user with `req.container!.makeAsync<User>()`.
 
-- **`requireAuthentication<User>()`** refuses a request without a user with a 403. Called with `throwError: false`, it returns `false` instead.
+- **`requireAuthentication<User>()`** refuses a request without a user with a 401 and a `WWW-Authenticate: Bearer` challenge. Called with `throwError: false`, it returns `false` instead.
 - **`forceBasicAuth<User>()`** answers a request with no JWT with a 401 and a `WWW-Authenticate: Basic` challenge, so a browser asks for a username and password. Its realm is `angel3_auth` by default; pass `realm` for another one.
-- **An invalid JWT**, such as one that has expired, gets a 403 from both.
+- **An invalid JWT**, such as one that has expired, one of another IP address with `enforceIp`, or one whose user no longer exists, gets a 401 from both.
 - **API documents.** Both are tagged with a `SecurityRequirement` of `angel3_framework`, so the OpenAPI documents of `angel3_openapi` list the security of the routes they protect, of `chain` too.
 
 ```dart
@@ -126,6 +126,103 @@ app.get('/me', chain([
   (req, res) => req.container!.makeAsync<User>(),
 ]));
 ```
+
+### Roles and permissions
+
+Routes, controllers and services can require roles or permissions of the user. The checks answer 401 without a user, and 403 to a user without the role or permission, whose body doesn't name it. They let `OPTIONS` through, for CORS preflight.
+
+Give `AngelAuth` the roles of a user in one of two ways. The user type can implement `HasAuthorities`:
+
+```dart
+class User implements HasAuthorities {
+  final String id;
+  @override
+  final Set<String> roles;
+  @override
+  Set<String> get permissions => const {};
+  User(this.id, this.roles);
+}
+```
+
+Or `authoritiesOf` gives them, for a type you can't change, such as a generated ORM model, or for roles kept in the JWT:
+
+```dart
+var auth = AngelAuth<User>(
+  serializer: (user) => user.id,
+  deserializer: users.byId,
+  authoritiesOf: (user, token) => Authorities(roles: user.roleNames.toSet()),
+  // An admin is also an editor, and an editor a viewer.
+  roleHierarchy: RoleHierarchy({'admin': {'editor'}, 'editor': {'viewer'}}),
+);
+```
+
+Without either, a check throws a `StateError`, a 500: it never lets a request through. With roles from the database, as `deserializer` loads the user on each request, a change of roles applies at once. With `Authorities.fromClaims(token.payload)`, roles kept in the JWT apply until it expires. Over a WebSocket, the user is loaded once, when the socket signs in, so its roles stay as they were then until it reconnects.
+
+**Routes:** `requireRole`, `requireAnyRole`, `requireAllRoles`, `requirePermission`, `requireAnyPermission`, and `requireThat` for any other check:
+
+```dart
+app.chain([requireRole('admin')]).get('/admin/users', listUsers);
+app.chain([requireAnyRole(['analyst', 'admin'])]).get('/reports', reports);
+app.chain([
+  requireThat('an editor during office hours', (req, authorities) =>
+      authorities.hasRole('editor') && DateTime.now().hour < 18),
+]).post('/publish', publish);
+
+// In a handler:
+if (!(await req.authorities).hasPermission('posts:publish')) {
+  throw AngelHttpException.forbidden();
+}
+```
+
+**Controllers:** `@RequireRole`, `@RequireAnyRole`, `@RequireAllRoles`, `@RequirePermission` and `@RequireAnyPermission`, on the class or on a method. A method's annotations add to its class's. They are read through the reflector, as `@Expose` is.
+
+```dart
+@Expose('/posts')
+@RequireRole('editor')
+class PostController extends Controller {
+  @Expose('/:id', method: 'DELETE')
+  @RequirePermission('posts:delete')
+  Future<void> remove(String id) => posts.delete(id);
+}
+```
+
+**Services:** hooks that restrict a service's methods, and its records to their owners:
+
+```dart
+final posts = app.use('/api/posts', PostService()) as HookedService;
+posts
+  ..beforeAll(restrictToRoles(['user']))
+  ..beforeAll(restrictToOwner(
+    field: 'authorId',
+    idOf: (User user) => user.id,
+    bypassRoles: ['admin'],
+  ))
+  ..beforeCreated.listen(
+    associateCurrentUser(field: 'authorId', idOf: (User user) => user.id),
+  );
+```
+
+- `restrictToRoles` and `restrictToPermission` require a role or permission.
+- `restrictToOwner` lists only the user's records, answers 404 for another user's record (not 403, so that IDs can't be probed) and for one the service doesn't have, reading it with the call's `params`, and keeps the owner on `modify` and `update`. A user with one of `bypassRoles` isn't limited. Records are read as maps; `ownerOf` reads the owner of another type. To list, it passes the user's ID in the query and also drops any record of another owner from the results, in case the service ignores the query; the hooks after it still run. Records that aren't maps need `ownerOf`, or `index`, `read`, `modify`, `update` and `remove` throw a `StateError`. Data that isn't a map needs `assign`, which sets the owner as `associateCurrentUser`'s does, or `modify` and `update` throw, as a user could otherwise give their record to someone else. It doesn't check `create`: use `associateCurrentUser`. Register it as a `before` hook: as an `after` hook it can still filter `index` and check `read`, lets `create` pass, and throws for `modify`, `update` and `remove`, whose change is already made.
+- **WebSockets:** `restrictToOwner` limits what the service's methods return, not the events `angel3_websocket` sends. Every connected client receives the `created`, `modified`, `updated` and `removed` events of every record, whoever owns it. Filter them yourself, with a `ws:filter` on the service, or don't expose an owner-restricted service over WebSockets.
+- `associateCurrentUser` sets the owner of a new record, overwriting any the client sent.
+- Give `idOf` a typed, non-nullable parameter, as `(User user) => user.id`: the hooks look up the user by that type, and throw an `ArgumentError` for an untyped or nullable one. A user whose `idOf` is `null` gets a 403. IDs are compared as values, and as text when either is a number or a string, so a user ID of `'7'` owns a record of `7`, and a `UuidValue` a record of its text. The query of `index` is compared by the service, `MapService` strictly, so let `idOf` return the ID in the type the records store it in, or `index` may list fewer records than `read` returns.
+- The checks of a list of roles or permissions throw an `ArgumentError` for an empty list, which would let everyone through or no one.
+- Calls without a request, from server code, pass the hooks. Give `allowInternal: false` to refuse them.
+
+**Roles from an identity provider:** map its groups, as SAML's `groups` attribute or an OIDC claim, to roles with `RoleMapping`, when the user signs in. Groups it doesn't name give no role, so a group created at the identity provider can't grant `admin` by its name:
+
+```dart
+const mapping = RoleMapping({
+  'cn=app-admins,ou=groups,dc=example,dc=com': {'admin'},
+  'Engineering': {'editor'},
+});
+final roles = mapping.rolesOf(assertion.attributes['groups'] ?? const []);
+```
+
+**API documents:** the checks list their roles in the `security` of the OpenAPI documents of `angel3_openapi` 10.2.0, with a 403 response. Permissions are listed as roles.
+
+An app has one `AngelAuth`, of one `User` type: a second one throws in `configureServer`. Give one `User` type roles for its kinds of user, such as `staff` and `customer`.
 
 ### Logging out
 
@@ -170,6 +267,11 @@ app.authenticateViaPopup('/auth/google').listen((jwt) {
   // Do something with the JWT
 });
 ```
+
+## Upgrading to 10.3.0
+
+- **401, not 403.** `requireAuthentication` refuses a request without a user with a 401 and `WWW-Authenticate: Bearer`, where it answered 403. So does any resolution of the user of a request whose JWT has expired, is of another IP address with `enforceIp`, or is of a user who no longer exists, and so does the token revival route (`POST /auth/token`) for a JWT it can't revive. Their 401s ask for a JWT with `WWW-Authenticate: Bearer`, as do those of the role checks and service hooks. A handler that injects the `User` gets the 401 without the header, as it may catch it and go on. A 403 now always means a signed-in user who isn't allowed. Clients that sign in again on a 403 should do so on a 401.
+- **One `AngelAuth` per app.** A second `AngelAuth` in an app throws a `StateError` in `configureServer`, whatever its `User` type: the two shared the `token` cookie and the token revival route.
 
 ## Migrating from 9.x to 10.0.0
 

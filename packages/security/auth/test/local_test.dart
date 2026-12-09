@@ -101,7 +101,8 @@ void main() async {
       headers: {'Accept': 'application/json'},
     );
     print(response.body);
-    expect(response.statusCode, equals(403));
+    expect(response.statusCode, equals(401));
+    expect(response.headers['www-authenticate'], 'Bearer');
   });
 
   test('successRedirect', () async {

@@ -155,7 +155,7 @@ var openApi = OpenApi(
 
 ### Security
 
-A route protected by the middleware of `angel3_auth` 10.1.0 documents its security, of the routes of a service or of a chained router too:
+A route protected by the middleware of `angel3_auth` 10.3.0 documents its security, of the routes of a service or of a chained router too:
 
 ```dart
 app.get('/me', chain([
@@ -167,8 +167,14 @@ app.chain([requireAuthentication<User>()]).mount('/api', api);
 
 | Middleware | `security` | Response |
 | --- | --- | --- |
-| `requireAuthentication<User>()` | A `Bearer` JWT | `403` |
+| `requireAuthentication<User>()` | A `Bearer` JWT | `401` |
 | `forceBasicAuth<User>()` | A `Bearer` JWT, or Basic | `401` |
+| `requireRole('admin')` | A `Bearer` JWT of the role: `{"bearer": ["admin"]}` | `401`, `403` |
+| `requireAnyRole(['analyst', 'admin'])` | One alternative a role: `[{"bearer": ["analyst"]}, {"bearer": ["admin"]}]` | `401`, `403` |
+| `requireAllRoles`, `requirePermission`, `requireAnyPermission` | As above; permissions are listed as roles | `401`, `403` |
+| `requireThat(description, test)` | A `Bearer` JWT; `Requires: <description>.` is added to the operation's description | `401`, `403` |
+
+The roles of requirements of the same scheme are joined, as OpenAPI 3.1 lists roles by scheme. `angel3_auth`'s controller annotations, such as `@RequireRole('admin')`, document their routes the same way.
 
 Their schemes, `bearer` and `basic`, are in `components.securitySchemes`. `angel3_auth` also reads a JWT of the `token` cookie, and of the `token` query parameter if `allowTokenInQuery`: give those schemes in `extra` if clients use them. A middleware of your own documents its requirement when tagged with a `SecurityRequirement` of `angel3_framework`:
 

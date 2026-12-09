@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:angel3_framework/angel3_framework.dart';
 
 import '../plugin.dart';
+import 'challenge.dart';
 
 /// Forces Basic authentication over the requested resource, with the given [realm] name, if no JWT is present.
 ///
@@ -12,7 +13,14 @@ import '../plugin.dart';
 /// authentication, and a `401`, which documents of the API list.
 RequestHandler forceBasicAuth<User>({String? realm}) {
   return _forceBasicAuth.tag((RequestContext req, ResponseContext res) async {
-    if (await _hasUser<User>(req)) return true;
+    try {
+      if (await _hasUser<User>(req)) return true;
+    } on AngelHttpException catch (e) {
+      // A JWT that is not valid, as one that has expired: asked for again,
+      // not for a password.
+      if (e.statusCode == 401) challenge(res);
+      rethrow;
+    }
 
     res.headers['www-authenticate'] = 'Basic realm="${realm ?? 'angel3_auth'}"';
     throw AngelHttpException.notAuthenticated();
@@ -24,9 +32,11 @@ const _forceBasicAuth = SecurityRequirement([
   SecurityScheme.basic,
 ], status: 401);
 
-/// Restricts access to a resource via authentication.
+/// Restricts access to a resource via authentication: a request without a
+/// user, as with no JWT, or with one that is invalid or has expired, is a
+/// `401`, with `WWW-Authenticate: Bearer`. `OPTIONS` passes, for CORS.
 ///
-/// It is tagged with a [SecurityRequirement] of a `Bearer` JWT and a `403`,
+/// It is tagged with a [SecurityRequirement] of a `Bearer` JWT and a `401`,
 /// which documents of the API list. The JWT may also be sent in the `token`
 /// cookie or query parameter, as [AngelAuth.getJwt] reads it.
 RequestHandler requireAuthentication<User>() {
@@ -35,26 +45,26 @@ RequestHandler requireAuthentication<User>() {
     ResponseContext res, {
     bool throwError = true,
   }) async {
-    bool reject(ResponseContext res) {
-      if (throwError) {
-        res.statusCode = 403;
-        throw AngelHttpException.forbidden();
-      } else {
-        return false;
-      }
+    if (req.method == 'OPTIONS') return true;
+    try {
+      if (await _hasUser<User>(req)) return true;
+    } on AngelHttpException catch (e) {
+      if (!throwError) return false;
+      if (e.statusCode == 401) challenge(res);
+      rethrow;
     }
-
-    if (req.method == 'OPTIONS' || await _hasUser<User>(req)) return true;
-    return reject(res);
+    if (!throwError) return false;
+    challenge(res);
+    throw AngelHttpException.notAuthenticated();
   });
 }
 
 const _requireAuthentication = SecurityRequirement([
   SecurityScheme.bearer,
-], status: 403);
+], status: 401);
 
 /// Whether [req] has a [User]: `false` if it sent no JWT. A JWT that is
-/// not valid, as one that has expired, throws its error, a 403.
+/// not valid, as one that has expired, throws its error, a 401.
 ///
 /// The `Future<User>` of [AngelAuth] is registered in the container of the
 /// app, so for every request, and throws without a JWT: whether one was
