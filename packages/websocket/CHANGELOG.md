@@ -1,5 +1,11 @@
 # Change Log
 
+## 10.1.1
+
+### Fixes in 10.1.1
+
+* **Authentication:** An expired JWT, and one of another IP address (with `enforceIp`), are refused with a 401, as `angel3_auth` 10.3.0 refuses them over HTTP, where they were a 403, so that clients sign in again
+
 ## 10.1.0
 
 ### Changes in 10.1.0

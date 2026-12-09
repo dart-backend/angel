@@ -77,6 +77,33 @@ class PostService extends Service<String, Post> {
       update(id, data, params);
 }
 
+/// A service whose `read` answers `null` for an unknown ID, and keeps the
+/// params it was read with.
+class NullService extends Service<String, Map<String, dynamic>?> {
+  final records = <String, Map<String, dynamic>>{
+    '1': {'id': '1', 'authorId': 'bob'},
+  };
+  final reads = <Map<String, dynamic>?>[];
+
+  @override
+  Future<Map<String, dynamic>?> read(
+    String id, [
+    Map<String, dynamic>? params,
+  ]) async {
+    reads.add(params);
+    return records[id];
+  }
+
+  @override
+  Future<Map<String, dynamic>?> modify(
+    String id,
+    Map<String, dynamic>? data, [
+    Map<String, dynamic>? params,
+  ]) async => records[id]!..addAll(data ?? const {});
+}
+
+Post setOwner(Post post, Object id) => Post(post.id, '$id');
+
 /// A user type that knows no roles, for `authoritiesOf`.
 class Plain {
   final String id;
@@ -442,6 +469,33 @@ void main() {
     });
   });
 
+  test('Authorities of a request that lives on, as a WebSocket\'s, are of '
+      'its user once it signs in', () async {
+    var site = Site();
+    await site.start();
+    var rq = MockHttpRequest('GET', Uri.parse('/'));
+    await rq.close();
+    var req = await site.http.createRequestContext(rq, rq.response);
+    var res = await site.http.createResponseContext(rq, rq.response, req);
+    var container = req.container!
+      ..registerSingleton<RequestContext>(req)
+      ..registerSingleton<ResponseContext>(res);
+    Future<Set<String>> roles() async => (await req.authorities).roles;
+
+    // Before it signs in: a 401, not kept.
+    await expectLater(
+      roles(),
+      throwsA(
+        isA<AngelHttpException>().having((e) => e.statusCode, 'status', 401),
+      ),
+    );
+    // It signs in, as angel3_websocket's handleAuth registers the user.
+    container
+      ..registerSingleton<AuthToken>(AuthToken(userId: 'bob'))
+      ..registerSingleton<User>(users['bob']!);
+    expect(await roles(), {'editor'});
+  });
+
   group('one AngelAuth per app', () {
     test('a second one throws, of any User type', () async {
       var site = Site();
@@ -785,6 +839,46 @@ void main() {
         expect(saved.authorId, 'bob');
         expect(store.posts[1].authorId, 'bob');
       });
+    });
+
+    test('a record the service answers null of is a 404', () async {
+      var nulls = site.app.use('/nulls', NullService()) as HookedService;
+      nulls.beforeAll(
+        restrictToOwner(field: 'authorId', idOf: (User u) => u.id),
+      );
+      expect((await site.send('GET', '/nulls/1', as: 'bob')).status, 200);
+      expect((await site.send('GET', '/nulls/2', as: 'bob')).status, 404);
+      expect((await site.send('GET', '/nulls/1', as: 'alice')).status, 404);
+    });
+
+    test('the record is read with the call\'s params', () async {
+      var store = NullService();
+      var nulls = site.app.use('/scoped', store) as HookedService;
+      nulls.beforeAll(
+        restrictToOwner(field: 'authorId', idOf: (User u) => u.id),
+      );
+      await site.send(
+        'PATCH',
+        '/scoped/1?tenant=red',
+        as: 'bob',
+        body: {'title': 'x'},
+      );
+      expect(store.reads.single?['query'], {'tenant': 'red'});
+    });
+
+    test('one assign serves both hooks', () {
+      // Of the same type: a compile error otherwise.
+      restrictToOwner(
+        field: 'authorId',
+        idOf: (User u) => u.id,
+        ownerOf: (Post p) => p.authorId,
+        assign: setOwner,
+      );
+      associateCurrentUser(
+        field: 'authorId',
+        idOf: (User u) => u.id,
+        assign: setOwner,
+      );
     });
 
     test('a nullable user type throws', () {

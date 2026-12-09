@@ -214,8 +214,11 @@ class AngelAuth<User> {
       return result.token;
     });
 
-    appContainer.registerLazySingleton<Future<Authorities>>(
-      (container) => _authoritiesOf(container.make<RequestContext>()),
+    // Not a lazy singleton, which would keep the first result, even a 401,
+    // for the life of the container: of a WebSocket, that of the socket,
+    // which may sign in after a call refused for want of a user.
+    appContainer.registerFactory<Future<Authorities>>(
+      (container) => _storedAuthoritiesOf(container.make<RequestContext>()),
     );
 
     app.post(reviveTokenEndpoint, _reviveJwt);
@@ -302,6 +305,32 @@ class AngelAuth<User> {
 
   /// The [Authorities] of the user of [req]: of the user it has already, as
   /// of a login, or else of its JWT.
+  /// The [Authorities] of each request, with the user they are of.
+  final Expando<_StoredAuthorities<User>> _storedAuthorities = Expando(
+    'authorities',
+  );
+
+  /// The [Authorities] of [req]'s user, as [_authoritiesOf] gives them, once
+  /// per user of the request: read again when its user changes, as when a
+  /// WebSocket signs in, and never kept of a failure, as a `401`.
+  Future<Authorities> _storedAuthoritiesOf(RequestContext req) async {
+    var container = req.container!;
+    var stored = _storedAuthorities[req];
+    if (stored != null &&
+        container.has<User>() &&
+        identical(stored.user, container.make<User>())) {
+      return stored.authorities;
+    }
+    var authorities = await _authoritiesOf(req);
+    if (container.has<User>()) {
+      _storedAuthorities[req] = _StoredAuthorities(
+        container.make<User>(),
+        authorities,
+      );
+    }
+    return authorities;
+  }
+
   Future<Authorities> _authoritiesOf(RequestContext req) async {
     var container = req.container!;
     User user;
@@ -666,6 +695,13 @@ class AngelAuth<User> {
       return res.isOpen;
     };
   }
+}
+
+/// [authorities] of [user], as [AngelAuth._storedAuthoritiesOf] keeps them.
+class _StoredAuthorities<User> {
+  final User user;
+  final Authorities authorities;
+  _StoredAuthorities(this.user, this.authorities);
 }
 
 class _AuthResult<User> {

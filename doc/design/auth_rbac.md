@@ -41,7 +41,7 @@ The design builds on five existing pieces. Versions are as of this draft: `angel
 
 | Piece | What it does | What the design uses it for |
 | --- | --- | --- |
-| `AngelAuth<User>.configureServer` | Registers a lazy `Future<User>` in the container. It decodes the JWT and calls `deserializer`, so the user is loaded once per request. | Registers a lazy `Future<Authorities>` beside it. |
+| `AngelAuth<User>.configureServer` | Registers a lazy `Future<User>` in the container. It decodes the JWT and calls `deserializer`, so the user is loaded once per request. | Registers a `Future<Authorities>` factory beside it, which keeps the result for each user of a request, but not a failure: a lazy singleton would keep a 401 for the life of a WebSocket's request, even after the socket signs in. |
 | `requireAuthentication<User>()` | Passes `OPTIONS`, and answers **403** without a user. | Changed to answer 401, as the new middleware does. |
 | `SecurityRequirement.tag` (framework) | Tags a handler with schemes and a status. `angel3_openapi` turns the tags into each operation's `security`, with empty lists. | Gains the required roles. OpenAPI 3.1 allows role names in those lists. |
 | `Controller` | Reads `@Expose(middleware:)` and `@Middleware` through the reflector. Both take const lists of handlers, so only top-level functions, with no arguments. | A new framework interface lets an annotation give a handler built from its arguments. |
@@ -170,7 +170,7 @@ The user type comes from the parameter of `idOf`, as in `idOf: (User u) => u.id`
 `restrictToOwner` acts on each method:
 
 - `index`: adds `field` = the user's ID to `params['query']`, which `MapService` and `angel3_orm_service` both read, and drops any record of another owner from the result, in case the service ignores the query. It filters through `mapResult`, new on `HookedServiceEvent` in `angel3_framework` 10.5.0, which maps a method's result before the `after` hooks run. Unlike `cancel`, the `before` hooks added after it still run, so two owner hooks (tenant, then author) or a role check after it all apply. Records that aren't maps need `ownerOf`, as on the other methods, or it throws a `StateError`: listing them as the query gives them would fail open on a service that ignores it. As an `after` hook, it filters the result of `index` and checks that of `read`, and throws for `modify`, `update` and `remove`, whose change is already made.
-- `read`, `modify`, `update` and `remove`: reads the record through the service first, and throws a 404 unless its `field` is the user's ID. A 404, not a 403, so that IDs of other users' records can't be probed.
+- `read`, `modify`, `update` and `remove`: reads the record through the service first, with a copy of the call's `params`, and throws a 404 unless its `field` is the user's ID, or if the service has no such record. A 404, not a 403, so that IDs of other users' records can't be probed.
 - `modify` and `update` keep the owner: an `update`'s data, and a `modify`'s that has `field`, get `field` set to the user's ID.
 - A user with one of `bypassRoles`, such as `admin`, passes without the limit.
 - `create` isn't checked: `associateCurrentUser` sets the owner of a new record. Data that isn't a map needs `assign` on `modify` and `update`, or they throw, so the owner is always kept.

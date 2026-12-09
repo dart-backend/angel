@@ -142,7 +142,8 @@ restrictToOwner<User, Id, Data, T extends Service<Id, Data>>({
         case HookedServiceEvent.indexed:
           event.result = listed(event.result, id);
         case HookedServiceEvent.read:
-          if (!_sameOwner(owner(event.result as Data), id)) {
+          if (event.result == null ||
+              !_sameOwner(owner(event.result as Data), id)) {
             throw AngelHttpException.notFound();
           }
         case HookedServiceEvent.created:
@@ -182,8 +183,15 @@ restrictToOwner<User, Id, Data, T extends Service<Id, Data>>({
           HookedServiceEvent.modified ||
           HookedServiceEvent.updated ||
           HookedServiceEvent.removed:
-        var record = await event.service.read(event.id as Id);
-        if (!_sameOwner(owner(record), id)) {
+        // Of the call's params, as a service may read them, as of a tenant;
+        // a copy, as the read may change them.
+        var record = await event.service.read(event.id as Id, {
+          for (var MapEntry(:key, :value) in event.params.entries)
+            '$key': value,
+        });
+        // No record, of a service that answers null, is a 404 as another's,
+        // so that the IDs of records cannot be probed.
+        if (record == null || !_sameOwner(owner(record), id)) {
           throw AngelHttpException.notFound();
         }
         var data = event.data;
@@ -217,7 +225,7 @@ HookedServiceEventListener<Id, Data, T>
 associateCurrentUser<User, Id, Data, T extends Service<Id, Data>>({
   required String field,
   required Object? Function(User user) idOf,
-  Data Function(Data data, Object? id)? assign,
+  Data Function(Data data, Object id)? assign,
   bool allowInternal = true,
 }) {
   _checkUserType<User>('associateCurrentUser');
