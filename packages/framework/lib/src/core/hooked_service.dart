@@ -338,29 +338,32 @@ class HookedService<Id, Data, T extends Service<Id, Data>>
                     inner,
                     HookedServiceEvent.indexed,
                     params: localParams,
-                    result: await before._mapResult(canceled),
+                    result: _resultList(await before._mapResult(canceled)),
                   ),
                 )
                 .then((after) => _resultList(after.result));
           }
 
-          return inner.index(localParams).then(before._mapResult).then((
-            result,
-          ) {
-            return afterIndexed
-                ._emit(
-                  HookedServiceEvent(
-                    true,
-                    _getRequest(params),
-                    _getResponse(params),
-                    inner,
-                    HookedServiceEvent.indexed,
-                    params: localParams,
-                    result: result,
-                  ),
-                )
-                .then((after) => _resultList(after.result));
-          });
+          // A list of Data, before the after hooks see it, as of a cancel.
+          return inner
+              .index(localParams)
+              .then(before._mapResult)
+              .then(_resultList)
+              .then((result) {
+                return afterIndexed
+                    ._emit(
+                      HookedServiceEvent(
+                        true,
+                        _getRequest(params),
+                        _getResponse(params),
+                        inner,
+                        HookedServiceEvent.indexed,
+                        params: localParams,
+                        result: result,
+                      ),
+                    )
+                    .then((after) => _resultList(after.result));
+              });
         });
   }
 
@@ -658,11 +661,26 @@ class HookedService<Id, Data, T extends Service<Id, Data>>
   /// mapped its result; no result, of a canceled call, means no items. Of a
   /// canceled call, it is made before the result maps and the `after` hooks
   /// see it, and again of what they give.
+  /// [result] of an `index`, as a hook or a result map gave it, as a list of
+  /// [Data]: of no items for `null`, and of the items of a list of another
+  /// element type, which must be [Data].
   List<Data> _resultList(Object? result) {
     if (result is List<Data>) return result;
     if (result == null) return <Data>[];
-    if (result is List) return List<Data>.from(result);
-    throw StateError('A hook gave indexed a result that is not a List.');
+    if (result is List) {
+      for (var item in result) {
+        if (item is! Data) {
+          throw StateError(
+            'A hook or a result map gave indexed a list with an item of type '
+            '${item.runtimeType}, not of $Data.',
+          );
+        }
+      }
+      return List<Data>.from(result);
+    }
+    throw StateError(
+      'A hook or a result map gave indexed a result that is not a List.',
+    );
   }
 
   /// Fires an `after` event. This will not be propagated to clients,

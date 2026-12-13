@@ -295,6 +295,57 @@ void main() {
       expect(items.map((i) => i['title']), ['a']);
     });
 
+    test('of index that gives items not of the Data type is a StateError '
+        'that names them, before the after hooks run', () async {
+      var ran = false;
+      typed.beforeIndexed.listen(
+        (e) => e.mapResult(
+          (r) => [for (var item in r as List) (item as Map)['title']],
+        ),
+      );
+      typed.afterIndexed.listen((e) => ran = true);
+      await expectLater(
+        typed.index(),
+        throwsA(
+          isStateError.having(
+            (e) => e.message,
+            'message',
+            allOf(contains('indexed'), contains('String')),
+          ),
+        ),
+      );
+      expect(ran, isFalse);
+    });
+
+    test('of a canceled index that gives items not of the Data type is a '
+        'StateError, before the after hooks run', () async {
+      var ran = false;
+      typed.beforeIndexed
+        ..listen((e) => e.mapResult((r) => ['not a record']))
+        ..listen((e) => e.cancel(typed.inner.items.toList()));
+      typed.afterIndexed.listen((e) => ran = true);
+      await expectLater(typed.index(), throwsStateError);
+      expect(ran, isFalse);
+    });
+
+    test('of index that gives a list of another element type gives the after '
+        'hooks a list of the Data type', () async {
+      Object? seen;
+      typed.beforeIndexed.listen((e) => e.mapResult(onlyX));
+      typed.afterIndexed.listen((e) => seen = e.result);
+      await typed.index();
+      expect(seen, isA<List<Map<String, dynamic>>>());
+    });
+
+    test('of index that gives no list is a StateError, before the after '
+        'hooks run', () async {
+      var ran = false;
+      typed.beforeIndexed.listen((e) => e.mapResult((r) => {'not': 'a list'}));
+      typed.afterIndexed.listen((e) => ran = true);
+      await expectLater(typed.index(), throwsStateError);
+      expect(ran, isFalse);
+    });
+
     test('of an after event is a StateError', () async {
       typed.afterIndexed.listen((e) => e.mapResult((r) => r));
       await expectLater(typed.index(), throwsStateError);
