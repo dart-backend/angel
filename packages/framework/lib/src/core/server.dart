@@ -196,6 +196,20 @@ class Angel extends Routable {
     return apps;
   }
 
+  /// Makes this app the [parent] of [router], an app mounted on it, as by
+  /// [mount] or the routers of [chain] and `group`, or of the apps already
+  /// mounted on [router], a router of the user's own, at any depth; those
+  /// mounted on it later get this app from [children], if they have none.
+  void _adopt(Router<RequestHandler> router) {
+    if (router is Angel) {
+      router._parent = this;
+    } else {
+      for (var app in _appsLinkedFrom(router)) {
+        app._parent = this;
+      }
+    }
+  }
+
   /// The apps linked from [router], through the routers between that are not
   /// apps, each once, in the order they are linked; not this app.
   List<Angel> _appsLinkedFrom(Router<RequestHandler> router) {
@@ -228,11 +242,12 @@ class Angel extends Routable {
   final AngelEnvironment environment;
 
   /// The app this one is mounted on, if any, whose configuration
-  /// [findProperty] reads: set by [mount], by the routers of [chain] and
-  /// `group`, and as a router of the user's own that this app is mounted on
-  /// is mounted on that app. One mounted on such a router after the router
-  /// is mounted gets it once that app's [children] are found, as when it
-  /// starts. Of an app mounted on several, the last.
+  /// [findProperty] reads: set by [mount], and by the routers of [chain] and
+  /// `group`, of an app mounted on it, or on a router of the user's own, at
+  /// any depth, as that router is mounted; of an app mounted so on several,
+  /// the last. One mounted on such a router after the router is mounted gets
+  /// it once that app's [children] are found, as when it starts, if it has
+  /// none: one it has is kept.
   Angel? get parent => _parent;
 
   /// Outputs diagnostics and debug messages.
@@ -364,21 +379,83 @@ class Angel extends Routable {
   /// started: then its shutdown hooks run, and [close] closes it.
   bool get _stopsLast => _starts <= 1;
 
+  /// The apps that a stop, or a [close], of this app ends the last start of
+  /// (see [runStartupHooks]), or that were never started: of this app and
+  /// the apps mounted on it, at any depth, each once.
+  ///
+  /// An app mounted on one that another start still uses is left open, at
+  /// any depth, as that app still serves it, though it was mounted after
+  /// that start began, and so is not counted in it, or was never started.
+  ///
+  /// With [countDown], the start this ends is counted down in each app, and
+  /// those returned are marked closing; an app left open as above keeps at
+  /// least the start it is in.
+  List<Angel> _lastStops({bool countDown = false}) {
+    var reached = <Angel>[];
+    var seen = Set<Angel>.identity();
+    // The apps mounted, at any depth, on an app left open.
+    var served = Set<Angel>.identity();
+    void walk(Angel app, bool underOpen) {
+      var first = seen.add(app);
+      var nowServed = underOpen && served.add(app);
+      // Again once found under an app left open, as one mounted on several.
+      if (!first && !nowServed) return;
+      if (first) reached.add(app);
+      var open = served.contains(app) || !app._stopsLast;
+      for (var child in app._childApps()) {
+        walk(child, open);
+      }
+    }
+
+    walk(this, false);
+    var last = [
+      for (var app in reached)
+        if (!served.contains(app) && app._stopsLast) app,
+    ];
+    if (countDown) {
+      for (var app in reached) {
+        if (served.contains(app)) {
+          if (app._starts > 1) app._starts--;
+        } else if (app._stopsLast) {
+          app._endStarts();
+        } else {
+          app._starts--;
+        }
+      }
+    }
+    return last;
+  }
+
+  /// Closes the services of [apps], and clears their state, all at once;
+  /// fails with the first error, once all are closed.
+  static Future<void> _closeAll(List<Angel> apps, _CloseRun run) async {
+    Object? error;
+    StackTrace? errorTrace;
+    await Future.wait([
+      for (var app in apps)
+        app._closeOwn(run).catchError((Object e, StackTrace st) {
+          error ??= e;
+          errorTrace ??= st;
+        }),
+    ]);
+    if (error case var e?) Error.throwWithStackTrace(e, errorTrace!);
+  }
+
   /// Runs the [shutdownHooks] of this app and of the apps mounted on it (see
   /// [children]), at any depth, all at once, each with its own app, as a
   /// driver does before it [close]s it: of those whose last start this ends
-  /// (see [runStartupHooks]), or that were never started. Fails with the
-  /// first error, once all are done; with [onError], each error is given to
-  /// it instead.
+  /// (see [runStartupHooks]), or that were never started, but not of those
+  /// mounted, at any depth, on an app another start still uses. Fails with
+  /// the first error, once all are done; with [onError], each error is given
+  /// to it instead.
   Future<void> runShutdownHooks({
     void Function(Object error, StackTrace stackTrace)? onError,
   }) => Future.wait([
-    for (var app in _withMounted)
-      if (app._stopsLast)
-        for (var hook in List.of(app.shutdownHooks))
-          onError == null
-              ? app.configure(hook)
-              : app.configure(hook).then<void>((_) {}, onError: onError),
+    for (var app in _lastStops())
+      for (var hook in List.of(app.shutdownHooks))
+        onError == null
+            ? app.configure(hook)
+            : app.configure(hook).then<void>((_) {}, onError: onError),
   ]).then((_) {});
 
   /// Run once per response, before it is sent.
@@ -432,16 +509,7 @@ class Angel extends Routable {
       );
     }
 
-    if (router is Angel) {
-      router._parent = this;
-    } else {
-      // Of the apps already mounted on a router of the user's own, as it is
-      // mounted; those mounted on it later get this app from [children].
-      for (var app in _appsLinkedFrom(router)) {
-        app._parent = this;
-      }
-    }
-
+    _adopt(router);
     return super.mount(path.toString(), router);
   }
 
@@ -501,15 +569,18 @@ class Angel extends Routable {
   /// An app that another start still uses (see [runStartupHooks]), as one
   /// mounted on another app that serves, or served by a driver of its own, is
   /// not closed: the start this ends is, and it is closed once the last is.
+  /// Nor are the apps mounted on it, at any depth, as it still serves them,
+  /// though they were mounted after its starts began.
   @override
-  Future<void> close() => _closeIn(_CloseRun());
+  Future<void> close() => _closeAll(_lastStops(countDown: true), _CloseRun());
 
   /// Stops this app as a driver does once it has drained: ends the start of
   /// it and of the apps mounted on it (see [runStartupHooks]), runs the
   /// [shutdownHooks] of those whose last start this ends, or that were
   /// never started, all at once, each with its own app, then closes them,
   /// as [close] does. The others are left open, for the starts that still
-  /// use them.
+  /// use them, with the apps mounted on them, at any depth, though those
+  /// were mounted after the starts began.
   ///
   /// Which apps it stops is settled as it is called, so that stops at once,
   /// as of two drivers of an app closed together, stop it once, with its
@@ -519,32 +590,32 @@ class Angel extends Routable {
   /// [hooksTimeout], if given, after which [onHooksTimeout] is called and the
   /// apps are closed anyway: a hook that fails then is given to [onError], or
   /// without it logged, with its app's logger, and not rethrown.
+  ///
+  /// An error that [onError] or [onHooksTimeout] throws is taken as a hook's
+  /// failure without [onError]: the apps are still closed, and the first is
+  /// rethrown once they are, or logged, if [onError] throws it after the
+  /// time limit.
   Future<void> stop({
     void Function(Object error, StackTrace stackTrace)? onError,
     Duration? hooksTimeout,
     void Function()? onHooksTimeout,
   }) async {
     // Settled at once, before any await.
-    var stopping = <Angel>[];
-    var seen = Set<Angel>.identity();
-    void countDown(Angel app) {
-      if (!seen.add(app)) return;
-      if (app._stopsLast) {
-        app._endStarts();
-        stopping.add(app);
-      } else {
-        app._starts--;
-      }
-      app._childApps().forEach(countDown);
-    }
-
-    countDown(this);
+    var stopping = _lastStops(countDown: true);
 
     Object? hookError;
     StackTrace? hookTrace;
     // Once the hooks are no longer waited for, a failure is logged, not
     // rethrown, however long the apps then take to close.
     var timedOut = false;
+    void failed(Angel app, String what, Object e, StackTrace st) {
+      if (timedOut) {
+        return app.logger.severe('$what, after the time limit', e, st);
+      }
+      hookError ??= e;
+      hookTrace ??= st;
+    }
+
     Future<void> hooks = Future.wait([
       for (var app in stopping)
         for (var hook in List.of(app.shutdownHooks))
@@ -553,16 +624,16 @@ class Angel extends Routable {
               .then<void>(
                 (_) {},
                 onError: (Object e, StackTrace st) {
-                  if (onError != null) return onError(e, st);
-                  if (timedOut) {
-                    return app.logger.severe(
-                      'A shutdown hook failed, after the time limit',
-                      e,
-                      st,
-                    );
+                  if (onError == null) {
+                    return failed(app, 'A shutdown hook failed', e, st);
                   }
-                  hookError ??= e;
-                  hookTrace ??= st;
+                  // A callback that fails fails as a hook would without it,
+                  // so that the apps are still closed.
+                  try {
+                    onError(e, st);
+                  } catch (e, st) {
+                    failed(app, 'The onError of a stop failed', e, st);
+                  }
                 },
               ),
     ]).then((_) {});
@@ -571,23 +642,26 @@ class Angel extends Routable {
         hooksTimeout,
         onTimeout: () {
           timedOut = true;
-          onHooksTimeout?.call();
+          try {
+            onHooksTimeout?.call();
+          } catch (e, st) {
+            hookError ??= e;
+            hookTrace ??= st;
+          }
         },
       );
     }
     await hooks;
 
-    var run = _CloseRun();
-    run.apps.addAll(stopping);
     Object? closeError;
     StackTrace? closeTrace;
-    await Future.wait([
-      for (var app in stopping)
-        app._closeOwn(run).catchError((Object e, StackTrace st) {
-          closeError ??= e;
-          closeTrace ??= st;
-        }),
-    ]);
+    await _closeAll(stopping, _CloseRun()).catchError((
+      Object e,
+      StackTrace st,
+    ) {
+      closeError = e;
+      closeTrace = st;
+    });
 
     if (hookError case var e?) {
       if (closeError case var c?) {
@@ -600,38 +674,6 @@ class Angel extends Routable {
       Error.throwWithStackTrace(e, hookTrace!);
     }
     if (closeError case var e?) Error.throwWithStackTrace(e, closeTrace!);
-  }
-
-  Future<void> _closeIn(_CloseRun run) async {
-    // Once in a run, as of an app mounted on several apps, or on itself.
-    if (!run.apps.add(this)) return;
-
-    // Of an app another start still uses, as a driver of its own or another
-    // app it is mounted on: its start is ended, and it is left open, but the
-    // apps mounted on it are stopped as it would stop them.
-    if (!_stopsLast) {
-      _starts--;
-      await Future.wait([for (var child in _childApps()) child._closeIn(run)]);
-      return;
-    }
-    _endStarts();
-
-    Object? error;
-    StackTrace? errorTrace;
-    void failed(Object e, StackTrace st) {
-      error ??= e;
-      errorTrace ??= st;
-    }
-
-    await Future.wait([
-      // Each logs what of it failed.
-      for (var child in _childApps())
-        child
-            ._closeIn(run)
-            .catchError((Object e, StackTrace st) => failed(e, st)),
-      _closeOwn(run).catchError((Object e, StackTrace st) => failed(e, st)),
-    ]);
-    if (error case var e?) Error.throwWithStackTrace(e, errorTrace!);
   }
 
   /// Closes this app's services and clears its state, but not the apps
@@ -882,10 +924,9 @@ class Angel extends Routable {
   }
 }
 
-/// One call of [Angel.close], over the apps mounted on the app: what of them
-/// it has closed, so that each app and service closes once in it.
+/// One close of apps, by [Angel.close] or [Angel.stop]: what of their
+/// services it has closed, so that each service closes once in it.
 class _CloseRun {
-  final Set<Angel> apps = Set.identity();
   final Map<Service, Future<void>> _services = Map.identity();
   final Map<Service, Object> _failures = Map.identity();
 
@@ -955,7 +996,7 @@ class _CloseRun {
 }
 
 /// A router of [Angel.chain], whose `mount` makes [app] the parent of an app
-/// mounted on it, as [Angel.mount] does.
+/// mounted on it, or on a router mounted on it, as [Angel.mount] does.
 class _AppChain extends ChainedRouter<RequestHandler> {
   final Angel app;
 
@@ -966,13 +1007,13 @@ class _AppChain extends ChainedRouter<RequestHandler> {
     String path,
     Router<RequestHandler> router,
   ) {
-    if (router is Angel) router._parent = app;
+    app._adopt(router);
     return super.mount(path, router);
   }
 }
 
 /// A router of `Angel.group`, whose `mount` makes [app] the parent of an app
-/// mounted on it, as [Angel.mount] does, as do the routers of its own groups
+/// mounted on it, or on a router mounted on it, as [Angel.mount] does, as do the routers of its own groups
 /// and chains.
 class _AppGroup extends Router<RequestHandler> {
   final Angel app;
@@ -984,7 +1025,7 @@ class _AppGroup extends Router<RequestHandler> {
     String path,
     Router<RequestHandler> router,
   ) {
-    if (router is Angel) router._parent = app;
+    app._adopt(router);
     return super.mount(path, router);
   }
 

@@ -301,6 +301,67 @@ void main() {
       });
     });
 
+    group('with callbacks that fail', () {
+      late _PoolService pool;
+      late List<String> hooks;
+      setUp(() {
+        hooks = [];
+        pool = _PoolService();
+        app
+          ..use('/pool', pool)
+          ..shutdownHooks.add((_) => hooks.add('stopped'));
+      });
+
+      test('closes the apps, then rethrows what onError throws', () async {
+        app.shutdownHooks.add((_) => throw ArgumentError('hook failed'));
+        await expectLater(
+          app.stop(onError: (e, st) => throw StateError('onError failed')),
+          throwsA(
+            isStateError.having((e) => e.message, 'message', 'onError failed'),
+          ),
+        );
+        expect(pool.closes, 1);
+
+        // Closed, so a second stop runs no hook again.
+        await app.stop();
+        expect(hooks, ['stopped']);
+        expect(pool.closes, 1);
+      });
+
+      test(
+        'closes the apps, then rethrows what onHooksTimeout throws',
+        () async {
+          app.shutdownHooks.add((_) => Completer<void>().future);
+          await expectLater(
+            app.stop(
+              hooksTimeout: const Duration(milliseconds: 20),
+              onHooksTimeout: () => throw StateError('onHooksTimeout failed'),
+            ),
+            throwsStateError,
+          );
+          expect(pool.closes, 1);
+        },
+      );
+
+      test('logs what onError throws after the time limit', () async {
+        var failed = Completer<void>();
+        app.shutdownHooks.add((_) => failed.future);
+        await app.stop(
+          hooksTimeout: const Duration(milliseconds: 20),
+          onError: (e, st) => throw StateError('onError failed late'),
+        );
+        expect(pool.closes, 1);
+        failed.completeError(ArgumentError('hook failed late'));
+        await Future<void>.delayed(Duration.zero);
+        expect(
+          logged
+              .where((r) => r.message.contains('after the time limit'))
+              .map((r) => '${r.error}'),
+          [contains('onError failed late')],
+        );
+      });
+    });
+
     test('fails as a shutdown hook that fails, and logs a failure to close '
         'the app then', () async {
       app
@@ -481,6 +542,34 @@ void main() {
       expect(after.parent, same(app));
     });
 
+    test('through a router of its own mounted through chain or group has as '
+        'its parent the app the router is mounted on, the last', () {
+      var other = Angel(), chained = Angel(), grouped = Angel();
+      var nested = Angel(), inGroupChain = Angel(), late = Angel();
+      var all = [chained, grouped, nested, inGroupChain, late];
+      for (var mounted in all) {
+        other.mount('/first', mounted);
+        expect(mounted.parent, same(other));
+      }
+      Routable routerOf(Angel mounted) =>
+          Routable()..mount('/app', Routable()..mount('/deep', mounted));
+      app.chain([(req, res) => true]).mount('/chained', routerOf(chained));
+      late Router<RequestHandler> group;
+      app.group('/v1', (router) {
+        group = router;
+        router.mount('/grouped', routerOf(grouped));
+        router.group('/v2', (inner) => inner.mount('/n', routerOf(nested)));
+        router
+            .chain([(req, res) => true])
+            .mount('/chained', routerOf(inGroupChain));
+      });
+      // On the group's router, once the group is mounted.
+      group.mount('/late', routerOf(late));
+      for (var mounted in all) {
+        expect(mounted.parent, same(app));
+      }
+    });
+
     test('keeps the parent its mount gave it, though another app finds it', () {
       var router = Routable();
       router.mount('/child', child);
@@ -526,6 +615,113 @@ void main() {
         ..add(configured.add);
       await app.runStartupHooks();
       expect(configured, [same(child)]);
+    });
+  });
+
+  group('an app mounted on a started app', () {
+    late Angel api;
+    late _PoolService pool;
+    late List<String> hooks;
+
+    setUp(() {
+      hooks = [];
+      pool = _PoolService();
+      api = Angel(logger: app.logger)..use('/pool', pool);
+      api.startupHooks.add((_) => hooks.add('started'));
+      api.shutdownHooks.add((_) => hooks.add('stopped'));
+    });
+
+    test('between two starts is left open by the first stop, and closed with '
+        'the last', () async {
+      await app.runStartupHooks();
+      app.mount('/api', api);
+      await app.runStartupHooks();
+      expect(hooks, ['started']);
+
+      await app.stop();
+      expect(hooks, ['started']);
+      expect(pool.closes, 0);
+
+      // Still started, so another start does not run its hooks again.
+      await app.runStartupHooks();
+      expect(hooks, ['started']);
+      await app.stop();
+      expect(pool.closes, 0);
+
+      await app.stop();
+      expect(hooks, ['started', 'stopped']);
+      expect(pool.closes, 1);
+    });
+
+    test('after every start is left open until the last stop', () async {
+      await app.runStartupHooks();
+      await app.runStartupHooks();
+      app.mount('/api', api);
+
+      await app.stop();
+      expect(hooks, isEmpty);
+      expect(pool.closes, 0);
+
+      await app.stop();
+      expect(hooks, ['stopped']);
+      expect(pool.closes, 1);
+    });
+
+    test('has the apps mounted on it left open, at any depth', () async {
+      var dbPool = _PoolService();
+      var db = Angel(logger: app.logger)..use('/pool', dbPool);
+      api.mount('/db', db);
+      await app.runStartupHooks();
+      app.mount('/api', api);
+      await app.runStartupHooks();
+
+      await app.stop();
+      expect(dbPool.closes, 0);
+      await app.stop();
+      expect(dbPool.closes, 1);
+    });
+
+    test('is left open by a close of the app, until its last', () async {
+      await app.runStartupHooks();
+      app.mount('/api', api);
+      await app.runStartupHooks();
+
+      await app.close();
+      expect(pool.closes, 0);
+      await app.close();
+      expect(pool.closes, 1);
+    });
+
+    test('does not have its shutdown hooks run by the app\'s first', () async {
+      await app.runStartupHooks();
+      app.mount('/api', api);
+      await app.runStartupHooks();
+
+      await app.runShutdownHooks();
+      expect(hooks, ['started']);
+    });
+
+    test('left open, though also mounted on an app the stop closes', () async {
+      var closing = Angel(logger: app.logger), open = Angel(logger: app.logger);
+      var dbPool = _PoolService();
+      api.mount('/db', Angel(logger: app.logger)..use('/pool', dbPool));
+      app.mount('/closing', closing);
+      closing.mount('/api', api);
+      app.mount('/open', open);
+      // Served by a driver of its own too.
+      await open.runStartupHooks();
+      await app.runStartupHooks();
+      open.mount('/api', api);
+
+      await app.stop();
+      expect(hooks, ['started']);
+      expect(pool.closes, 0);
+      expect(dbPool.closes, 0);
+
+      await open.stop();
+      expect(hooks, ['started', 'stopped']);
+      expect(pool.closes, 1);
+      expect(dbPool.closes, 1);
     });
   });
 

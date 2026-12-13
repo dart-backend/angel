@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:angel3_framework/angel3_framework.dart';
 import 'package:angel3_framework/http.dart';
 import 'package:angel3_mock_request/angel3_mock_request.dart';
+import 'package:logging/logging.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -231,6 +232,97 @@ void main() {
       var rs = await get('/closed').timeout(const Duration(seconds: 3));
       expect(rs.statusCode, 200);
       expect(await rs.transform(utf8.decoder).join(), 'done');
+    });
+  });
+
+  group('in the zone of its request', () {
+    late Angel app;
+    late AngelHttp driver;
+    late HttpClient client;
+    late List<String> logged;
+
+    setUp(() {
+      app = Angel(logger: Logger.detached('detach'));
+      logged = [];
+      app.logger.onRecord.listen((r) => logged.add('${r.message}: ${r.error}'));
+      driver = AngelHttp(app);
+      client = HttpClient();
+    });
+
+    tearDown(() async {
+      client.close(force: true);
+      await driver.close();
+    });
+
+    Future<HttpClientResponse> get(String path) async {
+      var server = await driver.startServer();
+      return (await client.get('127.0.0.1', server.port, path)).close();
+    }
+
+    test('an error left by a handler that detached, once it has run, is '
+        'logged, and closes neither the request nor the response', () async {
+      var events = <String>[];
+      app.get('/stream/:room', (req, res) async {
+        req.shutdownHooks.add(() => events.add('closed'));
+        var io = (res as HttpResponseContext).detach();
+        io.write('a,');
+        await io.flush();
+        // As an unawaited future a WebSocket's action starts, that fails.
+        Timer(
+          const Duration(milliseconds: 20),
+          () => throw StateError('A stray error.'),
+        );
+        Timer(const Duration(milliseconds: 100), () async {
+          io.write('b:${req.params['room']}');
+          events.add('written');
+          await io.close();
+          await req.close();
+        });
+        return false;
+      });
+      var rs = await get('/stream/lobby');
+      expect(
+        await rs
+            .transform(utf8.decoder)
+            .join()
+            .timeout(const Duration(seconds: 3)),
+        'a,b:lobby',
+      );
+      expect(events, ['written', 'closed']);
+      expect(
+        logged,
+        contains(
+          allOf(contains('detached, once its handlers'), contains('stray')),
+        ),
+      );
+    });
+
+    test('an error left by a handler that did not detach is handled as '
+        'before', () async {
+      var stray = Completer<void>();
+      app.get('/plain', (req, res) {
+        Timer(const Duration(milliseconds: 20), () {
+          stray.complete();
+          throw StateError('A stray error.');
+        });
+        return 'done';
+      });
+      var rs = await get('/plain');
+      expect(await rs.transform(utf8.decoder).join(), '"done"');
+      await stray.future;
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(logged, contains(contains('stray')));
+      expect(logged, isNot(contains(contains('detached'))));
+    });
+
+    test('a handler that fails once it detached still has its response '
+        'ended', () async {
+      app.get('/fails', (req, res) {
+        (res as HttpResponseContext).detach();
+        throw StateError('Failed before writing.');
+      });
+      var rs = await get('/fails').timeout(const Duration(seconds: 3));
+      expect(rs.statusCode, 500);
     });
   });
 }

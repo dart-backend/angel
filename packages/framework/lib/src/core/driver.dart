@@ -418,6 +418,20 @@ abstract class Driver<
             handleUncaughtError: (self, parent, zone, error, stackTrace) {
               var trace = Trace.from(stackTrace).terse;
 
+              // Of what a handler that detached the response left running in
+              // the zone, as a WebSocket, once the request was handled: the
+              // handler did not fail, and owns the response and the request
+              // still, so they are neither ended nor closed.
+              if (done.isCompleted && res.isDetached) {
+                app.logger.severe(
+                  'Uncaught error in the zone of a request whose response was '
+                  'detached, once its handlers had run',
+                  error,
+                  trace,
+                );
+                return;
+              }
+
               // TODO: To be revisited
               Future(() {
                     AngelHttpException e;
