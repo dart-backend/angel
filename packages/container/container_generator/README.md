@@ -46,7 +46,7 @@ dev_dependencies:
 
 With Angel3, pass the reflector to the app: `Angel(reflector: StaticReflector.combine([...]))`. Mark with `@injectable`:
 
-* Controllers, so their `@Expose` methods are routed (see `example/controller.dart`), and services with `@Hooks` or `@Middleware`. The generated data lists each class's annotations and the public instance methods it declares, with their parameters (including annotations such as `@Query`) and annotations. It also lists the `HandlerAnnotation`s of its superclasses, as `@RequireRole` on a base controller, so that they guard the class's routes even when the base is generic, private or not `@injectable`.
+* Controllers, so their `@Expose` methods are routed (see `example/controller.dart`), and services with `@Hooks` or `@Middleware`. The generated data lists each class's annotations and the public instance methods it declares, with their parameters (including annotations such as `@Query`) and annotations. It also lists the `HandlerAnnotation`s of its superclasses, as `@RequireRole` on a base controller, and of the methods its methods override, so that they guard the class's routes, and an override's, even when the base is generic, private or not `@injectable`.
 * Models whose members are read by name, as in a Jael template with `angel3_jael`: the generated data reads each class's public instance fields, getters and methods, declared or inherited, through `StaticReflectedInstance.getField`, which throws a `ReflectionException` for any other name.
 * Top-level functions used as handlers, so `@Middleware` on them applies and `ioc(handler)` can inject their parameters.
 

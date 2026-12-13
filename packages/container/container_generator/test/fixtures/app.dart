@@ -100,3 +100,29 @@ class GenericController extends guards.GuardedController<int> {
 class TaggedController extends guards.InnerBase<int> {
   String index() => 'served';
 }
+
+/// A private base controller whose method requires what an annotation
+/// checks.
+abstract class _PrivateMethods extends Controller {
+  @guards.Refuse('private method')
+  String remove() => 'removed';
+}
+
+@injectable
+@Expose('/private-methods')
+class PrivateMethodsController extends _PrivateMethods {
+  @override
+  String remove() => 'removed anyway';
+}
+
+/// Overrides of the methods of a generic base controller of another library.
+@injectable
+@Expose('/generic-methods')
+class GenericMethodsController extends guards.GuardedMethods<int> {
+  @override
+  String remove() => 'removed anyway';
+
+  @override
+  @guards.Tag('own')
+  String tagged() => 'own';
+}

@@ -138,12 +138,21 @@ class StaticReflectedClass extends ReflectedClass {
 /// A [ReflectedFunction] that describes a function or method, but cannot be
 /// invoked.
 class StaticReflectedFunction extends ReflectedFunction {
-  /// [annotations] are the function's, as values.
+  @override
+  final List<ReflectedInstance> inheritedAnnotations;
+
+  /// [annotations] are the function's, as values, and [inheritedAnnotations]
+  /// those of the methods it overrides that [ReflectedClass.supertypes] does
+  /// not describe, as values too.
   StaticReflectedFunction(
     String name,
     List<ReflectedParameter> parameters, {
     List<Object> annotations = const [],
-  }) : super(
+    List<Object> inheritedAnnotations = const [],
+  }) : inheritedAnnotations = [
+         for (var a in inheritedAnnotations) StaticReflectedInstance.of(a),
+       ],
+       super(
          name,
          const [],
          [for (var a in annotations) StaticReflectedInstance.of(a)],

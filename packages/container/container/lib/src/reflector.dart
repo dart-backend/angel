@@ -152,6 +152,16 @@ abstract class ReflectedFunction {
     this.returnType,
   });
 
+  /// Of a method that overrides one of a superclass that the reflector does
+  /// not describe through [ReflectedClass.supertypes], as a generic or a
+  /// private one, the annotations of the method it overrides, farthest
+  /// first, that apply to it too; none by default.
+  ///
+  /// `package:angel3_container_generator` lists those that the framework
+  /// applies to a controller method's route, as a role the method of a base
+  /// controller requires.
+  List<ReflectedInstance> get inheritedAnnotations => const [];
+
   @override
   int get hashCode => hashObjects([
     name,

@@ -43,3 +43,13 @@ abstract class OuterBase extends Controller {}
 
 @Tag('inner')
 abstract class InnerBase<T> extends OuterBase {}
+
+/// A generic base controller whose methods require what an annotation
+/// checks, which their overrides keep.
+abstract class GuardedMethods<T> extends Controller {
+  @Refuse(genericReason)
+  String remove() => 'removed';
+
+  @Tag('base')
+  String tagged() => 'base';
+}

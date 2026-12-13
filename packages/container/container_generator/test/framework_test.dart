@@ -112,4 +112,29 @@ void main() {
       ));
     });
   });
+
+  group('the annotations of a method that a controller overrides, of a base '
+      'the reflector cannot describe', () {
+    test('of a private base guard the override', () async {
+      await app.configure(PrivateMethodsController().configureServer);
+      var (status, body) = await send('GET', '/private-methods/remove');
+      expect(status, 403);
+      expect(body, contains('private method'));
+    });
+
+    test('of a generic base, of another library, guard the override', () async {
+      await app.configure(GenericMethodsController().configureServer);
+      var (status, body) = await send('GET', '/generic-methods/remove');
+      expect(status, 403);
+      expect(body, contains('generic base'));
+    });
+
+    test('apply before the override\'s own', () async {
+      await app.configure(GenericMethodsController().configureServer);
+      expect(await send('GET', '/generic-methods/tagged'), (
+        200,
+        'base own ${json.encode('own')}',
+      ));
+    });
+  });
 }

@@ -152,7 +152,16 @@ class StaticReflectionGenerator extends Generator {
     if (methods.isNotEmpty) {
       var described = [
         for (var method in methods)
-          await _function(method, method.formalParameters, buildStep),
+          await _function(
+            method,
+            method.formalParameters,
+            buildStep,
+            inherited: await _inheritedAnnotations(
+              clazz,
+              buildStep,
+              method: method,
+            ),
+          ),
       ];
       fields.add('methods: [${described.join(', ')}]');
     }
@@ -253,12 +262,14 @@ class StaticReflectionGenerator extends Generator {
   Future<String> _function(
     Element function,
     List<FormalParameterElement> parameters,
-    BuildStep buildStep,
-  ) async {
+    BuildStep buildStep, {
+    List<String> inherited = const [],
+  }) async {
     var annotations = await _annotations(function, buildStep);
     return "StaticReflectedFunction('${_escape(function.name!)}', "
         '${await _parameters(parameters, buildStep)}'
-        '${annotations == '[]' ? '' : ', annotations: $annotations'})';
+        '${annotations == '[]' ? '' : ', annotations: $annotations'}'
+        '${inherited.isEmpty ? '' : ', inheritedAnnotations: [${inherited.join(', ')}]'})';
   }
 
   Future<String> _parameters(
@@ -312,10 +323,15 @@ class StaticReflectionGenerator extends Generator {
   /// [clazz]'s library cannot write, as of a name it does not import, fails
   /// the build, as the routes would be served without its middleware; but
   /// of a superclass the reflector describes, which keeps it, it is left out.
+  ///
+  /// With [method], of a method of [clazz], those of the methods of the
+  /// superclasses that it overrides instead, which the framework applies to
+  /// its route.
   Future<List<String>> _inheritedAnnotations(
     ClassElement clazz,
-    BuildStep buildStep,
-  ) async {
+    BuildStep buildStep, {
+    MethodElement? method,
+  }) async {
     var library = clazz.library;
     var perClass = <List<String>>[];
     for (
@@ -324,13 +340,21 @@ class StaticReflectionGenerator extends Generator {
       s = s.element.supertype
     ) {
       var base = s.element;
+      Element annotated = base;
+      if (method != null) {
+        var overridden = base.methods.where(
+          (m) => m.name == method.name && !m.isStatic,
+        );
+        if (overridden.isEmpty) continue;
+        annotated = overridden.first;
+      }
       var described =
           base.typeParameters.isEmpty &&
           !base.isPrivate &&
           _nameable(base, library) != null &&
           _injectable.hasAnnotationOf(base);
       var node = await buildStep.resolver.astNodeFor(
-        base.firstFragment,
+        annotated.firstFragment,
         resolve: true,
       );
       var metadata = switch (node) {
@@ -351,13 +375,19 @@ class StaticReflectionGenerator extends Generator {
         if (source != null) {
           expressions.add(source);
         } else if (!described) {
+          var of = method == null
+              ? '${base.name}, which ${clazz.name} extends'
+              : '${base.name}.${method.name}, which ${clazz.name}.'
+                    '${method.name} overrides';
+          var routes = method == null
+              ? 'the routes of ${clazz.name}'
+              : 'the route of ${clazz.name}.${method.name}';
           throw InvalidGenerationSourceError(
-            '${annotation.toSource()}, an annotation of ${base.name}, which '
-            '${clazz.name} extends, names what this library does not import, '
-            'so the generated code cannot apply it to the routes of '
-            '${clazz.name}, which would then be served without it. Import '
-            'what it names in this library, as ${base.name}\'s library does.',
-            element: clazz,
+            '${annotation.toSource()}, an annotation of $of, names what this '
+            'library does not import, so the generated code cannot apply it '
+            'to $routes, which would then be served without it. Import what '
+            'it names in this library, as ${base.name}\'s library does.',
+            element: method ?? clazz,
           );
         }
       }

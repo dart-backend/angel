@@ -206,6 +206,90 @@ void main() {
       );
     });
 
+    test('is answered with a 500 of its own, of a content length set for '
+        'the body it meant', () async {
+      app.get('/length', (req, res) {
+        (res as HttpResponseContext).detach().contentLength = 1000;
+        throw StateError('Failed before writing.');
+      });
+      var rs = await get('/length').timeout(const Duration(seconds: 3));
+      expect(rs.statusCode, 500);
+      expect(
+        await rs.transform(utf8.decoder).join(),
+        '500 Internal Server Error',
+      );
+    });
+
+    test('is answered with a 500 of its own, of an encoding set for the '
+        'body it meant', () async {
+      app.get('/gzip', (req, res) {
+        (res as HttpResponseContext).detach().headers.set(
+          'content-encoding',
+          'gzip',
+        );
+        throw StateError('Failed before writing.');
+      });
+      var rs = await get('/gzip').timeout(const Duration(seconds: 3));
+      expect(rs.statusCode, 500);
+      expect(
+        await rs.transform(utf8.decoder).join(),
+        '500 Internal Server Error',
+      );
+    });
+
+    test('is answered with a 500 without what the handler set, with the '
+        'server\'s defaults, and not to be cached', () async {
+      app.get('/headers', (req, res) {
+        (res as HttpResponseContext).detach()
+          ..headers.set('cache-control', 'public, max-age=3600')
+          ..headers.set('x-upstream', 'yes')
+          ..cookies.add(Cookie('session', 'abc'));
+        throw StateError('Failed before writing.');
+      });
+      app.get('/ok', (req, res) => 'ok');
+      var server = await driver.startServer();
+      // Set after a response, as the server's defaults are read as they are.
+      await (await (await client.get(
+        '127.0.0.1',
+        server.port,
+        '/ok',
+      )).close()).drain<void>();
+      server.defaultResponseHeaders.set('x-default', 'kept');
+      var rs = await (await client.get(
+        '127.0.0.1',
+        server.port,
+        '/headers',
+      )).close().timeout(const Duration(seconds: 3));
+      expect(rs.statusCode, 500);
+      expect(rs.headers.value('cache-control'), 'no-store');
+      expect(rs.headers.value('x-upstream'), isNull);
+      expect(rs.cookies, isEmpty);
+      expect(rs.headers.value('x-default'), 'kept');
+      expect(rs.headers.value('x-content-type-options'), 'nosniff');
+      await rs.drain<void>();
+    });
+
+    test('of a server not of the driver, keeps that server\'s '
+        'defaults', () async {
+      app.get('/other', (req, res) {
+        (res as HttpResponseContext).detach().headers.set('x-upstream', 'yes');
+        throw StateError('Failed before writing.');
+      });
+      var other = await HttpServer.bind('127.0.0.1', 0);
+      addTearDown(() => other.close(force: true));
+      other.defaultResponseHeaders.set('x-default', 'kept');
+      other.listen(driver.handleRequest);
+      var rs = await (await client.get(
+        '127.0.0.1',
+        other.port,
+        '/other',
+      )).close().timeout(const Duration(seconds: 3));
+      expect(rs.statusCode, 500);
+      expect(rs.headers.value('x-upstream'), isNull);
+      expect(rs.headers.value('x-default'), 'kept');
+      await rs.drain<void>();
+    });
+
     test('is aborted, partly sent', () async {
       app.get('/partial', (req, res) async {
         var io = (res as HttpResponseContext).detach();

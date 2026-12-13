@@ -7,6 +7,7 @@ import 'dart:io'
         HttpRequest,
         HttpResponse,
         HttpException,
+        HttpHeaders,
         HttpServer,
         HttpStatus,
         Platform,
@@ -219,24 +220,70 @@ class AngelHttp
   @override
   Future closeResponse(HttpResponse response) => response.close();
 
+  /// The headers of a response before its handler runs, as of the first
+  /// one: the server's [HttpServer.defaultResponseHeaders], for a server not
+  /// of this driver, as the HTTP/1 one of an [AngelHttp2].
+  List<(String, List<String>)>? _defaultHeaders;
+
+  static List<(String, List<String>)> _headersOf(HttpHeaders headers) {
+    var all = <(String, List<String>)>[];
+    headers.forEach((name, values) => all.add((name, List.of(values))));
+    return all;
+  }
+
   /// `dart:io` refuses a status code once the headers are sent, and an error
   /// once the response is closed or its socket detached: each says what the
   /// handler did with the response.
+  ///
+  /// The `500` is a response of its own: what the handler set of the one it
+  /// did not send, its headers, as a `content-length` or a
+  /// `content-encoding` of the body it meant, and its cookies, is cleared,
+  /// and the server's default headers are set again, with `cache-control:
+  /// no-store`, so that no cache keeps the error.
   @override
   Future<void> endFailedDetachedResponse(
     HttpResponse response,
     Object error,
   ) async {
+    var unsent = true;
     try {
-      response
-        ..statusCode = HttpStatus.internalServerError
-        ..headers.contentType = ContentType.text
-        ..write('500 Internal Server Error');
-      await response.close();
-      return;
+      response.statusCode = HttpStatus.internalServerError;
     } on StateError {
       // The headers are sent.
+      unsent = false;
     } catch (_) {
+      return;
+    }
+    if (unsent) {
+      try {
+        var defaults = switch (server) {
+          var server? => _headersOf(server.defaultResponseHeaders),
+          null => _defaultHeaders ?? const [],
+        };
+        response.cookies.clear();
+        var headers = response.headers..clear();
+        for (var (name, values) in defaults) {
+          for (var value in values) {
+            headers.add(name, value);
+          }
+        }
+        // Of its own length, as clearing the headers ends chunking.
+        var body = utf8.encode('500 Internal Server Error');
+        headers
+          ..contentLength = body.length
+          ..contentType = ContentType.text
+          ..set(HttpHeaders.cacheControlHeader, 'no-store');
+        response.add(body);
+        await response.close();
+      } catch (e, st) {
+        // dart:io has closed the connection, if it could not end the
+        // response.
+        app.logger.warning(
+          'Could not answer a detached response whose handler failed',
+          e,
+          st,
+        );
+      }
       return;
     }
     try {
@@ -263,6 +310,7 @@ class AngelHttp
     HttpResponse response, [
     HttpRequestContext? correspondingRequest,
   ]) {
+    _defaultHeaders ??= _headersOf(response.headers);
     var context = HttpResponseContext(response, app, correspondingRequest);
     context.serializer = (app.serializer ?? json.encode);
     context.encoders.addAll(app.encoders);

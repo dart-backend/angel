@@ -11,6 +11,7 @@
 ### Fixes in 10.1.0
 
 * **Base controllers:** The `HandlerAnnotation`s of the superclasses of a class, as `angel3_auth`'s `@RequireRole` on a generic, a private or a non-`@injectable` base controller, are listed in its `inheritedAnnotations`, farthest first, so that the framework applies them to its routes, where they were left out, and the routes served without them. One of another library is written as the class's library names what it uses; one that it cannot write, as it names what that library does not import or a private declaration, fails the build, except of an `@injectable` superclass, whose own data has it
+* **Overridden methods:** The `HandlerAnnotation`s of the methods a class's method overrides, of its superclasses, are listed in that method's `inheritedAnnotations`, farthest first, so that the framework applies them to its route, as `@RequireRole` on the method of a base controller, where an override without them was served without them. They are written, or fail the build, as those of the superclasses are
 
 ## 10.0.0
 

@@ -5,6 +5,7 @@
 ### New in 10.1.0
 
 * **Reflected classes:** `ReflectedClass.inheritedAnnotations` lists the annotations of the superclasses of a class that the reflector does not describe through `supertypes`, as a generic or a private one, farthest first, which apply to the class too; none by default. `StaticReflectedClass` takes them as `inheritedAnnotations`
+* **Reflected functions:** `ReflectedFunction.inheritedAnnotations` lists, of a method that overrides one of a superclass that the reflector does not describe, the annotations of the method it overrides, farthest first; none by default. `StaticReflectedFunction` takes them as `inheritedAnnotations`
 
 ### Changes in 10.1.0
 

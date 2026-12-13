@@ -183,6 +183,35 @@ class X extends $base {}
       expect(output, isTrue);
     });
 
+    test('of a method of another library that names what this one does not '
+        'import fail the build', () async {
+      var (errors, _) = await build(
+        '''
+import 'package:angel3_framework/angel3_framework.dart';
+import 'base.dart';
+$header
+@injectable
+@Expose('/x')
+class X extends Base<int> {
+  @override
+  String remove() => 'x';
+}
+''',
+        {
+          'a|lib/refuse.dart': refuse,
+          'a|lib/base.dart': '''
+import 'package:angel3_framework/angel3_framework.dart';
+import 'refuse.dart';
+abstract class Base<T> extends Controller {
+  @Refuse()
+  String remove() => 'base';
+}
+''',
+        },
+      );
+      expect(errors.join(), contains('Base.remove, which X.remove overrides'));
+    });
+
     test('are the only annotations of a base that are copied', () async {
       var (errors, output) = await build(input('Base<int>'), {
         'a|lib/refuse.dart': refuse,

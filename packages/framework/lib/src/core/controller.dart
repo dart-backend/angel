@@ -90,19 +90,26 @@ class Controller {
         ? const <RequestHandler>[]
         : _annotationHandlers(_classAnnotations(reflector, classMirror));
 
+    // Of every route of the controller, of its methods and of
+    // configureRoutes alike, in this order, each once per request, though
+    // a request matches several, as a wildcard middleware and a route.
+    var shared = [
+      for (var handler in [
+        ...exposeDecl.middleware,
+        ...classHandlers,
+        ...middleware,
+      ])
+        _oncePerRequest(handler),
+    ];
+
     var routable = Routable();
     _mountPoint = router.mount(exposeDecl.path, routable);
-    if (classHandlers.isEmpty) {
-      await configureRoutes(routable);
-    } else {
-      // The routes of configureRoutes are guarded by the class's
-      // annotations too, and come before those of its methods, as they did.
-      var configured = Routable();
-      await configureRoutes(configured);
-      if (configured.routes.isNotEmpty) {
-        routable.chain(classHandlers).mount('/', configured);
-      }
-    }
+    // The routes of configureRoutes come before those of its methods.
+    // Mounted though it has none yet, so that those added later, as of an
+    // app mounted on it, are served too.
+    var configured = Routable();
+    routable.chain(shared).mount('/', configured);
+    await configureRoutes(configured);
     var logger = _app?.logger ?? (router is Angel ? router.logger : null);
     if (logger != null) {
       warnIfUndescribed(
@@ -116,14 +123,13 @@ class Controller {
         ? null
         : tryReflect(() => reflector.reflectInstance(this));
     if (classMirror != null && instanceMirror != null) {
-      // Pre-reflect methods
-      final handlers = <RequestHandler>[
-        ...exposeDecl.middleware,
-        ...classHandlers,
-        ...middleware,
+      // Farthest first, whose overridden methods' annotations apply.
+      var supers = [
+        for (var type in classMirror.supertypes.reversed)
+          ?tryReflect(() => reflector.reflectClass(type)),
       ];
       classMirror.declarations.forEach(
-        _routeBuilder(reflector, instanceMirror, routable, handlers),
+        _routeBuilder(reflector, instanceMirror, routable, shared, supers),
       );
       name = classMirror.name;
     } else {
@@ -132,6 +138,17 @@ class Controller {
 
     // Return the name.
     return exposeDecl.as?.isNotEmpty == true ? exposeDecl.as! : name;
+  }
+
+  /// [handler], run at most once for a request: again, as of another route
+  /// the request matches, it continues.
+  static RequestHandler _oncePerRequest(RequestHandler handler) {
+    var ran = Expando<bool>();
+    return (req, res) {
+      if (ran[req] == true) return true;
+      ran[req] = true;
+      return handler(req, res);
+    };
   }
 
   /// The annotations of the class of [classMirror], after those of its
@@ -168,11 +185,34 @@ class Controller {
   @protected
   bool routesMethod(ReflectedDeclaration declaration) => true;
 
+  /// The annotations of the method [decl], after those of the methods of
+  /// the superclasses [supers] (farthest first) it overrides: an annotation
+  /// of an overridden method applies to its override, once. Those of the
+  /// superclasses that the reflector does not describe, as a generic or a
+  /// private base controller under a `StaticReflector`, are the
+  /// [ReflectedFunction.inheritedAnnotations], first.
+  static List<ReflectedInstance> _methodAnnotations(
+    ReflectedDeclaration decl,
+    List<ReflectedClass> supers,
+  ) {
+    var seen = <Object?>{};
+    var function = decl.function!;
+    return [
+      ...function.inheritedAnnotations,
+      for (var base in supers)
+        for (var overridden in base.declarations)
+          if (overridden.name == decl.name && !overridden.isStatic)
+            ...?overridden.function?.annotations,
+      ...function.annotations,
+    ].where((a) => seen.add(a.reflectee)).toList();
+  }
+
   void Function(ReflectedDeclaration) _routeBuilder(
     Reflector reflector,
     ReflectedInstance? instanceMirror,
     Routable routable,
     Iterable<RequestHandler> handlers,
+    List<ReflectedClass> supers,
   ) {
     return (ReflectedDeclaration decl) {
       var methodName = decl.name;
@@ -217,7 +257,7 @@ class Controller {
         var middleware = <RequestHandler>[
           ...handlers,
           ...exposeDecl.middleware,
-          ..._annotationHandlers(decl.function!.annotations),
+          ..._annotationHandlers(_methodAnnotations(decl, supers)),
         ];
         var name = exposeDecl.as?.isNotEmpty == true
             ? exposeDecl.as
@@ -319,6 +359,12 @@ class Controller {
 
   /// Used to add additional routes or middlewares to the router from within
   /// a [Controller].
+  ///
+  /// Its routes, and those added to [routable] later, run what the
+  /// controller's methods do first: the middleware of the class's `@Expose`,
+  /// the handlers of the class's [HandlerAnnotation]s, then [middleware],
+  /// each once per request, though the request matches several routes, as
+  /// of a wildcard middleware that this adds and a method's route.
   ///
   /// ```dart
   /// @override

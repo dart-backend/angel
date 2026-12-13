@@ -76,6 +76,17 @@ void main() {
       expect(app.controllers['todos'], isA<_TodoController>());
     });
 
+    test('run the middleware of their expose and their middleware on the '
+        'routes of configureRoutes, once', () async {
+      _ran.clear();
+      await app.configure(_GuardedController().configureServer);
+
+      var (status, body) = await send('GET', '/guarded/hello');
+      expect(status, 200);
+      expect(body, 'hello');
+      expect(_ran, ['expose', 'field', 'wildcard']);
+    });
+
     test('derive mount path from class name without expose', () async {
       await app.configure(PlainController().configureServer);
 
@@ -144,6 +155,35 @@ class _TodoController extends Controller {
   @override
   void configureRoutes(Routable routable) {
     routable.get('/hello', (req, res) => 'hello');
+  }
+}
+
+final _ran = <String>[];
+
+bool _exposed(RequestContext req, ResponseContext res) {
+  _ran.add('expose');
+  return true;
+}
+
+/// The middleware of its expose and its own, with a wildcard middleware and
+/// a route in configureRoutes, which both match a request.
+class _GuardedController extends Controller {
+  _GuardedController()
+    : super(expose: const Expose('/guarded', middleware: [_exposed])) {
+    middleware.add((req, res) {
+      _ran.add('field');
+      return true;
+    });
+  }
+
+  @override
+  void configureRoutes(Routable routable) {
+    routable
+      ..all('*', (req, res) {
+        _ran.add('wildcard');
+        return true;
+      })
+      ..get('/hello', (req, res) => 'hello');
   }
 }
 

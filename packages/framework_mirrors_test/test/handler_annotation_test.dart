@@ -139,6 +139,84 @@ class RefusedChildController extends RefusingBaseController {
   String method() => 'method';
 }
 
+/// Base controllers whose methods have annotations, which their overrides
+/// keep, farthest first, then their own, each once.
+abstract class GuardedBase extends Controller {
+  @Refuse()
+  String remove() => 'removed';
+
+  @Trace('base')
+  String traced() => 'base';
+}
+
+abstract class GenericGuardedBase<T> extends GuardedBase {
+  @override
+  @Trace('generic')
+  String traced() => 'generic';
+}
+
+@Expose('/overrides')
+class OverridingController extends GenericGuardedBase<int> {
+  @override
+  String remove() => 'removed anyway';
+
+  @override
+  @Trace('base')
+  @Trace('own')
+  String traced() => 'own';
+}
+
+/// Adds no routes in configureRoutes, but an app, and keeps the router, to
+/// which routes are added later.
+@Expose('/late')
+@Trace('class')
+class LateRoutesController extends Controller {
+  final reports = Angel();
+  late Routable kept;
+
+  @override
+  void configureRoutes(Routable routable) {
+    kept = routable;
+    routable.mount('/reports', reports);
+  }
+}
+
+/// Has the middleware of its `@Expose`, a class annotation and its own, and
+/// a wildcard middleware and a route in configureRoutes.
+@Expose('/shared', middleware: [exposed])
+@Trace('class')
+class SharedController extends Controller {
+  SharedController() {
+    middleware.add((req, res) {
+      res.write('field,');
+      return true;
+    });
+  }
+
+  @override
+  void configureRoutes(Routable routable) {
+    routable
+      ..all('*', (req, res) {
+        res.write('wildcard,');
+        return true;
+      })
+      ..get('/manual', (req, res) => 'manual');
+  }
+
+  @Expose('/method')
+  String method() => 'method';
+}
+
+/// Adds nothing in configureRoutes, but keeps the router.
+@Expose('/kept')
+@Trace('class')
+class KeptRoutesController extends Controller {
+  late Routable kept;
+
+  @override
+  void configureRoutes(Routable routable) => kept = routable;
+}
+
 /// A class annotation, read once, of every route; a method's, of its own.
 @Expose('/counted')
 @Counted('class')
@@ -168,6 +246,8 @@ void main() {
     await app.mountController<ConfiguredController>();
     await app.mountController<ChildController>();
     await app.mountController<RefusedChildController>();
+    await app.mountController<OverridingController>();
+    await app.mountController<SharedController>();
   });
 
   Future<(int, String)> get(String path) async {
@@ -209,6 +289,23 @@ void main() {
       expect((await get('/locked/method')).$1, 403);
     });
 
+    test('runs on the routes of configureRoutes after the middleware of the '
+        'class\'s @Expose, and before the controller\'s, as on its '
+        'methods', () async {
+      expect(await get('/shared/manual'), (
+        200,
+        'class-expose,class,field,wildcard,"manual"',
+      ));
+    });
+
+    test('runs once, with that middleware, of a request that matches a '
+        'wildcard and a route', () async {
+      expect(await get('/shared/method'), (
+        200,
+        'class-expose,class,field,wildcard,"method"',
+      ));
+    });
+
     test('runs before the handlers of configureRoutes', () async {
       expect(await get('/configured/manual'), (200, 'class,"manual"'));
       expect(await get('/configured/method'), (200, 'class,"method"'));
@@ -225,9 +322,49 @@ void main() {
       expect(await get('/counted/a'), (200, 'class:4,a:2,"a"'));
     });
 
+    test('guards the routes added after configureRoutes, to an app it mounts '
+        'or the router it kept', () async {
+      var controller = LateRoutesController();
+      await app.configure(controller.configureServer);
+      controller.reports.get('/daily', (req, res) => 'daily');
+      controller.kept.get('/later', (req, res) => 'later');
+      expect(await get('/late/reports/daily'), (200, 'class,"daily"'));
+      expect(await get('/late/later'), (200, 'class,"later"'));
+    });
+
+    test('guards the routes added after configureRoutes, which added '
+        'none', () async {
+      var controller = KeptRoutesController();
+      await app.configure(controller.configureServer);
+      controller.kept.get('/later', (req, res) => 'later');
+      expect(await get('/kept/later'), (200, 'class,"later"'));
+    });
+
+    test('keeps an app that configureRoutes mounts before it has routes among '
+        'the children, whose hooks run', () async {
+      var controller = LateRoutesController();
+      var started = false;
+      controller.reports.startupHooks.add((_) => started = true);
+      await app.configure(controller.configureServer);
+      expect(app.children, contains(same(controller.reports)));
+      await app.runStartupHooks();
+      expect(started, isTrue);
+    });
+
     test('of a superclass applies, before the class\'s, once', () async {
       expect(await get('/child/method'), (200, 'base,child,"method"'));
       expect((await get('/refused-child/method')).$1, 403);
+    });
+  });
+
+  group('of a method', () {
+    test('that a subclass overrides guards the override', () async {
+      expect((await get('/overrides/remove')).$1, 403);
+    });
+
+    test('that a subclass overrides applies, farthest first, before the '
+        'override\'s, once', () async {
+      expect(await get('/overrides/traced'), (200, 'base,generic,own,"own"'));
     });
   });
 }
