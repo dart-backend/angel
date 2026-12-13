@@ -2,6 +2,10 @@
 
 ## 10.1.0
 
+### New in 10.1.0
+
+* **Reflected classes:** `ReflectedClass.inheritedAnnotations` lists the annotations of the superclasses of a class that the reflector does not describe through `supertypes`, as a generic or a private one, farthest first, which apply to the class too; none by default. `StaticReflectedClass` takes them as `inheritedAnnotations`
+
 ### Changes in 10.1.0
 
 * **SDK:** Requires Dart 3.14 or later, where it required 3.13

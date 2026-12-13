@@ -87,4 +87,29 @@ void main() {
     app.get('/hello/:name', ioc(hello));
     expect(await send('GET', '/hello/bob'), (200, json.encode('Hello, bob!')));
   });
+
+  group('the annotations of a base controller the reflector cannot '
+      'describe', () {
+    test('of a private base apply', () async {
+      await app.configure(PrivateController().configureServer);
+      var (status, body) = await send('GET', '/private');
+      expect(status, 403);
+      expect(body, contains('private base'));
+    });
+
+    test('of a generic base, of another library, apply', () async {
+      await app.configure(GenericController().configureServer);
+      var (status, body) = await send('GET', '/generic');
+      expect(status, 403);
+      expect(body, contains('generic base'));
+    });
+
+    test('apply farthest first, before those of the class, once', () async {
+      await app.configure(TaggedController().configureServer);
+      expect(await send('GET', '/tagged'), (
+        200,
+        'outer inner own ${json.encode('served')}',
+      ));
+    });
+  });
 }

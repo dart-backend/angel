@@ -5,6 +5,8 @@ library;
 import 'package:angel3_container/angel3_container.dart';
 import 'package:angel3_framework/angel3_framework.dart';
 
+import 'guards.dart' as guards;
+
 part 'app.g.dart';
 
 @injectable
@@ -73,3 +75,28 @@ String annotatedHandler(RequestContext req, ResponseContext res) =>
 
 @injectable
 String hello(String name) => 'Hello, $name!';
+
+/// A private base controller, in this library.
+@guards.Refuse('private base')
+abstract class _PrivateBase extends Controller {}
+
+@injectable
+@Expose('/private')
+class PrivateController extends _PrivateBase {
+  String index() => 'served';
+}
+
+/// A generic base controller, of another library.
+@injectable
+@Expose('/generic')
+class GenericController extends guards.GuardedController<int> {
+  String index() => 'served';
+}
+
+/// Bases of another library, generic and not, each with an annotation.
+@injectable
+@Expose('/tagged')
+@guards.Tag('own')
+class TaggedController extends guards.InnerBase<int> {
+  String index() => 'served';
+}

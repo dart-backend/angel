@@ -85,6 +85,15 @@ abstract class ReflectedClass extends ReflectedType {
   /// none by default.
   List<Type> get supertypes => const [];
 
+  /// The annotations of the superclasses that the reflector does not
+  /// describe through [supertypes], as a generic or a private one, farthest
+  /// first, that apply to the class too, as the [annotations] of a
+  /// superclass it describes do; none by default.
+  ///
+  /// `package:angel3_container_generator` lists those that the framework
+  /// applies to a controller's routes, as a role a base controller requires.
+  List<ReflectedInstance> get inheritedAnnotations => const [];
+
   @override
   int get hashCode =>
       hash4(super.hashCode, annotations, constructors, declarations);

@@ -25,6 +25,14 @@ class StaticReflectionGenerator extends Generator {
     inPackage: 'angel3_container',
   );
 
+  /// The annotations that add a middleware to the routes of a controller,
+  /// as `angel3_auth`'s `@RequireRole`: those of a superclass apply to its
+  /// subclasses.
+  static const _handlerAnnotation = TypeChecker.typeNamedLiterally(
+    'HandlerAnnotation',
+    inPackage: 'angel3_framework',
+  );
+
   @override
   Future<String?> generate(LibraryReader library, BuildStep buildStep) async {
     var classes = <ClassElement>[];
@@ -164,6 +172,14 @@ class StaticReflectionGenerator extends Generator {
       fields.add('supertypes: [${supertypes.join(', ')}]');
     }
 
+    // The handler annotations of the superclasses, which apply to the routes
+    // of the class too: of those the reflector does not describe, as a
+    // generic or a private base controller, they would be lost.
+    var inherited = await _inheritedAnnotations(clazz, buildStep);
+    if (inherited.isNotEmpty) {
+      fields.add('inheritedAnnotations: [${inherited.join(', ')}]');
+    }
+
     // The public instance members, declared or inherited, by name: those of
     // the methods as tear-offs, and the fields and getters as their values,
     // which e.g. a template reads.
@@ -285,6 +301,91 @@ class StaticReflectionGenerator extends Generator {
       expressions.add(source);
     }
     return '[${expressions.join(', ')}]';
+  }
+
+  /// The [HandlerAnnotation]s of the superclasses of [clazz], farthest first,
+  /// as expressions of its library, which the framework applies to its
+  /// routes, as those of its own annotations.
+  ///
+  /// Of every superclass, so that one the reflector does not describe, as a
+  /// generic, a private, or one not `@injectable`, keeps them. One that
+  /// [clazz]'s library cannot write, as of a name it does not import, fails
+  /// the build, as the routes would be served without its middleware; but
+  /// of a superclass the reflector describes, which keeps it, it is left out.
+  Future<List<String>> _inheritedAnnotations(
+    ClassElement clazz,
+    BuildStep buildStep,
+  ) async {
+    var library = clazz.library;
+    var perClass = <List<String>>[];
+    for (
+      var s = clazz.supertype;
+      s != null && !s.isDartCoreObject;
+      s = s.element.supertype
+    ) {
+      var base = s.element;
+      var described =
+          base.typeParameters.isEmpty &&
+          !base.isPrivate &&
+          _nameable(base, library) != null &&
+          _injectable.hasAnnotationOf(base);
+      var node = await buildStep.resolver.astNodeFor(
+        base.firstFragment,
+        resolve: true,
+      );
+      var metadata = switch (node) {
+        AnnotatedNode(:var metadata) => metadata,
+        _ => const <Annotation>[],
+      };
+      var expressions = <String>[];
+      for (var annotation in metadata) {
+        var type = annotation.elementAnnotation?.computeConstantValue()?.type;
+        if (type == null || !_handlerAnnotation.isAssignableFromType(type)) {
+          continue;
+        }
+        if (base.library == library) {
+          expressions.add(_qualifiedSource(annotation));
+          continue;
+        }
+        var source = _sourceIn(annotation, library);
+        if (source != null) {
+          expressions.add(source);
+        } else if (!described) {
+          throw InvalidGenerationSourceError(
+            '${annotation.toSource()}, an annotation of ${base.name}, which '
+            '${clazz.name} extends, names what this library does not import, '
+            'so the generated code cannot apply it to the routes of '
+            '${clazz.name}, which would then be served without it. Import '
+            'what it names in this library, as ${base.name}\'s library does.',
+            element: clazz,
+          );
+        }
+      }
+      perClass.add(expressions);
+    }
+    return [for (var expressions in perClass.reversed) ...expressions];
+  }
+
+  /// [annotation], of another library, as an expression of [library], with
+  /// every name it uses as [library] writes it; or `null` if [library] cannot
+  /// write one, as it does not import it, or it is private.
+  static String? _sourceIn(Annotation annotation, LibraryElement library) {
+    var names = _TopLevelNames();
+    annotation.accept(names);
+    var result = annotation.toSource();
+    var start = annotation.offset;
+    // From the end, so the offsets of earlier names stay valid.
+    for (var (offset, end, element) in names.references.reversed) {
+      if (element == null) return null;
+      var name = _nameable(element, library);
+      if (name == null) return null;
+      var at = offset - start;
+      result =
+          '${result.substring(0, at)}$name${result.substring(end - start)}';
+    }
+    // Without the leading `@`.
+    result = result.substring(1);
+    return annotation.arguments == null ? result : 'const $result';
   }
 
   /// The annotation as an expression: its constant, or a `const` constructor
@@ -475,6 +576,73 @@ String reflectionVariableName(String path) {
 
 /// Finds the static class members a node names without their class, with the
 /// class name to qualify each with.
+/// The names of top-level declarations that a node uses, with the import
+/// prefix they are written with, if any: each as its offset, its end and
+/// what it names (`null` if that is unknown).
+class _TopLevelNames extends RecursiveAstVisitor<void> {
+  final references = <(int, int, Element?)>[];
+
+  static bool _isTopLevel(Element? element) =>
+      element != null && element.enclosingElement is LibraryElement;
+
+  @override
+  void visitPrefixedIdentifier(PrefixedIdentifier node) {
+    if (node.prefix.element is PrefixElement) {
+      references.add((node.offset, node.end, node.identifier.element));
+      return;
+    }
+    super.visitPrefixedIdentifier(node);
+  }
+
+  @override
+  void visitNamedType(NamedType node) {
+    var prefix = node.importPrefix;
+    if (prefix != null) {
+      references.add((prefix.offset, node.name.end, node.element));
+    } else if (_isTopLevel(node.element)) {
+      references.add((node.name.offset, node.name.end, node.element));
+    }
+    node.typeArguments?.accept(this);
+  }
+
+  @override
+  void visitSimpleIdentifier(SimpleIdentifier node) {
+    var element = node.element;
+    // The name of an annotation, as `@A()`, names its class; not its
+    // constructor's name, as of `@A.named()`, written after it.
+    var parent = node.parent;
+    if (element is ConstructorElement &&
+        parent is Annotation &&
+        parent.constructorName == node) {
+      return;
+    }
+    if (element is ConstructorElement && parent is Annotation) {
+      element = element.enclosingElement;
+    }
+    if (_isTopLevel(element)) {
+      references.add((node.offset, node.end, element));
+    } else if (element
+        case ExecutableElement(
+          isStatic: true,
+          enclosingElement: InterfaceElement(),
+        )
+        when !_isQualified(node)) {
+      // A static member written without its class, inside it.
+      return references.add((node.offset, node.end, null));
+    }
+    super.visitSimpleIdentifier(node);
+  }
+
+  static bool _isQualified(SimpleIdentifier node) {
+    var parent = node.parent;
+    return (parent is PrefixedIdentifier && parent.identifier == node) ||
+        (parent is PropertyAccess && parent.propertyName == node) ||
+        (parent is MethodInvocation &&
+            parent.methodName == node &&
+            parent.target != null);
+  }
+}
+
 class _StaticReferences extends RecursiveAstVisitor<void> {
   final references = <(int, String)>[];
 

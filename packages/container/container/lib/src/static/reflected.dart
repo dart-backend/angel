@@ -79,8 +79,12 @@ class StaticReflectedClass extends ReflectedClass {
   @override
   final List<Type> supertypes;
 
-  /// [annotations] are the class's, as values; [methods] its public instance
-  /// methods, as [declarations].
+  @override
+  final List<ReflectedInstance> inheritedAnnotations;
+
+  /// [annotations] are the class's, as values, and [inheritedAnnotations]
+  /// those of its superclasses not among [supertypes], as values too;
+  /// [methods] its public instance methods, as [declarations].
   StaticReflectedClass(
     String name,
     Type reflectedType, {
@@ -89,8 +93,12 @@ class StaticReflectedClass extends ReflectedClass {
     this.getMember,
     this.supertypes = const [],
     List<Object> annotations = const [],
+    List<Object> inheritedAnnotations = const [],
     List<StaticReflectedFunction> methods = const [],
-  }) : super(
+  }) : inheritedAnnotations = [
+         for (var a in inheritedAnnotations) StaticReflectedInstance.of(a),
+       ],
+       super(
          name,
          const [],
          [for (var a in annotations) StaticReflectedInstance.of(a)],

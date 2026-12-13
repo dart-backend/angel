@@ -5,7 +5,12 @@
 ### Changes in 10.1.0
 
 * **SDK:** Requires Dart 3.14 or later, where it required 3.13
+* **Dependencies:** Depends on `angel3_container` 10.1.0 or later, where it depended on 10.0.0
 * **Dependencies:** Depends on `build` 5.0.0 or later, where it depended on 4.0.0
+
+### Fixes in 10.1.0
+
+* **Base controllers:** The `HandlerAnnotation`s of the superclasses of a class, as `angel3_auth`'s `@RequireRole` on a generic, a private or a non-`@injectable` base controller, are listed in its `inheritedAnnotations`, farthest first, so that the framework applies them to its routes, where they were left out, and the routes served without them. One of another library is written as the class's library names what it uses; one that it cannot write, as it names what that library does not import or a private declaration, fails the build, except of an `@injectable` superclass, whose own data has it
 
 ## 10.0.0
 

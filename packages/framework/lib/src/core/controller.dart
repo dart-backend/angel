@@ -135,14 +135,17 @@ class Controller {
   }
 
   /// The annotations of the class of [classMirror], after those of its
-  /// superclasses, farthest first, that [reflector] describes: an
-  /// annotation of a superclass applies to its subclasses, once.
+  /// superclasses, farthest first: an annotation of a superclass applies to
+  /// its subclasses, once. Those of the superclasses that [reflector] does
+  /// not describe, as a generic or a private base controller under a
+  /// `StaticReflector`, are the [ReflectedClass.inheritedAnnotations], first.
   static List<ReflectedInstance> _classAnnotations(
     Reflector reflector,
     ReflectedClass classMirror,
   ) {
     var seen = <Object?>{};
     return [
+      ...classMirror.inheritedAnnotations,
       for (var type in classMirror.supertypes.reversed)
         ...?tryReflect(() => reflector.reflectClass(type))?.annotations,
       ...classMirror.annotations,

@@ -1,0 +1,45 @@
+/// Base controllers in another library than their subclasses, which require
+/// what an annotation checks: under a `StaticReflector`, their annotations
+/// apply through the subclasses' generated data.
+library;
+
+import 'package:angel3_framework/angel3_framework.dart';
+
+/// Refuses the request, with [reason], as a role check would.
+class Refuse extends HandlerAnnotation {
+  final String reason;
+
+  const Refuse(this.reason);
+
+  @override
+  RequestHandler get handler =>
+      (req, res) => throw AngelHttpException.forbidden(message: reason);
+}
+
+/// Writes [label] before the response, to show in which order the
+/// annotations of a controller and its superclasses run.
+class Tag extends HandlerAnnotation {
+  final String label;
+
+  const Tag(this.label);
+
+  @override
+  RequestHandler get handler => (req, res) {
+    res.write('$label ');
+    return true;
+  };
+}
+
+const genericReason = 'generic base';
+
+/// A generic base controller, which the generator cannot list as a
+/// supertype of its subclasses.
+@Refuse(genericReason)
+abstract class GuardedController<T> extends Controller {}
+
+/// A chain of bases: a generic one, on a plain one that is not `@injectable`.
+@Tag('outer')
+abstract class OuterBase extends Controller {}
+
+@Tag('inner')
+abstract class InnerBase<T> extends OuterBase {}
