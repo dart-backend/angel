@@ -91,9 +91,15 @@ class Controller {
         ? const <RequestHandler>[]
         : _annotationHandlers(_classAnnotations(reflector, classMirror));
 
+    var routable = Routable();
+    _mountPoint = router.mount(exposeDecl.path, routable);
+    var configured = Routable();
+    await configureRoutes(configured);
+
     // Of every route of the controller, of its methods and of
     // configureRoutes alike, in this order, each once per request, though
-    // a request matches several, as a wildcard middleware and a route.
+    // a request matches several, as a wildcard middleware and a route. Of
+    // the middleware as configureRoutes left it, which may add to it.
     var shared = [
       for (var handler in [
         ...exposeDecl.middleware,
@@ -103,14 +109,10 @@ class Controller {
         oncePerRequest(handler),
     ];
 
-    var routable = Routable();
-    _mountPoint = router.mount(exposeDecl.path, routable);
     // The routes of configureRoutes come before those of its methods.
-    // Mounted though it has none yet, so that those added later, as of an
-    // app mounted on it, are served too.
-    var configured = Routable();
+    // Mounted though it has none, so that those added later, as of an app
+    // mounted on it, are served too.
     routable.chain(shared).mount('/', configured);
-    await configureRoutes(configured);
     var logger = _app?.logger ?? (router is Angel ? router.logger : null);
     if (logger != null) {
       warnIfUndescribed(
@@ -355,6 +357,8 @@ class Controller {
   /// the handlers of the class's [HandlerAnnotation]s, then [middleware],
   /// each once per request, though the request matches several routes, as
   /// of a wildcard middleware that this adds and a method's route.
+  /// Middleware it adds to [middleware] is among them, of every route of
+  /// the controller; later changes to [middleware] are not.
   ///
   /// ```dart
   /// @override

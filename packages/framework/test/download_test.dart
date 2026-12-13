@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -204,6 +205,114 @@ void main() {
       // The port was released, so it can be bound again.
       var again = await HttpServer.bind('127.0.0.1', port);
       await again.close(force: true);
+    });
+
+    group('of a driver closed while it starts', () {
+      Future<int> freePort() async {
+        var probe = await ServerSocket.bind('127.0.0.1', 0);
+        var port = probe.port;
+        await probe.close();
+        return port;
+      }
+
+      test('fails, once the startup hooks have run, whose shutdown hooks '
+          'close then runs, and releases the port', () async {
+        var events = <String>[];
+        var release = Completer<void>();
+        var app = Angel()
+          ..startupHooks.add((app) async {
+            events.add('startup');
+            await release.future;
+          })
+          ..shutdownHooks.add((app) => events.add('shutdown'));
+        var http = AngelHttp(app);
+        var port = await freePort();
+
+        var starting = http.startServer('127.0.0.1', port);
+        var failed = expectLater(starting, throwsA(isA<StateError>()));
+        while (events.isEmpty) {
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+        }
+        var closing = http.close().then((_) => events.add('closed'));
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        // close waits for the start.
+        expect(events, ['startup']);
+
+        release.complete();
+        await failed;
+        await closing;
+        expect(events, ['startup', 'shutdown', 'closed']);
+        expect(http.server, isNull);
+
+        var again = await HttpServer.bind('127.0.0.1', port);
+        await again.close(force: true);
+        // A later close does nothing more.
+        await http.close();
+        expect(events, ['startup', 'shutdown', 'closed']);
+      });
+
+      test('fails once it has bound the server, without running the startup '
+          'hooks', () async {
+        var ran = false;
+        var bind = Completer<void>();
+        var app = Angel()..startupHooks.add((app) => ran = true);
+        var http = AngelHttp.custom(app, (address, port) async {
+          await bind.future;
+          return HttpServer.bind(address, port);
+        });
+        var port = await freePort();
+
+        var starting = http.startServer('127.0.0.1', port);
+        var failed = expectLater(starting, throwsA(isA<StateError>()));
+        var closing = http.close();
+        bind.complete();
+        await failed;
+        await closing;
+        expect(ran, isFalse);
+        expect(http.server, isNull);
+
+        var again = await HttpServer.bind('127.0.0.1', port);
+        await again.close(force: true);
+      });
+
+      test('fails with the error of a startup hook that fails, and close '
+          'completes', () async {
+        var release = Completer<void>();
+        var app = Angel()
+          ..startupHooks.add((app) async {
+            await release.future;
+            throw ArgumentError('hook failed');
+          });
+        var http = AngelHttp(app);
+
+        var starting = http.startServer('127.0.0.1', 0);
+        var failed = expectLater(starting, throwsA(isA<ArgumentError>()));
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        var closing = http.close();
+        release.complete();
+        await failed;
+        await closing;
+        expect(http.server, isNull);
+      });
+    });
+
+    test('of a driver closed before fails without binding, or running the '
+        'startup hooks', () async {
+      var ran = false;
+      var bound = false;
+      var app = Angel()..startupHooks.add((app) => ran = true);
+      var http = AngelHttp.custom(app, (address, port) {
+        bound = true;
+        return HttpServer.bind(address, port);
+      });
+      await http.close();
+
+      await expectLater(
+        http.startServer('127.0.0.1', 0),
+        throwsA(isA<StateError>()),
+      );
+      expect(bound, isFalse);
+      expect(ran, isFalse);
     });
   });
 }

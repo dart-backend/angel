@@ -55,6 +55,10 @@ abstract class Driver<
   /// The start of the app that [startServer] made, which [close] ends.
   AppStart? _appStart;
 
+  /// The run of [startServer], until it listens or fails, which [close]
+  /// waits for.
+  Future<void>? _starting;
+
   /// Starts, and returns the server.
   ///
   /// If binding fails (e.g. the port is in use), the original error is
@@ -62,7 +66,24 @@ abstract class Driver<
   /// it does not keep holding the port, and the hook's error is rethrown.
   /// Either way the app is not started, and [close] then ends none of its
   /// starts: only the apps in none are closed.
-  Future<Server> startServer([Object? address, int port = 0]) async {
+  ///
+  /// A driver that is closed does not start: this fails with a
+  /// [StateError], before it binds, or, if [close] is called while it
+  /// starts, once the server is bound, or the startup hooks have run, with
+  /// the server closed again. That [close] waits for the start, and then
+  /// stops the app as of a driver that started.
+  Future<Server> startServer([Object? address, int port = 0]) {
+    if (_closed) {
+      return Future.error(
+        StateError('This driver is closed; make a new one to start a server.'),
+      );
+    }
+    var starting = _startServer(address, port);
+    _starting = starting.then<void>((_) {}, onError: (_) {});
+    return starting;
+  }
+
+  Future<Server> _startServer(Object? address, int port) async {
     var host = address ?? '127.0.0.1';
 
     Server server;
@@ -71,6 +92,10 @@ abstract class Driver<
     } catch (e, st) {
       app.logger.severe('Failed to create server on $host:$port', e, st);
       rethrow;
+    }
+    if (_closed) {
+      await _closeUnserved(server);
+      throw StateError('This driver was closed while it bound its server.');
     }
     this.server = server;
 
@@ -86,6 +111,15 @@ abstract class Driver<
         // Already failing; the hook's error is the one to report.
       }
       rethrow;
+    }
+    if (_closed) {
+      // close waits for this, then stops the start.
+      this.server = null;
+      await _closeUnserved(server);
+      throw StateError(
+        'This driver was closed while its startup hooks ran; its server is '
+        'closed.',
+      );
     }
 
     app.optimizeForProduction();
@@ -111,6 +145,16 @@ abstract class Driver<
     );
   }
 
+  /// Closes [server], which did not serve, as [close] closed the driver
+  /// while it started.
+  Future<void> _closeUnserved(Server server) async {
+    try {
+      await closeServer(server);
+    } catch (e, st) {
+      app.logger.warning('Failed to close the server', e, st);
+    }
+  }
+
   /// Closes a [server] created by [generateServer], with its connections:
   /// one that never started serving (see [startServer]), or one whose
   /// requests did not finish within [closeTimeout] (see [drain]). Drivers whose server can be closed should
@@ -127,12 +171,20 @@ abstract class Driver<
   /// Shuts down the underlying server: it is [drain]ed, then the shutdown
   /// hooks run, and the app is closed.
   ///
+  /// Called while [startServer] runs, it waits for the start, which then
+  /// fails, and stops it: the shutdown hooks of the startup hooks that ran
+  /// run too.
+  ///
   /// A handler still running after [closeTimeout] cannot be stopped: its
   /// connection is closed, but it runs on while the hooks run and the app is
   /// closed, so it may find services and resources gone.
   Future<void> close() async {
     if (_closed) return;
     _closed = true;
+
+    // A start in progress fails once it sees the driver closed, at its
+    // next step: its start, of the hooks that ran, is the one to stop.
+    await _starting;
 
     await drain();
 

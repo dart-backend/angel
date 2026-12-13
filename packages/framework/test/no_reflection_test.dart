@@ -125,6 +125,14 @@ void main() {
       );
     });
 
+    test('run the middleware that configureRoutes adds to their '
+        'middleware on its routes', () async {
+      await app.configure(_LateGuardController().configureServer);
+
+      var (status, _) = await send('GET', '/late-guard/hello');
+      expect(status, 403);
+    });
+
     test('derive mount path from class name without expose', () async {
       await app.configure(PlainController().configureServer);
 
@@ -279,6 +287,18 @@ class _SecuredController extends Controller {
 
   @override
   void configureRoutes(Routable routable) {
+    routable.get('/hello', (req, res) => 'hello');
+  }
+}
+
+/// Adds a middleware that refuses every request to its middleware in
+/// configureRoutes.
+class _LateGuardController extends Controller {
+  _LateGuardController() : super(expose: const Expose('/late-guard'));
+
+  @override
+  void configureRoutes(Routable routable) {
+    middleware.add((req, res) => throw AngelHttpException.forbidden());
     routable.get('/hello', (req, res) => 'hello');
   }
 }

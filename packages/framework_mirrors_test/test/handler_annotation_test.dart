@@ -246,6 +246,23 @@ class WrappedController extends Controller {
   }
 }
 
+/// Adds to its middleware in configureRoutes, as it adds a route, and has
+/// a method.
+@Expose('/late-middleware')
+class LateMiddlewareController extends Controller {
+  @override
+  void configureRoutes(Routable routable) {
+    middleware.add((req, res) {
+      res.write('late,');
+      return true;
+    });
+    routable.get('/manual', (req, res) => 'manual');
+  }
+
+  @Expose('/method')
+  String method() => 'method';
+}
+
 /// Adds nothing in configureRoutes, but keeps the router.
 @Expose('/kept')
 @Trace('class')
@@ -354,6 +371,13 @@ void main() {
       Wrap.log.clear();
       expect(await get('/wrapped/method'), (200, '"method"'));
       expect(Wrap.log, ['before', 'wildcard', 'method', 'after']);
+    });
+
+    test('runs with the middleware that configureRoutes adds to the '
+        'controller\'s, on its routes and those of the methods', () async {
+      await app.mountController<LateMiddlewareController>();
+      expect(await get('/late-middleware/manual'), (200, 'late,"manual"'));
+      expect(await get('/late-middleware/method'), (200, 'late,"method"'));
     });
 
     test('runs before the handlers of configureRoutes', () async {
