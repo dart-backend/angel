@@ -298,23 +298,28 @@ class Angel extends Routable {
   /// driver does before it serves. Fails with the first error, once all are
   /// done.
   ///
-  /// Each app counts the starts it is in, as of a driver of its own and of
-  /// the apps it is mounted on: its hooks run on the first, and a later one
-  /// waits for them, so that an app served several ways starts once.
-  /// [runShutdownHooks] and [close] then stop it once the last is done.
+  /// Completes with the [AppStart] it makes, which [stop] ends, as a driver
+  /// passes it. Each app keeps the starts it is in, as of a driver of its own
+  /// and of the apps it is mounted on: its hooks run on the first, and a
+  /// later one waits for them, so that an app served several ways starts
+  /// once. A stop then ends the start it is given, in each app it is in, and
+  /// closes those left in none, but those mounted on an app that another
+  /// start still uses, which still serves them.
   ///
   /// An app that a hook mounts, before or after it awaits, is started once
   /// the hooks are done, and so on, until no app is left unstarted.
   ///
   /// If a hook fails, the start is undone, so that another runs the hooks
-  /// again, as a retry once what a hook needs is ready: each app this call
-  /// started is counted down, and one of no start left forgets its hooks'
-  /// run. What the hooks that did not fail opened is not closed.
+  /// again, as a retry once what a hook needs is ready: it is ended in each
+  /// app it started, and one that it ran the hooks of, left in no start,
+  /// forgets their run, as does one whose hooks failed. What the hooks that
+  /// did not fail opened is not closed.
   ///
   /// An app that a stop or a [close] is closing, or has closed, is not
   /// started again: the start fails with a [StateError], as its services and
   /// hooks are, or are about to be, gone. Make a new app to serve it again.
-  Future<void> runStartupHooks() async {
+  Future<AppStart> runStartupHooks() async {
+    var start = _AppStart(this);
     var started = Set<Angel>.identity();
     try {
       while (true) {
@@ -322,43 +327,51 @@ class Angel extends Routable {
           for (var app in _withMounted)
             if (started.add(app)) app,
         ];
-        if (fresh.isEmpty) return;
-        await Future.wait([for (var app in fresh) app._start()]);
+        if (fresh.isEmpty) return start;
+        await Future.wait([for (var app in fresh) app._start(start)]);
       }
     } catch (_) {
       for (var app in started) {
-        app._undoStart();
+        app._undoStart(start);
       }
+      start._apps.clear();
       rethrow;
     }
   }
 
-  /// Ends a start of this app that failed, as [runStartupHooks] does.
-  void _undoStart() {
-    if (--_starts <= 0) {
-      _starts = 0;
-      _started = null;
-    }
-  }
+  /// The starts this app is in, that no stop has ended, in the order they
+  /// began.
+  final Set<_AppStart> _startsIn = Set.identity();
 
-  /// The starts this app is in, that [close] has not ended.
-  int _starts = 0;
-
-  /// The run of the startup hooks, of the first start.
+  /// The run of the startup hooks, of the start that began it, while this
+  /// app is started, or served by an app it is mounted on.
   Future<void>? _started;
+
+  /// The start whose [_start] began [_started].
+  _AppStart? _startedBy;
 
   /// Whether a stop or a [close] closes this app, or has closed it: then it
   /// does not start again.
   bool _closing = false;
 
+  /// Ends [start] in this app, as [runStartupHooks] does of one that failed.
+  void _undoStart(_AppStart start) {
+    _startsIn.remove(start);
+    if (_startsIn.isEmpty && identical(_startedBy, start)) {
+      _started = null;
+      _startedBy = null;
+    }
+  }
+
   /// Ends this app's starts, as its last stop does, and marks it closing.
   void _endStarts() {
-    _starts = 0;
+    _startsIn.clear();
     _started = null;
+    _startedBy = null;
     _closing = true;
   }
 
-  Future<void> _start() {
+  Future<void> _start(_AppStart start) {
     // A future, not a throw, so that the other apps of the start are started,
     // and undone, as for a hook that fails.
     if (_closing) {
@@ -369,28 +382,66 @@ class Angel extends Routable {
         ),
       );
     }
-    if (_starts++ > 0) return _started ?? Future.value();
-    return _started = Future.wait([
-      for (var hook in List.of(startupHooks)) configure(hook),
-    ]);
+    _startsIn.add(start);
+    start._apps.add(this);
+    if (_started case var run?) return run;
+    _startedBy = start;
+    late Future<void> run;
+    run = _started =
+        Future.wait([
+          for (var hook in List.of(startupHooks)) configure(hook),
+        ]).then<void>(
+          (_) {},
+          onError: (Object e, StackTrace st) {
+            // Forgotten, so that a retry runs the hooks again, though another
+            // start, that waited for this run, is still undoing.
+            if (identical(_started, run)) {
+              _started = null;
+              _startedBy = null;
+            }
+            Error.throwWithStackTrace(e, st);
+          },
+        );
+    return run;
   }
 
-  /// Whether a stop of this app ends its last start, or it was never
-  /// started: then its shutdown hooks run, and [close] closes it.
-  bool get _stopsLast => _starts <= 1;
+  /// The start that a stop given [start] ends: [start] itself, if it is one
+  /// of this app's, none for `null`, and for [_latestStart] the latest start
+  /// of this app that is not ended.
+  _AppStart? _startToEnd(AppStart? start) {
+    if (start is _LatestStart) {
+      _AppStart? latest;
+      for (var s in _startsIn) {
+        if (identical(s.app, this)) latest = s;
+      }
+      return latest;
+    }
+    if (start is _AppStart && !identical(start.app, this)) {
+      throw ArgumentError.value(
+        start,
+        'start',
+        'is a start of another app, which that app stops',
+      );
+    }
+    return start as _AppStart?;
+  }
 
-  /// The apps that a stop, or a [close], of this app ends the last start of
-  /// (see [runStartupHooks]), or that were never started: of this app and
-  /// the apps mounted on it, at any depth, each once.
+  /// The apps that a stop, or a [close], of this app that ends [start] (see
+  /// [_startToEnd]) closes: of this app and the apps mounted on it, at any
+  /// depth, each once, those left in no start, as those it was the last of,
+  /// and those never started.
   ///
-  /// An app mounted on one that another start still uses is left open, at
-  /// any depth, as that app still serves it, though it was mounted after
-  /// that start began, and so is not counted in it, or was never started.
+  /// An app mounted on one left in a start, at any depth, is left open, as
+  /// that app still serves it, though it is in no start, as one mounted after
+  /// the starts of that app began.
   ///
-  /// With [countDown], the start this ends is counted down in each app, and
-  /// those returned are marked closing; an app left open as above keeps at
-  /// least the start it is in.
-  List<Angel> _lastStops({bool countDown = false}) {
+  /// With [end], [start] is ended in each app it is in, and those returned
+  /// are marked closing.
+  List<Angel> _lastStops(AppStart? start, {bool end = false}) {
+    var ending = _startToEnd(start);
+    bool startedOn(Angel app) =>
+        app._startsIn.any((s) => !identical(s, ending));
+
     var reached = <Angel>[];
     var seen = Set<Angel>.identity();
     // The apps mounted, at any depth, on an app left open.
@@ -401,7 +452,7 @@ class Angel extends Routable {
       // Again once found under an app left open, as one mounted on several.
       if (!first && !nowServed) return;
       if (first) reached.add(app);
-      var open = served.contains(app) || !app._stopsLast;
+      var open = served.contains(app) || startedOn(app);
       for (var child in app._childApps()) {
         walk(child, open);
       }
@@ -410,17 +461,17 @@ class Angel extends Routable {
     walk(this, false);
     var last = [
       for (var app in reached)
-        if (!served.contains(app) && app._stopsLast) app,
+        if (!served.contains(app) && !startedOn(app)) app,
     ];
-    if (countDown) {
-      for (var app in reached) {
-        if (served.contains(app)) {
-          if (app._starts > 1) app._starts--;
-        } else if (app._stopsLast) {
-          app._endStarts();
-        } else {
-          app._starts--;
+    if (end) {
+      if (ending != null) {
+        for (var app in ending._apps) {
+          app._startsIn.remove(ending);
         }
+        ending._apps.clear();
+      }
+      for (var app in last) {
+        app._endStarts();
       }
     }
     return last;
@@ -443,15 +494,15 @@ class Angel extends Routable {
 
   /// Runs the [shutdownHooks] of this app and of the apps mounted on it (see
   /// [children]), at any depth, all at once, each with its own app, as a
-  /// driver does before it [close]s it: of those whose last start this ends
-  /// (see [runStartupHooks]), or that were never started, but not of those
-  /// mounted, at any depth, on an app another start still uses. Fails with
-  /// the first error, once all are done; with [onError], each error is given
-  /// to it instead.
+  /// driver does before it [close]s it: of those that a [stop] ending
+  /// [start] would close (see there). It ends no start: [stop] does. Fails
+  /// with the first error, once all are done; with [onError], each error is
+  /// given to it instead.
   Future<void> runShutdownHooks({
     void Function(Object error, StackTrace stackTrace)? onError,
+    AppStart? start = _latestStart,
   }) => Future.wait([
-    for (var app in _lastStops())
+    for (var app in _lastStops(start))
       for (var hook in List.of(app.shutdownHooks))
         onError == null
             ? app.configure(hook)
@@ -566,21 +617,30 @@ class Angel extends Routable {
   /// used, at several paths or by several apps, and its failure is logged
   /// once. A service is waited for for at most [serviceCloseTimeout].
   ///
-  /// An app that another start still uses (see [runStartupHooks]), as one
+  /// It ends the latest start of this app (see [runStartupHooks]), as [stop]
+  /// does without its `start`. An app that another start still uses, as one
   /// mounted on another app that serves, or served by a driver of its own, is
-  /// not closed: the start this ends is, and it is closed once the last is.
-  /// Nor are the apps mounted on it, at any depth, as it still serves them,
-  /// though they were mounted after its starts began.
+  /// not closed, and it is closed once it is in none. Nor are the apps
+  /// mounted on it, at any depth, as it still serves them, though they were
+  /// mounted after its starts began.
   @override
-  Future<void> close() => _closeAll(_lastStops(countDown: true), _CloseRun());
+  Future<void> close() =>
+      _closeAll(_lastStops(_latestStart, end: true), _CloseRun());
 
-  /// Stops this app as a driver does once it has drained: ends the start of
-  /// it and of the apps mounted on it (see [runStartupHooks]), runs the
-  /// [shutdownHooks] of those whose last start this ends, or that were
-  /// never started, all at once, each with its own app, then closes them,
-  /// as [close] does. The others are left open, for the starts that still
-  /// use them, with the apps mounted on them, at any depth, though those
-  /// were mounted after the starts began.
+  /// Stops this app as a driver does once it has drained: ends [start] (see
+  /// [runStartupHooks]) in each app it is in, runs the [shutdownHooks] of
+  /// those of this app and the apps mounted on it, at any depth, left in no
+  /// start, or never started, all at once, each with its own app, then
+  /// closes them, as [close] does. The others are left open, for the starts
+  /// that still use them, with the apps mounted on them, at any depth,
+  /// though those were mounted after the starts began, or are in none.
+  ///
+  /// [start] is the start that [runStartupHooks] completed with, which a
+  /// driver passes; of another app, it fails with an [ArgumentError]. Without
+  /// it, the latest start of this app that is not ended is. With `null`, as
+  /// of a driver whose start failed, or that never started, none is: only
+  /// the apps in no start are closed, so that the starts of another, as a
+  /// driver of its own, are not ended.
   ///
   /// Which apps it stops is settled as it is called, so that stops at once,
   /// as of two drivers of an app closed together, stop it once, with its
@@ -599,9 +659,10 @@ class Angel extends Routable {
     void Function(Object error, StackTrace stackTrace)? onError,
     Duration? hooksTimeout,
     void Function()? onHooksTimeout,
+    AppStart? start = _latestStart,
   }) async {
     // Settled at once, before any await.
-    var stopping = _lastStops(countDown: true);
+    var stopping = _lastStops(start, end: true);
 
     Object? hookError;
     StackTrace? hookTrace;
@@ -922,6 +983,30 @@ class Angel extends Routable {
     viewGenerator ??= _noViewEngineConfigured;
     serializer ??= json.encode;
   }
+}
+
+/// One start of an app and of the apps mounted on it, as
+/// [Angel.runStartupHooks] makes and completes with: [Angel.stop] ends it, as
+/// a driver passes the start of its own.
+abstract final class AppStart {
+  const AppStart._();
+}
+
+/// The start that [Angel.stop] ends by default: the latest of the app.
+const AppStart _latestStart = _LatestStart();
+
+final class _LatestStart extends AppStart {
+  const _LatestStart() : super._();
+}
+
+final class _AppStart extends AppStart {
+  /// The app [Angel.runStartupHooks] was called on.
+  final Angel app;
+
+  /// The apps it is in, until a stop ends it.
+  final Set<Angel> _apps = Set.identity();
+
+  _AppStart(this.app) : super._();
 }
 
 /// One close of apps, by [Angel.close] or [Angel.stop]: what of their

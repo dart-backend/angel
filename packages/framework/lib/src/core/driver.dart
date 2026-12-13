@@ -52,11 +52,16 @@ abstract class Driver<
   Future<Server> generateServer(Object? address, int port) =>
       serverGenerator(address, port);
 
+  /// The start of the app that [startServer] made, which [close] ends.
+  AppStart? _appStart;
+
   /// Starts, and returns the server.
   ///
   /// If binding fails (e.g. the port is in use), the original error is
   /// rethrown. If a startup hook fails, the bound server is closed again, so
   /// it does not keep holding the port, and the hook's error is rethrown.
+  /// Either way the app is not started, and [close] then ends none of its
+  /// starts: only the apps in none are closed.
   Future<Server> startServer([Object? address, int port = 0]) async {
     var host = address ?? '127.0.0.1';
 
@@ -71,7 +76,7 @@ abstract class Driver<
 
     try {
       // Of the apps mounted on it too.
-      await app.runStartupHooks();
+      _appStart = await app.runStartupHooks();
     } catch (e, st) {
       app.logger.severe('A startup hook failed; closing the server', e, st);
       this.server = null;
@@ -133,8 +138,9 @@ abstract class Driver<
 
     // Of the apps mounted on it too: their shutdown hooks, while services
     // and configuration are still available, then their close, of those
-    // whose last start this ends.
-    await app.stop();
+    // whose last start this ends. Of no start, if it did not start, so that
+    // it ends none of another driver's.
+    await app.stop(start: _appStart);
   }
 
   /// Stops accepting requests, and waits up to [closeTimeout] for those in

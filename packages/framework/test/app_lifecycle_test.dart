@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:io' show SocketException;
 
 import 'package:angel3_framework/angel3_framework.dart';
 import 'package:angel3_framework/http.dart';
+import 'package:http/http.dart' as http;
 import 'package:logging/logging.dart';
 import 'package:test/test.dart';
 
@@ -722,6 +724,170 @@ void main() {
       expect(hooks, ['started', 'stopped']);
       expect(pool.closes, 1);
       expect(dbPool.closes, 1);
+    });
+  });
+
+  group('an app with a start of its own', () {
+    late Angel api;
+    late _PoolService pool;
+    late List<String> hooks;
+
+    setUp(() {
+      hooks = [];
+      pool = _PoolService();
+      api = Angel(logger: app.logger)..use('/pool', pool);
+      api.startupHooks.add((_) => hooks.add('started'));
+      api.shutdownHooks.add((_) => hooks.add('stopped'));
+    });
+
+    test('mounted on a started app is left open by that app\'s stop, and '
+        'closed by its own', () async {
+      var own = await api.runStartupHooks();
+      var appStart = await app.runStartupHooks();
+      app.mount('/api', api);
+
+      await app.stop(start: appStart);
+      expect(hooks, ['started']);
+      expect(pool.closes, 0);
+
+      await api.stop(start: own);
+      expect(hooks, ['started', 'stopped']);
+      expect(pool.closes, 1);
+    });
+
+    test('mounted on a started app, of drivers, is left open by that app\'s '
+        'driver', () async {
+      api.get('/ping', (req, res) => 'pong');
+      var own = AngelHttp(api), parent = AngelHttp(app);
+      await own.startServer();
+      await parent.startServer();
+      app.mount('/api', api);
+
+      await parent.close();
+      expect(pool.closes, 0);
+      var response = await http.get(own.uri.resolve('/ping'));
+      expect(response.body, '"pong"');
+
+      await own.close();
+      expect(hooks, ['started', 'stopped']);
+      expect(pool.closes, 1);
+    });
+
+    test('mounted on an app never started is left open by its close', () async {
+      var own = await api.runStartupHooks();
+      app.mount('/api', api);
+
+      await app.close();
+      expect(pool.closes, 0);
+
+      await api.stop(start: own);
+      expect(pool.closes, 1);
+    });
+
+    test('is left open by a driver of it that failed to start', () async {
+      var first = AngelHttp(api), second = AngelHttp(api);
+      await first.startServer();
+      await expectLater(
+        second.startServer('127.0.0.1', first.server!.port),
+        throwsA(isA<SocketException>()),
+      );
+
+      await second.close();
+      expect(hooks, ['started']);
+      expect(pool.closes, 0);
+
+      await first.close();
+      expect(hooks, ['started', 'stopped']);
+      expect(pool.closes, 1);
+    });
+
+    test('is left open by a stop that ends no start', () async {
+      await api.runStartupHooks();
+
+      await api.stop(start: null);
+      expect(pool.closes, 0);
+
+      await api.stop();
+      expect(pool.closes, 1);
+    });
+
+    test('is stopped once by a start ended twice', () async {
+      var first = await api.runStartupHooks();
+      await api.runStartupHooks();
+
+      await api.stop(start: first);
+      await api.stop(start: first);
+      expect(hooks, ['started']);
+      expect(pool.closes, 0);
+
+      await api.stop();
+      expect(hooks, ['started', 'stopped']);
+      expect(pool.closes, 1);
+    });
+
+    test('started only through another app is left open by its own stop, '
+        'which ends none of that start', () async {
+      app.mount('/api', api);
+      var appStart = await app.runStartupHooks();
+
+      await api.stop();
+      expect(pool.closes, 0);
+
+      await app.stop(start: appStart);
+      expect(hooks, ['started', 'stopped']);
+      expect(pool.closes, 1);
+    });
+
+    test('runs its hooks again on a retry after an app mounted on it fails '
+        'to start', () async {
+      var fails = true;
+      var child = Angel(logger: app.logger)
+        ..startupHooks.add((_) {
+          if (fails) throw StateError('not ready');
+        });
+      api.mount('/child', child);
+      await expectLater(api.runStartupHooks(), throwsStateError);
+      expect(hooks, ['started']);
+
+      fails = false;
+      await api.runStartupHooks();
+      expect(hooks, ['started', 'started']);
+    });
+
+    test('runs its hooks again on a retry after two starts at once '
+        'failed', () async {
+      var fails = true;
+      api.startupHooks.add((_) {
+        if (fails) throw StateError('not ready');
+      });
+      var both = [api.runStartupHooks(), api.runStartupHooks()];
+      for (var start in both) {
+        await expectLater(start, throwsStateError);
+      }
+      expect(hooks, ['started']);
+
+      fails = false;
+      await api.runStartupHooks();
+      expect(hooks, ['started', 'started']);
+    });
+
+    test('is not stopped with the start of another app', () async {
+      var appStart = await app.runStartupHooks();
+      await expectLater(
+        api.stop(start: appStart),
+        throwsA(isA<ArgumentError>()),
+      );
+      expect(pool.closes, 0);
+    });
+
+    test('whose shutdown hooks are not run by a preview of another app\'s '
+        'stop', () async {
+      await api.runStartupHooks();
+      var appStart = await app.runStartupHooks();
+      app.mount('/api', api);
+
+      await app.runShutdownHooks(start: appStart);
+      expect(hooks, ['started']);
     });
   });
 
