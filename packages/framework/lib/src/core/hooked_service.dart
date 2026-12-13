@@ -657,13 +657,11 @@ class HookedService<Id, Data, T extends Service<Id, Data>>
     );
   }
 
-  /// The result of `index`, of the service or of a hook that canceled it or
-  /// mapped its result; no result, of a canceled call, means no items. Of a
-  /// canceled call, it is made before the result maps and the `after` hooks
-  /// see it, and again of what they give.
-  /// [result] of an `index`, as a hook or a result map gave it, as a list of
-  /// [Data]: of no items for `null`, and of the items of a list of another
-  /// element type, which must be [Data].
+  /// [result] of an `index`, of the service or as a hook or a result map gave
+  /// it, as a list of [Data]: of no items for `null`, and of the items of a
+  /// list of another element type, which must be [Data]. It is made before
+  /// the `after` hooks see the result, and again of what they give; of a
+  /// canceled call, also before the result maps see it.
   List<Data> _resultList(Object? result) {
     if (result is List<Data>) return result;
     if (result == null) return <Data>[];

@@ -317,6 +317,23 @@ void main() {
       expect(rs.statusCode, 200);
       expect(await rs.transform(utf8.decoder).join(), 'done');
     });
+
+    test(
+      'is left as it is, once its close is called, though not awaited',
+      () async {
+        // dart:io sends the headers as close is called, so the 500 is not
+        // set over them.
+        app.get('/closing', (req, res) {
+          var io = (res as HttpResponseContext).detach();
+          io.write('done');
+          unawaited(io.close());
+          throw StateError('Failed while closing.');
+        });
+        var rs = await get('/closing').timeout(const Duration(seconds: 3));
+        expect(rs.statusCode, 200);
+        expect(await rs.transform(utf8.decoder).join(), 'done');
+      },
+    );
   });
 
   group('in the zone of its request', () {
