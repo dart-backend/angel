@@ -5,6 +5,7 @@ import 'package:angel3_route/angel3_route.dart';
 import 'request_context.dart';
 import 'response_context.dart';
 import 'routable.dart';
+import 'security.dart';
 import 'server.dart';
 
 /// A handler that runs around the handlers after it, of a route's pipeline:
@@ -80,6 +81,33 @@ RequestHandler around(AroundHandler handler) {
   _anyAround = true;
   _arounds[run] = handler;
   return run;
+}
+
+/// [handler], run at most once for a request: again, as of another route
+/// the request matches, it continues. One of [around] stays one, whose
+/// `next` runs the rest, and the result has the [SecurityRequirement]s of
+/// [handler], so that documents of the API list them.
+RequestHandler oncePerRequest(RequestHandler handler) {
+  var ran = Expando<bool>();
+  var wrap = _arounds[handler];
+  RequestHandler result;
+  if (wrap != null) {
+    result = around((req, res, next) {
+      if (ran[req] == true) return next();
+      ran[req] = true;
+      return wrap(req, res, next);
+    });
+  } else {
+    result = (req, res) {
+      if (ran[req] == true) return true;
+      ran[req] = true;
+      return handler(req, res);
+    };
+  }
+  for (var requirement in SecurityRequirement.of(handler)) {
+    requirement.tag(result);
+  }
+  return result;
 }
 
 /// Runs [handlers] from where they are, as the handlers of a route's

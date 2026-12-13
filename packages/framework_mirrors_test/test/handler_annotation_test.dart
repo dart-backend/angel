@@ -207,6 +207,45 @@ class SharedController extends Controller {
   String method() => 'method';
 }
 
+/// Runs [around] the handlers after it, noting when in [log].
+class Wrap extends HandlerAnnotation {
+  static final log = <String>[];
+
+  const Wrap();
+
+  @override
+  RequestHandler get handler => around((req, res, next) async {
+    log.add('before');
+    await next();
+    log.add('after');
+  });
+}
+
+/// A class annotation of [around], with a wildcard middleware and a route
+/// in configureRoutes, and a method.
+@Expose('/wrapped')
+@Wrap()
+class WrappedController extends Controller {
+  @override
+  void configureRoutes(Routable routable) {
+    routable
+      ..all('*', (req, res) {
+        Wrap.log.add('wildcard');
+        return true;
+      })
+      ..get('/manual', (req, res) {
+        Wrap.log.add('manual');
+        return 'manual';
+      });
+  }
+
+  @Expose('/method')
+  String method() {
+    Wrap.log.add('method');
+    return 'method';
+  }
+}
+
 /// Adds nothing in configureRoutes, but keeps the router.
 @Expose('/kept')
 @Trace('class')
@@ -304,6 +343,17 @@ void main() {
         200,
         'class-expose,class,field,wildcard,"method"',
       ));
+    });
+
+    test('of around runs around the routes of configureRoutes and of its '
+        'methods, once', () async {
+      await app.mountController<WrappedController>();
+      Wrap.log.clear();
+      expect(await get('/wrapped/manual'), (200, '"manual"'));
+      expect(Wrap.log, ['before', 'wildcard', 'manual', 'after']);
+      Wrap.log.clear();
+      expect(await get('/wrapped/method'), (200, '"method"'));
+      expect(Wrap.log, ['before', 'wildcard', 'method', 'after']);
     });
 
     test('runs before the handlers of configureRoutes', () async {

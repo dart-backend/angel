@@ -9,6 +9,7 @@ import 'package:recase/recase.dart';
 
 import '../core/core.dart';
 import '../util.dart';
+import 'around.dart' show oncePerRequest;
 
 /// Supports grouping routes with shared functionality.
 class Controller {
@@ -99,7 +100,7 @@ class Controller {
         ...classHandlers,
         ...middleware,
       ])
-        _oncePerRequest(handler),
+        oncePerRequest(handler),
     ];
 
     var routable = Routable();
@@ -138,17 +139,6 @@ class Controller {
 
     // Return the name.
     return exposeDecl.as?.isNotEmpty == true ? exposeDecl.as! : name;
-  }
-
-  /// [handler], run at most once for a request: again, as of another route
-  /// the request matches, it continues.
-  static RequestHandler _oncePerRequest(RequestHandler handler) {
-    var ran = Expando<bool>();
-    return (req, res) {
-      if (ran[req] == true) return true;
-      ran[req] = true;
-      return handler(req, res);
-    };
   }
 
   /// The annotations of the class of [classMirror], after those of its

@@ -87,6 +87,44 @@ void main() {
       expect(_ran, ['expose', 'field', 'wildcard']);
     });
 
+    test('run an around middleware of theirs around the routes of '
+        'configureRoutes, once', () async {
+      _ran.clear();
+      await app.configure(_AroundController().configureServer);
+
+      var (status, body) = await send('GET', '/around/hello');
+      expect(status, 200);
+      expect(body, 'hello');
+      expect(_ran, ['before', 'wildcard', 'route', 'after']);
+    });
+
+    test(
+      'let an around middleware of theirs catch the error of a route',
+      () async {
+        _ran.clear();
+        await app.configure(_AroundController().configureServer);
+
+        var (status, body) = await send('GET', '/around/fail');
+        expect(status, 200);
+        expect(body, 'caught');
+        expect(_ran, ['before', 'wildcard', 'caught']);
+      },
+    );
+
+    test('give the security requirements of their middleware to their '
+        'routes', () async {
+      await app.configure(_SecuredController().configureServer);
+
+      var routes = flatten<RequestHandler>(app).routes;
+      var hello = routes.singleWhere(
+        (r) => r.method == 'GET' && r.path.endsWith('secured/hello'),
+      );
+      expect(
+        {for (var h in hello.handlers) ...SecurityRequirement.of(h)},
+        {same(_bearer), same(_admin)},
+      );
+    });
+
     test('derive mount path from class name without expose', () async {
       await app.configure(PlainController().configureServer);
 
@@ -184,6 +222,64 @@ class _GuardedController extends Controller {
         return true;
       })
       ..get('/hello', (req, res) => 'hello');
+  }
+}
+
+/// An around middleware of its own, with a wildcard middleware and routes
+/// in configureRoutes, which both match a request.
+class _AroundController extends Controller {
+  _AroundController() : super(expose: const Expose('/around')) {
+    middleware.add(
+      around((req, res, next) async {
+        _ran.add('before');
+        try {
+          await next();
+          _ran.add('after');
+        } on StateError {
+          _ran.add('caught');
+          res.write('"caught"');
+          await res.close();
+        }
+      }),
+    );
+  }
+
+  @override
+  void configureRoutes(Routable routable) {
+    routable
+      ..all('*', (req, res) {
+        _ran.add('wildcard');
+        return true;
+      })
+      ..get('/hello', (req, res) {
+        _ran.add('route');
+        return 'hello';
+      })
+      ..get('/fail', (req, res) => throw StateError('fail'));
+  }
+}
+
+const _bearer = SecurityRequirement([SecurityScheme.bearer]);
+const _admin = SecurityRequirement(
+  [SecurityScheme.bearer],
+  roles: [
+    ['admin'],
+  ],
+  forbiddenStatus: 403,
+);
+
+/// Middleware of its expose and its own, tagged with requirements.
+class _SecuredController extends Controller {
+  _SecuredController()
+    : super(expose: Expose('/secured', middleware: [_bearer.tag(_allow)])) {
+    middleware.add(_admin.tag(around((req, res, next) => next())));
+  }
+
+  static bool _allow(RequestContext req, ResponseContext res) => true;
+
+  @override
+  void configureRoutes(Routable routable) {
+    routable.get('/hello', (req, res) => 'hello');
   }
 }
 
