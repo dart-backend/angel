@@ -161,6 +161,15 @@ void parameterMetaTests() {
   // but that behavior has been consolidated into `getValue`. Thus,
   // they will all function the same way.
 
+  test('a query that cannot be decoded is a 400', () async {
+    var rq = MockHttpRequest('GET', Uri.parse('/query?q=%C3'));
+    await rq.close();
+    var rs = rq.response;
+    http.handleRequest(rq);
+    await readResponse(rs);
+    expect(rs.statusCode, 400);
+  });
+
   test('pattern matching', () async {
     var rq = MockHttpRequest('GET', Uri.parse('/match?mode=pos'));
     await rq.close();

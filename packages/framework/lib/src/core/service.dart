@@ -15,6 +15,7 @@ import 'request_context.dart';
 import 'response_context.dart';
 import 'routable.dart';
 import 'server.dart';
+import 'bad_request.dart';
 
 /// Indicates how the service was accessed.
 ///
@@ -248,32 +249,34 @@ class Service<Id, Data> extends Routable {
   ///
   /// A `null` (or `'null'`) id becomes `'null'`, which only types that accept
   /// a [String] can hold; for others, and for ids that cannot be parsed as
-  /// [T], a [FormatException] is thrown (a 400 response over REST).
+  /// [T], a [FormatException] is thrown: a 400 [AngelHttpException] too, so
+  /// a 400 response over REST.
   static T parseId<T>(Object? id) {
+    Never invalid() => throw BadRequestFormatException('Invalid ID "$id".');
     if (id == null || id == 'null') {
       if ('null' is T) return 'null' as T;
-      throw FormatException('Invalid ID "null".');
+      invalid();
     } else if (_isType<T, String>()) {
       return id.toString() as T;
     } else if (_isType<T, int>()) {
-      return int.parse(id.toString()) as T;
+      return (int.tryParse(id.toString()) ?? invalid()) as T;
     } else if (_isType<T, bool>()) {
       if (id is bool) return id as T;
       return switch (id.toString()) {
         'true' => true,
         'false' => false,
-        _ => throw FormatException('Invalid ID "$id".'),
+        _ => invalid(),
       } as T;
     } else if (_isType<T, double>()) {
-      return double.parse(id.toString()) as T;
+      return (double.tryParse(id.toString()) ?? invalid()) as T;
     } else if (_isType<T, num>()) {
-      return num.parse(id.toString()) as T;
+      return (num.tryParse(id.toString()) ?? invalid()) as T;
     } else if (id is T) {
       return id as T;
     } else {
       // E.g. a path segment for a service whose ids are not strings or
       // numbers: a bad request (400), like the other types, not a TypeError.
-      throw FormatException('Invalid ID "$id".');
+      invalid();
     }
   }
 

@@ -36,6 +36,28 @@ void main() {
     expect(Service.parseId<DateTime>(date), same(date));
   });
 
+  test('throws a FormatException that is a 400 for an id that is not one', () {
+    for (var parse in <Object? Function()>[
+      () => Service.parseId<int>('abc'),
+      () => Service.parseId<int>(null),
+      () => Service.parseId<double>('abc'),
+      () => Service.parseId<num>('abc'),
+      () => Service.parseId<bool>('hmm'),
+      () => Service.parseId<DateTime>('abc'),
+    ]) {
+      expect(
+        parse,
+        throwsA(
+          isA<FormatException>().having(
+            (e) => (e as AngelHttpException).statusCode,
+            'statusCode',
+            400,
+          ),
+        ),
+      );
+    }
+  });
+
   test('throws FormatException for a value it cannot turn into the type', () {
     expect(() => Service.parseId<DateTime>('abc'), throwsFormatException);
   });

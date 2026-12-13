@@ -29,6 +29,7 @@ import 'routable.dart';
 import 'server.dart' show Angel;
 import 'quality_list.dart';
 import '../util.dart';
+import 'bad_request.dart';
 
 part 'injection.dart';
 
@@ -259,8 +260,14 @@ abstract class RequestContext<RawRequest> {
   }
 
   /// Returns a *mutable* map of the fields contained in the query.
-  Map<String, dynamic> get queryParameters => _queryParameters ??=
-      Map<String, dynamic>.from(uri?.queryParameters ?? {});
+  ///
+  /// Throws a 400 [AngelHttpException], which is a [FormatException] too, if
+  /// the query cannot be decoded, as of a bad percent-encoding.
+  Map<String, dynamic> get queryParameters =>
+      _queryParameters ??= readClientInput<Map<String, dynamic>>(
+        'query string',
+        () => Map<String, dynamic>.from(uri?.queryParameters ?? {}),
+      );
 
   /// Returns the file extension of the requested path, if any.
   ///
@@ -344,12 +351,22 @@ abstract class RequestContext<RawRequest> {
   bool get acceptsAll => _acceptsAllCache ??= accepts('*/*');
 
   /// Shorthand for deserializing [bodyAsMap], using some transformer function [f].
+  ///
+  /// A [FormatException] that [f] fails with, as a serializer's of a missing
+  /// field, is of the client's body: it becomes a 400 [AngelHttpException],
+  /// which is a [FormatException] too.
   Future<T> deserializeBody<T>(
     FutureOr<T> Function(Map?) f, {
     Encoding encoding = utf8,
   }) async {
     await parseBody(encoding: encoding);
-    return await f(bodyAsMap);
+    try {
+      return await f(bodyAsMap);
+    } on AngelHttpException {
+      rethrow;
+    } on FormatException catch (e, st) {
+      Error.throwWithStackTrace(badRequestOf('request body', e, st), st);
+    }
   }
 
   /// Shorthand for decoding [bodyAsMap], using some [codec].
@@ -359,7 +376,8 @@ abstract class RequestContext<RawRequest> {
   /// Manually parses the request body, if it has not already been parsed.
   ///
   /// Throws a 413 [AngelHttpException] if the body is larger than
-  /// [maxBodySize].
+  /// [maxBodySize], and a 400 one, which is a [FormatException] too, if it
+  /// does not parse, as JSON that is not, or text that is not of [encoding].
   Future<void> parseBody({Encoding encoding = utf8}) {
     if (_hasParsedBody) return Future.value();
     // The body can only be read once, so calls made while it is being parsed
@@ -376,6 +394,9 @@ abstract class RequestContext<RawRequest> {
         _bodyFieldsAll = const {};
         _bodyList = [];
         _uploadedFiles = [];
+        if (e is FormatException && e is! AngelHttpException) {
+          Error.throwWithStackTrace(badRequestOf('request body', e, st), st);
+        }
         Error.throwWithStackTrace(e, st);
       },
     );

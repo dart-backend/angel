@@ -6,6 +6,7 @@ import 'controller.dart' show Controller;
 import 'hooked_service.dart' show HookedServiceEventListener;
 import 'request_context.dart';
 import 'routable.dart';
+import 'bad_request.dart';
 
 /// Annotation to map middleware onto a handler.
 class Middleware {
@@ -182,7 +183,11 @@ class Parameter {
       return req.session?[session] ?? defaultValue;
     }
     if (query?.isNotEmpty == true) {
-      return req.uri?.queryParameters[query] ?? defaultValue;
+      return readClientInput(
+            'query string',
+            () => req.uri?.queryParameters[query],
+          ) ??
+          defaultValue;
     }
     return defaultValue;
   }

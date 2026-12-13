@@ -370,11 +370,10 @@ abstract class Driver<
           }
 
           return f
+              // A FormatException too: one of what the client sent is a 400
+              // AngelHttpException already, and any other may tell of the
+              // server's own data.
               .catchError((e, StackTrace st) {
-                if (e is FormatException) {
-                  throw AngelHttpException.badRequest(message: e.message)
-                    ..stackTrace = st;
-                }
                 throw _unexpected(e, st);
               }, test: (e) => e is! AngelHttpException)
               .catchError((ee, StackTrace st) {
@@ -436,9 +435,8 @@ abstract class Driver<
               Future(() {
                     AngelHttpException e;
 
-                    if (error is FormatException) {
-                      e = AngelHttpException.badRequest(message: error.message);
-                    } else if (error is AngelHttpException) {
+                    // As without the zone, of a FormatException too.
+                    if (error is AngelHttpException) {
                       e = error;
                     } else {
                       e = _unexpected(error, stackTrace);

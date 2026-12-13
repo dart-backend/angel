@@ -10,6 +10,7 @@
 * **Breaking:** The startup and shutdown hooks of a mounted app run with the driver of the app it is mounted on, where they never ran. Code that ran them itself, as a workaround, now runs them twice: remove it
 * **Breaking:** `Angel.close`, and so a driver's `close`, fails with the error of a service that fails to close, where it completed and the error went uncaught
 * **Breaking:** `Angel.children` lists the apps mounted through `chain` and `group` too, and those mounted on a router of the user's own, where it had only those of `mount`
+* **Breaking:** A `FormatException` that a handler fails with is a server error, a `500` whose message is hidden in production, as any other unexpected error is, where it was a `400` that sent its message to the client, even when it told of the server's own data, as a config value or a stored record that did not parse. What the client sent still fails as a `400` that tells why: a body that `RequestContext.parseBody` cannot parse, a body that the function of `deserializeBody` or `decodeBody` fails on with a `FormatException`, as a serializer's of a missing field, a query that `queryParameters` or `@Query` cannot decode, and an id that `Service.parseId` cannot read. Those fail with an `AngelHttpException` that is a `FormatException` too, so code that catches either still does. To send a `400` for other input, throw `AngelHttpException.badRequest`
 
 ### New in 10.5.0
 
