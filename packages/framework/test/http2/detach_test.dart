@@ -1,0 +1,166 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:angel3_framework/angel3_framework.dart' hide Header;
+import 'package:angel3_framework/http2.dart';
+import 'package:http2/transport.dart';
+import 'package:test/test.dart';
+
+/// Larger than the initial flow-control window, 65535 bytes, so that some
+/// of it is still queued when the handler fails.
+final _body = List<int>.filled(300000, 120);
+
+void main() {
+  late Angel app;
+  late AngelHttp2 http2;
+  late int port;
+
+  setUp(() async {
+    app = Angel();
+    var ctx = SecurityContext()
+      ..useCertificateChain('dev.pem')
+      ..usePrivateKey('dev.key', password: 'dartdart')
+      ..setAlpnProtocols(['h2'], true);
+    http2 = AngelHttp2(app, ctx);
+    port = (await http2.startServer()).port;
+  });
+
+  tearDown(() => http2.close());
+
+  /// The status of a GET of [path], the length of its body, and the error
+  /// that ended it, if one did.
+  Future<(String?, int, Object?)> get(String path) async {
+    var socket = await SecureSocket.connect(
+      '127.0.0.1',
+      port,
+      onBadCertificate: (_) => true,
+      supportedProtocols: ['h2'],
+    );
+    var connection = ClientTransportConnection.viaSocket(socket);
+    try {
+      var stream = connection.makeRequest([
+        Header.ascii(':authority', 'localhost'),
+        Header.ascii(':method', 'GET'),
+        Header.ascii(':path', path),
+        Header.ascii(':scheme', 'https'),
+      ], endStream: true);
+      String? status;
+      var length = 0;
+      Object? error;
+      try {
+        await for (var message in stream.incomingMessages.timeout(
+          const Duration(seconds: 3),
+        )) {
+          if (message is DataStreamMessage) length += message.bytes.length;
+          if (message is HeadersStreamMessage) {
+            for (var header in message.headers) {
+              if (String.fromCharCodes(header.name) == ':status') {
+                status = String.fromCharCodes(header.value);
+              }
+            }
+          }
+        }
+      } catch (e) {
+        error = e;
+      }
+      return (status, length, error);
+    } finally {
+      await connection.terminate();
+    }
+  }
+
+  ServerTransportStream detach(ResponseContext res) =>
+      (res as Http2ResponseContext).detach();
+
+  group('a detached response whose handler fails', () {
+    test('finishes sending, once the handler closed it', () async {
+      app.get('/closed', (req, res) {
+        var stream = detach(res)
+          ..sendHeaders([Header.ascii(':status', '200')])
+          ..sendData(_body);
+        unawaited(stream.outgoingMessages.close());
+        throw StateError('Failed after closing.');
+      });
+      expect(await get('/closed'), ('200', _body.length, null));
+    });
+
+    test('finishes sending, once the handler closed it, though it fails '
+        'later', () async {
+      app.get('/later', (req, res) async {
+        var stream = detach(res)
+          ..sendHeaders([Header.ascii(':status', '200')])
+          ..sendData(_body);
+        unawaited(stream.outgoingMessages.close());
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        throw StateError('Failed after closing.');
+      });
+      expect(await get('/later'), ('200', _body.length, null));
+    });
+
+    test('finishes sending, once the handler sent the end of it', () async {
+      app.get('/ended', (req, res) {
+        detach(res)
+          ..sendHeaders([Header.ascii(':status', '200')])
+          ..sendData(_body, endStream: true);
+        throw StateError('Failed after ending.');
+      });
+      expect(await get('/ended'), ('200', _body.length, null));
+    });
+
+    test('finishes sending, once the handler added a message that ends '
+        'it', () async {
+      app.get('/message', (req, res) {
+        detach(res)
+          ..sendHeaders([Header.ascii(':status', '200')])
+          ..sendData(_body)
+          ..outgoingMessages.add(DataStreamMessage(const [], endStream: true));
+        throw StateError('Failed after ending.');
+      });
+      expect(await get('/message'), ('200', _body.length, null));
+    });
+
+    test('finishes sending, once the handler added a stream that ends it, '
+        'behind data that flow control holds', () async {
+      app.get('/adding', (req, res) {
+        var stream = detach(res)
+          ..sendHeaders([Header.ascii(':status', '200')])
+          ..sendData(_body);
+        unawaited(
+          stream.outgoingMessages.addStream(
+            Stream.value(DataStreamMessage(const [], endStream: true)),
+          ),
+        );
+        throw StateError('Failed after ending.');
+      });
+      expect(await get('/adding'), ('200', _body.length, null));
+    });
+
+    test('is reset, if the handler did not end it', () async {
+      app.get('/open', (req, res) {
+        detach(res)
+          ..sendHeaders([Header.ascii(':status', '200')])
+          ..sendData(_body);
+        throw StateError('Failed before ending.');
+      });
+      var (status, length, error) = await get('/open');
+      expect(status, '200');
+      expect(length, lessThan(_body.length));
+      expect(error, isA<StreamTransportException>());
+    });
+  });
+
+  test('detach gives one stream, of the response\'s', () async {
+    late ServerTransportStream first, second;
+    late ServerTransportStream raw;
+    app.get('/same', (req, res) {
+      raw = (res as Http2ResponseContext).rawResponse;
+      first = res.detach();
+      second = res.detach();
+      first.sendHeaders([Header.ascii(':status', '204')], endStream: true);
+      return false;
+    });
+    expect((await get('/same')).$1, '204');
+    expect(second, same(first));
+    expect(first.id, raw.id);
+  });
+}

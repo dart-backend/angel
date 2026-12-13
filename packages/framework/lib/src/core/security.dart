@@ -58,9 +58,20 @@ final class SecurityRequirement {
   final List<List<String>> roles;
 
   /// The status of the response to an authenticated request whose user does
-  /// not have the [roles], or `null` if the requirement has no roles or
-  /// [description] to check.
-  final int? forbiddenStatus;
+  /// not have the [roles], or does not meet the [description]: the one
+  /// given, or else `403` if the requirement checks either, or `null` if it
+  /// has no roles or [description] to check.
+  int? get forbiddenStatus => _forbiddenStatus ?? (_checksUser ? 403 : null);
+
+  final int? _forbiddenStatus;
+
+  /// Whether the requirement checks more of a user than that the request is
+  /// authenticated: it has a [description], or [roles] of which every
+  /// alternative names one.
+  bool get _checksUser =>
+      description != null ||
+      (roles.isNotEmpty &&
+          roles.every((alternative) => alternative.isNotEmpty));
 
   /// What a request must meet beyond its [roles], in words, for a check that
   /// roles cannot describe, such as one on the time of day.
@@ -70,7 +81,7 @@ final class SecurityRequirement {
     this.schemes, {
     this.status = 401,
     this.roles = const [[]],
-    this.forbiddenStatus,
+    this._forbiddenStatus,
     this.description,
   });
 

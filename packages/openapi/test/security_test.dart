@@ -179,6 +179,49 @@ void main() {
       expect((admin['responses'] as Map).keys, ['200', '401', '403']);
     });
 
+    test('of roles, with a 403, though its status is not given', () {
+      app.get(
+        '/reports',
+        (req, res) => {},
+        middleware: [
+          tagged(
+            const SecurityRequirement(
+              bearer,
+              roles: [
+                ['analyst'],
+              ],
+            ),
+          ),
+        ],
+      );
+      app.get(
+        '/weekdays',
+        (req, res) => {},
+        middleware: [
+          tagged(const SecurityRequirement(bearer, description: 'on weekdays')),
+        ],
+      );
+      app.get(
+        '/open',
+        (req, res) => {},
+        middleware: [tagged(const SecurityRequirement(bearer))],
+      );
+      expect((operationOf('get', '/reports')['responses'] as Map).keys, [
+        '200',
+        '401',
+        '403',
+      ]);
+      expect((operationOf('get', '/weekdays')['responses'] as Map).keys, [
+        '200',
+        '401',
+        '403',
+      ]);
+      expect((operationOf('get', '/open')['responses'] as Map).keys, [
+        '200',
+        '401',
+      ]);
+    });
+
     test('of an empty list of roles, as of none', () {
       app.get(
         '/open',

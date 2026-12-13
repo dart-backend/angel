@@ -285,12 +285,15 @@ class AngelHttp2
   }
 
   /// Resets the stream, as no response can be known to be valid on it, but
-  /// one the handler closed, on which that is harmless.
+  /// one the handler ended, through the stream that `detach` gave, which is
+  /// left to finish sending: a reset would drop the data still queued, as
+  /// under flow control.
   @override
   Future<void> endFailedDetachedResponse(
     ServerTransportStream response,
     Object error,
   ) async {
+    if (Http2ResponseContext.endedByHandler(response)) return;
     try {
       response.terminate();
     } catch (_) {
