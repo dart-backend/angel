@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:angel3_framework/angel3_framework.dart';
 import 'package:angel3_framework/http.dart';
 import 'package:file/local.dart';
+import 'package:logging/logging.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -215,6 +216,65 @@ void main() {
         return port;
       }
 
+      test('of startup hooks that run past closeTimeout, close frees the '
+          'port and returns, and the start stops once they are done', () async {
+        var events = <String>[];
+        var release = Completer<void>();
+        var app = Angel(logger: Logger.detached('left'))
+          ..startupHooks.add((app) async {
+            events.add('startup');
+            await release.future;
+          })
+          ..shutdownHooks.add((app) => events.add('shutdown'));
+        var warnings = <String>[];
+        app.logger.onRecord
+            .where((r) => r.level == Level.WARNING)
+            .listen((r) => warnings.add(r.message));
+        var http = AngelHttp(app)
+          ..closeTimeout = const Duration(milliseconds: 100);
+        var port = await freePort();
+
+        var starting = http.startServer('127.0.0.1', port);
+        var failed = expectLater(starting, throwsA(isA<StateError>()));
+        while (events.isEmpty) {
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+        }
+        await http.close().timeout(const Duration(seconds: 3));
+        expect(events, ['startup']);
+        expect(warnings, [contains('startup hooks still ran')]);
+        expect(http.server, isNull);
+        var again = await HttpServer.bind('127.0.0.1', port);
+        await again.close(force: true);
+
+        release.complete();
+        await failed;
+        expect(events, ['startup', 'shutdown']);
+      });
+
+      test('of a startup hook that fails past closeTimeout, the app is '
+          'closed once it has', () async {
+        var release = Completer<void>();
+        var service = _ClosedService();
+        var app = Angel()
+          ..use('/things', service)
+          ..startupHooks.add((app) async {
+            await release.future;
+            throw ArgumentError('hook failed');
+          });
+        var http = AngelHttp(app)
+          ..closeTimeout = const Duration(milliseconds: 100);
+
+        var starting = http.startServer('127.0.0.1', 0);
+        var failed = expectLater(starting, throwsA(isA<ArgumentError>()));
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        await http.close().timeout(const Duration(seconds: 3));
+        expect(service.closed, isFalse);
+
+        release.complete();
+        await failed;
+        expect(service.closed, isTrue);
+      });
+
       test('fails, once the startup hooks have run, whose shutdown hooks '
           'close then runs, and releases the port', () async {
         var events = <String>[];
@@ -275,6 +335,33 @@ void main() {
         await again.close(force: true);
       });
 
+      for (var binds in [true, false]) {
+        test('of a bind that ${binds ? 'ends' : 'fails'} past closeTimeout, '
+            'the app is closed once it has', () async {
+          var bind = Completer<void>();
+          var service = _ClosedService();
+          var app = Angel()..use('/things', service);
+          var http = AngelHttp.custom(app, (address, port) async {
+            await bind.future;
+            if (!binds) throw const SocketException('bind failed');
+            return HttpServer.bind(address, port);
+          })..closeTimeout = const Duration(milliseconds: 100);
+
+          var starting = http.startServer('127.0.0.1', 0);
+          var failed = expectLater(
+            starting,
+            throwsA(binds ? isA<StateError>() : isA<SocketException>()),
+          );
+          await http.close().timeout(const Duration(seconds: 3));
+          expect(service.closed, isFalse);
+
+          bind.complete();
+          await failed;
+          expect(service.closed, isTrue);
+          expect(http.server, isNull);
+        });
+      }
+
       test('fails with the error of a startup hook that fails, and close '
           'completes', () async {
         var release = Completer<void>();
@@ -293,6 +380,78 @@ void main() {
         await failed;
         await closing;
         expect(http.server, isNull);
+      });
+    });
+
+    group('again', () {
+      test('fails before binding, while the driver serves, and close stops '
+          'its server and app', () async {
+        var events = <String>[];
+        var binds = 0;
+        var app = Angel()
+          ..startupHooks.add((app) => events.add('startup'))
+          ..shutdownHooks.add((app) => events.add('shutdown'))
+          ..get('/', (req, res) => 'ok');
+        var http = AngelHttp.custom(app, (address, port) {
+          binds++;
+          return HttpServer.bind(address, port);
+        });
+        var server = await http.startServer('127.0.0.1', 0);
+        var port = server.port;
+
+        await expectLater(
+          http.startServer('127.0.0.1', 0),
+          throwsA(isA<StateError>()),
+        );
+        expect(binds, 1);
+        expect(http.server, same(server));
+        var client = HttpClient();
+        var rs = await (await client.get(
+          '127.0.0.1',
+          server.port,
+          '/',
+        )).close();
+        expect(rs.statusCode, 200);
+        await rs.drain<void>();
+        client.close(force: true);
+
+        await http.close();
+        expect(events, ['startup', 'shutdown']);
+        var again = await HttpServer.bind('127.0.0.1', port);
+        await again.close(force: true);
+      });
+
+      test('fails while the startup hooks run', () async {
+        var release = Completer<void>();
+        var app = Angel()..startupHooks.add((app) => release.future);
+        var http = AngelHttp(app);
+        var starting = http.startServer('127.0.0.1', 0);
+
+        await expectLater(
+          http.startServer('127.0.0.1', 0),
+          throwsA(isA<StateError>()),
+        );
+        release.complete();
+        await starting;
+        await http.close();
+      });
+
+      test('starts, once a start failed', () async {
+        var fail = true;
+        var app = Angel()
+          ..startupHooks.add((app) {
+            if (fail) throw ArgumentError('hook failed');
+          });
+        var http = AngelHttp(app);
+        await expectLater(
+          http.startServer('127.0.0.1', 0),
+          throwsA(isA<ArgumentError>()),
+        );
+
+        fail = false;
+        var server = await http.startServer('127.0.0.1', 0);
+        expect(http.server, same(server));
+        await http.close();
       });
     });
 
@@ -315,4 +474,12 @@ void main() {
       expect(ran, isFalse);
     });
   });
+}
+
+/// A service that notes that it was closed.
+class _ClosedService extends Service {
+  var closed = false;
+
+  @override
+  void close() => closed = true;
 }

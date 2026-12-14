@@ -34,7 +34,8 @@ abstract class Driver<
   Future<void>? _draining;
 
   /// How long [drain] waits for the requests in progress to finish, before
-  /// it closes their connections.
+  /// it closes their connections, and [close] for the startup hooks of a
+  /// [startServer] in progress.
   Duration closeTimeout = const Duration(seconds: 10);
   //final log = Logger('Driver');
 
@@ -59,6 +60,14 @@ abstract class Driver<
   /// waits for.
   Future<void>? _starting;
 
+  /// Whether a [startServer] runs, or has started the server: a driver
+  /// serves one server, of one start.
+  bool _startedOnce = false;
+
+  /// Whether [close] stopped waiting for [_starting], after [closeTimeout]:
+  /// the start then stops itself, once its startup hooks are done.
+  bool _startLeft = false;
+
   /// Starts, and returns the server.
   ///
   /// If binding fails (e.g. the port is in use), the original error is
@@ -71,15 +80,36 @@ abstract class Driver<
   /// [StateError], before it binds, or, if [close] is called while it
   /// starts, once the server is bound, or the startup hooks have run, with
   /// the server closed again. That [close] waits for the start, and then
-  /// stops the app as of a driver that started.
+  /// stops the app as of a driver that started; if the start, of the bind
+  /// or the startup hooks, runs longer than [closeTimeout], it closes the
+  /// server and returns, and the app is stopped here, once the start is
+  /// done, or has failed.
+  ///
+  /// A driver serves one server: called again while a start runs, or once
+  /// it has started, this fails with a [StateError], before it binds; make
+  /// another driver to serve the app on another server. A start that
+  /// failed may be tried again.
   Future<Server> startServer([Object? address, int port = 0]) {
     if (_closed) {
       return Future.error(
         StateError('This driver is closed; make a new one to start a server.'),
       );
     }
+    if (_startedOnce) {
+      return Future.error(
+        StateError(
+          'This driver has started a server; make another driver to serve '
+          'the app on another server.',
+        ),
+      );
+    }
+    _startedOnce = true;
     var starting = _startServer(address, port);
-    _starting = starting.then<void>((_) {}, onError: (_) {});
+    // Before the caller sees the failure, so that it may try again.
+    _starting = starting.then<void>(
+      (_) {},
+      onError: (_) => _startedOnce = false,
+    );
     return starting;
   }
 
@@ -91,10 +121,13 @@ abstract class Driver<
       server = await generateServer(host, port);
     } catch (e, st) {
       app.logger.severe('Failed to create server on $host:$port', e, st);
+      // As close would have, of no start, had it not left this one.
+      if (_startLeft) await _stopLeft(null);
       rethrow;
     }
     if (_closed) {
       await _closeUnserved(server);
+      if (_startLeft) await _stopLeft(null);
       throw StateError('This driver was closed while it bound its server.');
     }
     this.server = server;
@@ -104,18 +137,26 @@ abstract class Driver<
       _appStart = await app.runStartupHooks();
     } catch (e, st) {
       app.logger.severe('A startup hook failed; closing the server', e, st);
-      this.server = null;
-      try {
-        await closeServer(server);
-      } catch (_) {
-        // Already failing; the hook's error is the one to report.
+      // Unless close, which left the start, closed it.
+      if (identical(this.server, server)) {
+        this.server = null;
+        try {
+          await closeServer(server);
+        } catch (_) {
+          // Already failing; the hook's error is the one to report.
+        }
       }
+      // As close would have, of no start.
+      if (_startLeft) await _stopLeft(null);
       rethrow;
     }
     if (_closed) {
-      // close waits for this, then stops the start.
-      this.server = null;
-      await _closeUnserved(server);
+      // close waits for this, then stops the start, unless it left it.
+      if (identical(this.server, server)) {
+        this.server = null;
+        await _closeUnserved(server);
+      }
+      if (_startLeft) await _stopLeft(_appStart);
       throw StateError(
         'This driver was closed while its startup hooks ran; its server is '
         'closed.',
@@ -143,6 +184,16 @@ abstract class Driver<
         app.logger.warning('Connection error', e, st);
       },
     );
+  }
+
+  /// Stops [start], as [close] would have, had it not left the start: a
+  /// failure of it is logged, as no caller waits for it.
+  Future<void> _stopLeft(AppStart? start) async {
+    try {
+      await app.stop(start: start);
+    } catch (e, st) {
+      app.logger.severe('Failed to stop an app once its start was done', e, st);
+    }
   }
 
   /// Closes [server], which did not serve, as [close] closed the driver
@@ -173,7 +224,9 @@ abstract class Driver<
   ///
   /// Called while [startServer] runs, it waits for the start, which then
   /// fails, and stops it: the shutdown hooks of the startup hooks that ran
-  /// run too.
+  /// run too. It waits up to [closeTimeout]: of startup hooks that run
+  /// longer, it closes the server, so that its port is free, and returns,
+  /// and the start is stopped once they are done.
   ///
   /// A handler still running after [closeTimeout] cannot be stopped: its
   /// connection is closed, but it runs on while the hooks run and the app is
@@ -183,8 +236,27 @@ abstract class Driver<
     _closed = true;
 
     // A start in progress fails once it sees the driver closed, at its
-    // next step: its start, of the hooks that ran, is the one to stop.
-    await _starting;
+    // next step: its start, of the hooks that ran, is the one to stop. Of
+    // hooks that run on, as of a database that does not answer, the bound
+    // server is closed, so the port is free, and the start stops itself
+    // once they are done.
+    if (_starting case var starting?) {
+      var done = await starting
+          .then((_) => true)
+          .timeout(closeTimeout, onTimeout: () => false);
+      if (!done) {
+        _startLeft = true;
+        app.logger.warning(
+          'The startup hooks still ran after $closeTimeout; the driver is '
+          'closed, and the app is stopped once they are done.',
+        );
+        if (server case var bound?) {
+          server = null;
+          await _closeUnserved(bound);
+        }
+        return;
+      }
+    }
 
     await drain();
 

@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:angel3_framework/angel3_framework.dart';
 import 'package:angel3_framework/http.dart';
 import 'package:angel3_mock_request/angel3_mock_request.dart';
+import 'package:logging/logging.dart';
 import 'package:test/test.dart';
 
 import 'common.dart';
@@ -131,6 +132,52 @@ void main() {
 
       var (status, _) = await send('GET', '/late-guard/hello');
       expect(status, 403);
+    });
+
+    group('with a wildcard route in configureRoutes', () {
+      late List<String> warnings;
+
+      setUp(() {
+        warnings = [];
+        app.logger = Logger.detached('wildcards')
+          ..onRecord
+              .where((r) => r.level == Level.WARNING)
+              .listen((r) => warnings.add(r.message));
+      });
+
+      test('warn that their middleware runs for every request it matches, '
+          'as of the app\'s other routes', () async {
+        await app.configure(
+          _WildcardController('/', guarded: true).configureServer,
+        );
+        app.get('/login', (req, res) => 'login');
+
+        expect(warnings, [
+          allOf(
+            contains('_WildcardController'),
+            contains('under "/"'),
+            contains('"*"'),
+            contains('app.all'),
+          ),
+        ]);
+        // As the warning says.
+        expect((await send('GET', '/login')).$1, 401);
+      });
+
+      test('do not warn without middleware of their own', () async {
+        await app.configure(
+          _WildcardController('/', guarded: false).configureServer,
+        );
+        app.get('/login', (req, res) => 'login');
+
+        expect(warnings, isEmpty);
+        expect(await send('GET', '/login'), (200, 'login'));
+      });
+
+      test('do not warn of routes without a wildcard', () async {
+        await app.configure(_LateGuardController().configureServer);
+        expect(warnings, isEmpty);
+      });
     });
 
     test('derive mount path from class name without expose', () async {
@@ -300,6 +347,23 @@ class _LateGuardController extends Controller {
   void configureRoutes(Routable routable) {
     middleware.add((req, res) => throw AngelHttpException.forbidden());
     routable.get('/hello', (req, res) => 'hello');
+  }
+}
+
+bool _refuse(RequestContext req, ResponseContext res) =>
+    throw AngelHttpException.notAuthenticated();
+
+/// Adds a wildcard middleware in configureRoutes, and, if [guarded], has
+/// middleware of its expose.
+class _WildcardController extends Controller {
+  _WildcardController(String path, {required bool guarded})
+    : super(expose: Expose(path, middleware: guarded ? [_refuse] : []));
+
+  @override
+  void configureRoutes(Routable routable) {
+    routable
+      ..all('*', (req, res) => true)
+      ..get('/dashboard', (req, res) => 'dashboard');
   }
 }
 

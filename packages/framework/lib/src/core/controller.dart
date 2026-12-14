@@ -4,6 +4,7 @@ import 'dart:async';
 
 import 'package:angel3_container/angel3_container.dart';
 import 'package:angel3_route/angel3_route.dart';
+import 'package:logging/logging.dart';
 import 'package:meta/meta.dart';
 import 'package:recase/recase.dart';
 
@@ -114,6 +115,9 @@ class Controller {
     // mounted on it, are served too.
     routable.chain(shared).mount('/', configured);
     var logger = _app?.logger ?? (router is Angel ? router.logger : null);
+    if (logger != null && shared.isNotEmpty) {
+      _warnOfWildcards(configured, exposeDecl.path, logger);
+    }
     if (logger != null) {
       warnIfUndescribed(
         reflector,
@@ -141,6 +145,25 @@ class Controller {
 
     // Return the name.
     return exposeDecl.as?.isNotEmpty == true ? exposeDecl.as! : name;
+  }
+
+  /// Warns that the middleware of this controller runs for every request
+  /// that a wildcard route of [configured] matches, under [path], though
+  /// another route of the app, as one added after the controller, serves
+  /// it: a controller at `/` guards so every request of the app.
+  void _warnOfWildcards(Routable configured, String path, Logger logger) {
+    var wildcards = {
+      for (var route in flatten<RequestHandler>(configured).routes)
+        if (route.path.contains('*')) '"${route.path}"',
+    };
+    if (wildcards.isEmpty) return;
+    logger.warning(
+      'The middleware of $runtimeType runs for every request under "$path" '
+      'that its configureRoutes routes ${wildcards.join(', ')} match, though '
+      'another route of the app serves it. Add a middleware meant for other '
+      'routes too to the app, as with app.all or app.fallback, or this '
+      "controller's own to Controller.middleware.",
+    );
   }
 
   /// The annotations of the class of [classMirror], after those of its
@@ -359,6 +382,13 @@ class Controller {
   /// of a wildcard middleware that this adds and a method's route.
   /// Middleware it adds to [middleware] is among them, of every route of
   /// the controller; later changes to [middleware] are not.
+  ///
+  /// A wildcard route that this adds, as `routable.all('*', ...)`, runs them
+  /// for every request under the controller's path that it matches, though
+  /// another route of the app serves it: of a controller at `/`, every
+  /// request, as the app's routes run in the order they were added. A
+  /// warning is logged of one. Add a middleware meant for other routes too
+  /// to the app, as with `app.all` or `app.fallback`.
   ///
   /// ```dart
   /// @override

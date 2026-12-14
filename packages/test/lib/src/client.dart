@@ -40,12 +40,14 @@ Future<TestClient> connectTo(
   if (app.startupHooks.isNotEmpty || app.children.isNotEmpty) {
     print('Load plugins');
   }
-  await app.runStartupHooks();
+  var start = await app.runStartupHooks();
   return TestClient(
-    app,
-    autoDecodeGzip: autoDecodeGzip != false,
-    useZone: useZone,
-  )..session.addAll(initialSession ?? {});
+      app,
+      autoDecodeGzip: autoDecodeGzip != false,
+      useZone: useZone,
+    )
+    .._start = start
+    ..session.addAll(initialSession ?? {});
 }
 
 /// An `angel_client` that sends mock requests to a server, rather than actual HTTP transactions.
@@ -66,6 +68,9 @@ class TestClient extends client.BaseAngelClient {
 
   late AngelHttp _http;
 
+  /// The start that [connectTo] made, which [close] stops.
+  AppStart? _start;
+
   TestClient(this.server, {this.autoDecodeGzip = true, bool useZone = false})
     : super(http.IOClient(), '/') {
     _http = AngelHttp(server, useZone: useZone);
@@ -73,13 +78,23 @@ class TestClient extends client.BaseAngelClient {
 
   /// Closes the client, then the server as a driver does: the shutdown hooks
   /// of it and of the apps mounted on it, then the app, even if a hook
-  /// fails, whose error is then rethrown.
+  /// fails, whose error is then rethrown. The server that [websocket] bound
+  /// is closed first, so that its port is free.
+  ///
+  /// Of a client of [connectTo], it stops the start that [connectTo] made;
+  /// of one made otherwise, the latest start of the server.
   @override
   Future close() async {
     await super.close();
     await Future.wait(_services.map((s) => s.close()));
     _services.clear();
-    await server.stop();
+    // Its start, which leaves the app to the client's.
+    if (_http.server != null) await _http.close();
+    if (_start case var start?) {
+      await server.stop(start: start);
+    } else {
+      await server.stop();
+    }
   }
 
   /// Opens a WebSockets connection to the server. This will automatically bind the server
