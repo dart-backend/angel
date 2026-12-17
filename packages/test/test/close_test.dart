@@ -53,6 +53,28 @@ void main() {
     );
   });
 
+  test(
+    'websocket calls made at once share one server, which close frees',
+    () async {
+      var client = await connectTo(app);
+      var sockets = await Future.wait([client.websocket(), client.websocket()]);
+      var ports = {
+        for (var socket in sockets) Uri.parse(socket.baseUrl.toString()).port,
+      };
+      expect(ports, hasLength(1));
+      for (var socket in sockets) {
+        await socket.close();
+      }
+
+      await client.close();
+      expect(events, ['shutdown']);
+      await expectLater(
+        Socket.connect('127.0.0.1', ports.single),
+        throwsA(isA<SocketException>()),
+      );
+    },
+  );
+
   test('close stops the start of connectTo, not that of a driver started '
       'after it, which then closes the app', () async {
     var client = await connectTo(app);

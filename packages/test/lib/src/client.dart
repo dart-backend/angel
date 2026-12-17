@@ -71,6 +71,10 @@ class TestClient extends client.BaseAngelClient {
   /// The start that [connectTo] made, which [close] stops.
   AppStart? _start;
 
+  /// The start of the server that [websocket] binds, which calls made
+  /// meanwhile share: a driver starts one server.
+  Future<void>? _serving;
+
   TestClient(this.server, {this.autoDecodeGzip = true, bool useZone = false})
     : super(http.IOClient(), '/') {
     _http = AngelHttp(server, useZone: useZone);
@@ -99,11 +103,21 @@ class TestClient extends client.BaseAngelClient {
 
   /// Opens a WebSockets connection to the server. This will automatically bind the server
   /// over HTTP, if it is not already listening. Unfortunately, WebSockets cannot be mocked (yet!).
+  ///
+  /// Calls made at once share one server; if binding it fails, the next call
+  /// tries again.
   Future<client.WebSockets> websocket({
     String path = '/ws',
     Duration? timeout,
   }) async {
-    if (_http.server == null) await _http.startServer();
+    await (_serving ??= _http.startServer().then<void>(
+      (_) {},
+      onError: (Object e, StackTrace st) {
+        // So that a later call tries again, as the driver lets it.
+        _serving = null;
+        Error.throwWithStackTrace(e, st);
+      },
+    ));
     var url = _http.uri.replace(scheme: 'ws', path: path);
     var ws = _MockWebSockets(this, url.toString());
     await ws.connect(timeout: timeout);
