@@ -665,6 +665,38 @@ void main() {
         }
       });
 
+      test('a query that cannot be decoded, of a query token read after '
+          'the cookie, is a 400', () async {
+        var query = AngelAuth<Map<String, String>?>(
+          jwtKey: 'key',
+          serializer: (u) async => u!['name']!,
+          deserializer: (id) async => {'name': id},
+          enforceIp: false,
+          allowTokenInQuery: true,
+        );
+        var server = await Server.start(
+          configure: (app, _) => app.configure(query.configureServer),
+        );
+        var token = AuthToken(userId: 'foo').serialize(query.hmac);
+        var client = HttpClient();
+        try {
+          var url = Uri.parse('${server.ws}?token=%ff').replace(scheme: 'http');
+          var rq = await client.getUrl(url);
+          rq.headers
+            ..set('connection', 'upgrade')
+            ..set('upgrade', 'websocket')
+            ..set('sec-websocket-version', '13')
+            ..set('sec-websocket-key', 'dGhlIHNhbXBsZSBub25jZQ==')
+            ..set('cookie', 'token=$token');
+          var rs = await rq.close();
+          await rs.drain<void>();
+          expect(rs.statusCode, 400);
+        } finally {
+          client.close(force: true);
+          await server.close();
+        }
+      });
+
       test('the ip of a socket constructed with one is checked', () async {
         var strict = AngelAuth<Map<String, String>?>(
           jwtKey: 'key',

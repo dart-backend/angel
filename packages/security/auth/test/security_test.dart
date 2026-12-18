@@ -268,6 +268,14 @@ void main() {
       jwt = allowing.jwt(AuthToken(userId: 'bob'));
       expect((await allowing.send('GET', '/me?token=$jwt')).body, 'Bob');
     });
+
+    test('a query string that cannot be decoded, where a JWT is allowed, is '
+        'a 400', () async {
+      var allowing = Site(allowTokenInQuery: true);
+      await allowing.start();
+      // Not UTF-8.
+      expect((await allowing.send('GET', '/me?token=%ff')).status, 400);
+    });
   });
 
   group('an AngelAuth of two apps', () {

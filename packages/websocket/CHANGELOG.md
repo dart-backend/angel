@@ -4,6 +4,7 @@
 
 ### Fixes in 10.1.1
 
+* **Authentication:** A connect whose query string cannot be decoded, as of a percent-encoding that is not UTF-8, is a 400, of `RequestContext.queryParameters`, where its query token was read of `Uri.queryParameters`, whose `FormatException` `angel3_framework` 10.5.0 answers with a 500
 * **Authentication:** An expired JWT, and one of another IP address (with `enforceIp`), are refused with a 401, as `angel3_auth` 10.3.0 refuses them over HTTP, where they were a 403, so that clients sign in again
 * **Authentication:** The user of a socket that signs in is registered as the `User` type of its `AngelAuth`, of `AngelAuth.userType` of `angel3_auth` 10.3.0, which this version requires, as well as of its own type, so that the role checks and service hooks of `angel3_auth` find a user of a `Map` or of a subclass of `User`, where they answered the socket 401
 * **Authentication:** A client that reconnects signs its new socket in again, with the JWT the server last sent back, before the actions queued meanwhile, where the new socket was not signed in and its actions ran as of no user. A JWT the server refuses is not kept, and one that it refuses with a 401 on a reconnection, as one that has expired, is not sent again; one it fails to sign in otherwise, as with a 500, is kept. `logout` forgets the JWT and closes the socket, so the client connects again signed out

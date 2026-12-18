@@ -447,7 +447,8 @@ class AngelAuth<User> {
     }
 
     if (allowTokenInQuery) {
-      var token = req.uri?.queryParameters['token'];
+      // A query that cannot be decoded is a 400, of req.queryParameters.
+      var token = req.queryParameters['token'] as String?;
       if (token != null && token.isNotEmpty) return token;
     }
 

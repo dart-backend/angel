@@ -458,9 +458,10 @@ class AngelWebSocket {
         req.cookies.any((c) => c.name == 'token' && c.value == jwt);
     var untrusted = ofCookie && allowedOrigins.isEmpty;
     if (untrusted) {
-      // Of the query, which getJwt reads after the cookie, if allowed.
+      // Of the query, which getJwt reads after the cookie, if allowed: a
+      // query that cannot be decoded is a 400, of req.queryParameters.
       var query = auth.allowTokenInQuery
-          ? req.uri?.queryParameters['token']
+          ? req.queryParameters['token'] as String?
           : null;
       if (query == null || query.isEmpty) {
         auth.ignoreRequestJwt(req);

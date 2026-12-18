@@ -6,6 +6,10 @@
 
 * **SDK:** Requires Dart 3.14 or later, where it required 3.13
 
+### Fixes in 10.2.0
+
+* **Malformed queries:** A request whose query string cannot be decoded, as of a percent-encoding that is not UTF-8, is refused with a 400: of the endpoints that read the query, with `invalid_request`, and of a route that `requireToken` guards, with the framework's 400, where the `FormatException` of `Uri.queryParameters` was a 500 under `angel3_framework` 10.5.0
+
 ## 10.1.0
 
 ### New in 10.1.0

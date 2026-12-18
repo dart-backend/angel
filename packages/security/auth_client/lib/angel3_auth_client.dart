@@ -422,7 +422,15 @@ class OAuth2Strategy<User> implements AuthStrategy<User> {
     RequestContext req, {
     bool callback = false,
   }) async {
-    var parameters = {...?req.uri?.queryParameters};
+    Map<String, String> parameters;
+    try {
+      parameters = {...?req.uri?.queryParameters};
+    } on FormatException catch (e) {
+      // As the framework answers a query it cannot decode.
+      throw AngelHttpException.badRequest(
+        message: 'The query string cannot be decoded: ${e.message}',
+      );
+    }
     if (req.method == 'POST') {
       try {
         await req.parseBody();

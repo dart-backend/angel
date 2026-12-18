@@ -326,9 +326,9 @@ abstract class ResponseContext<RawResponse>
   /// `AngelHttp` answers one with nothing sent with a `500`, and aborts one
   /// partly sent, and `AngelHttp2` resets the stream (see
   /// `Driver.endFailedDetachedResponse`). An uncaught error in the request's
-  /// zone once the handlers have run, as of what the handler left running, a
-  /// WebSocket's actions, is only logged: the request stays open, and the
-  /// response as it is.
+  /// zone, of what the handler left running, as a WebSocket's actions, is
+  /// only logged, even before the handlers have finished: the request stays
+  /// open, and the response as it is.
   FutureOr<RawResponse> detach();
 
   /// Whether [detach] has been called, after which the framework closes

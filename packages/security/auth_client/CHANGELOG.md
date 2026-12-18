@@ -6,6 +6,10 @@
 
 * **SDK:** Requires Dart 3.14 or later, where it required 3.13
 
+### Fixes in 10.1.0
+
+* **Callbacks:** A request of a login or a callback whose query string cannot be decoded, as of a percent-encoding that is not UTF-8, is a 400, where the `FormatException` of `Uri.queryParameters` was a 500 under `angel3_framework` 10.5.0
+
 ## 10.0.1
 
 ### Fixes in 10.0.1

@@ -10,7 +10,14 @@ import 'default_headers.dart';
 import 'http2_request_context.dart';
 
 class Http2ResponseContext extends ResponseContext<ServerTransportStream> {
+  /// The stream of the response: the one it was made with, but that it notes
+  /// when it is ended, by `outgoingMessages.close()` or a message of
+  /// `endStream`, whichever way it is reached, so that a driver lets a
+  /// detached response that its handler ended, then failed, finish sending.
   final ServerTransportStream stream;
+
+  /// The stream the response was made with, under [stream].
+  final ServerTransportStream _raw;
 
   @override
   ServerTransportStream get rawResponse => stream;
@@ -36,10 +43,11 @@ class Http2ResponseContext extends ResponseContext<ServerTransportStream> {
 
   Http2ResponseContext(
     Angel? app,
-    this.stream,
+    ServerTransportStream stream,
     this._req, {
     @internal this.defaultHeaders,
-  }) {
+  }) : _raw = stream,
+       stream = _EndNotingStream(stream) {
     this.app = app;
     _targetUri = _req?.uri;
   }
@@ -54,24 +62,20 @@ class Http2ResponseContext extends ResponseContext<ServerTransportStream> {
   /// Returns a [List] of all resources that have [push]ed to the client.
   List<Http2ResponseContext> get pushes => List.unmodifiable(_pushes);
 
-  /// The stream that [detach] gives.
-  _DetachedStream? _detached;
-
-  /// [stream], to which the handler writes the response itself. It notes
-  /// when the handler ends it, as by `outgoingMessages.close()` or a message
-  /// of `endStream`, so that a driver lets a stream ended by a handler that
-  /// then fails finish sending.
+  /// [stream], to which the handler writes the response itself. Ending it,
+  /// through this, [stream] or [rawResponse], which are the same, lets a
+  /// driver finish sending it if the handler then fails.
   @override
   ServerTransportStream detach() {
     _isDetached = true;
-    return _detached ??= _DetachedStream(stream);
+    return stream;
   }
 
-  /// The streams that the handler of a detached response ended.
-  static final Expando<bool> _ended = Expando('ended by its handler');
+  /// The streams that were ended through the [stream] of their response.
+  static final Expando<bool> _ended = Expando('ended');
 
-  /// Whether the handler of a detached response ended [stream], through
-  /// the stream [detach] gave.
+  /// Whether [stream], as the driver made it, was ended through the [stream]
+  /// of its response, as by the handler of a detached response.
   @internal
   static bool endedByHandler(ServerTransportStream stream) =>
       _ended[stream] ?? false;
@@ -153,7 +157,7 @@ class Http2ResponseContext extends ResponseContext<ServerTransportStream> {
     }
 
     stream.sendHeaders(headers);
-    _sentHeaders[stream] = true;
+    _sentHeaders[_raw] = true;
     return _streamInitialized = true;
   }
 
@@ -365,9 +369,9 @@ class _StreamDataSink implements Sink<List<int>> {
   void close() {}
 }
 
-/// A stream of [Http2ResponseContext.detach]: [_stream] itself, but that
-/// it notes when its handler ends it.
-class _DetachedStream extends ServerTransportStream {
+/// The [Http2ResponseContext.stream] of [_stream]: [_stream] itself, but
+/// that it notes when it is ended.
+class _EndNotingStream extends ServerTransportStream {
   final ServerTransportStream _stream;
 
   @override
@@ -376,7 +380,7 @@ class _DetachedStream extends ServerTransportStream {
     () => Http2ResponseContext._ended[_stream] = true,
   );
 
-  _DetachedStream(this._stream);
+  _EndNotingStream(this._stream);
 
   @override
   int get id => _stream.id;

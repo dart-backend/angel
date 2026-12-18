@@ -393,10 +393,65 @@ void main() {
       expect(
         logged,
         contains(
-          allOf(contains('detached, once its handlers'), contains('stray')),
+          allOf(contains('detached, of what its handler'), contains('stray')),
         ),
       );
     });
+
+    for (var (name, start) in [
+      (
+        'just after it returns',
+        (void Function() fail) => scheduleMicrotask(fail),
+      ),
+      (
+        'while it still runs',
+        (void Function() fail) => Timer(Duration.zero, fail),
+      ),
+    ]) {
+      test('an error left by a handler that detached, $name, is logged, and '
+          'closes neither the request nor the response', () async {
+        var events = <String>[];
+        var stray = Completer<void>();
+        app.get('/ws', (req, res) async {
+          req.shutdownHooks.add(() => events.add('closed'));
+          var io = (res as HttpResponseContext).detach();
+          io.write('a,');
+          await io.flush();
+          // As a WebSocket server's handling of the client, started in a
+          // microtask, that fails.
+          start(() {
+            stray.complete();
+            throw StateError('A stray error.');
+          });
+          if (name == 'while it still runs') {
+            await Future<void>.delayed(const Duration(milliseconds: 50));
+          }
+          Timer(const Duration(milliseconds: 100), () async {
+            io.write('b');
+            events.add('written');
+            await io.close();
+            await req.close();
+          });
+          return false;
+        });
+        var rs = await get('/ws');
+        expect(
+          await rs
+              .transform(utf8.decoder)
+              .join()
+              .timeout(const Duration(seconds: 3)),
+          'a,b',
+        );
+        await stray.future;
+        expect(events, ['written', 'closed']);
+        expect(
+          logged,
+          contains(
+            allOf(contains('detached, of what its handler'), contains('stray')),
+          ),
+        );
+      });
+    }
 
     test('an error left by a handler that did not detach is handled as '
         'before', () async {
@@ -424,6 +479,21 @@ void main() {
       });
       var rs = await get('/fails').timeout(const Duration(seconds: 3));
       expect(rs.statusCode, 500);
+    });
+
+    test('a handler that fails later once it detached still has its '
+        'response ended, and its request closed', () async {
+      var closed = Completer<void>();
+      app.get('/later', (req, res) async {
+        req.shutdownHooks.add(closed.complete);
+        (res as HttpResponseContext).detach();
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        throw StateError('Failed later.');
+      });
+      var rs = await get('/later').timeout(const Duration(seconds: 3));
+      expect(rs.statusCode, 500);
+      await closed.future.timeout(const Duration(seconds: 3));
+      expect(logged, isNot(contains(contains('detached, of what'))));
     });
   });
 }

@@ -135,6 +135,46 @@ void main() {
       expect(await get('/adding'), ('200', _body.length, null));
     });
 
+    test('finishes sending, once the handler ended it through '
+        'rawResponse', () async {
+      app.get('/raw', (req, res) {
+        var r = res as Http2ResponseContext;
+        r.detach();
+        r.rawResponse
+          ..sendHeaders([Header.ascii(':status', '200')])
+          ..sendData(_body, endStream: true);
+        throw StateError('Failed after ending.');
+      });
+      expect(await get('/raw'), ('200', _body.length, null));
+    });
+
+    test('finishes sending, once the handler closed it through '
+        'stream', () async {
+      app.get('/stream', (req, res) {
+        var r = res as Http2ResponseContext;
+        r.detach();
+        r.stream
+          ..sendHeaders([Header.ascii(':status', '200')])
+          ..sendData(_body);
+        unawaited(r.stream.outgoingMessages.close());
+        throw StateError('Failed after closing.');
+      });
+      expect(await get('/stream'), ('200', _body.length, null));
+    });
+
+    test('finishes sending, once the handler ended it through the stream '
+        'it took before detaching', () async {
+      app.get('/before', (req, res) {
+        var stream = (res as Http2ResponseContext).rawResponse;
+        res.detach();
+        stream
+          ..sendHeaders([Header.ascii(':status', '200')])
+          ..sendData(_body, endStream: true);
+        throw StateError('Failed after ending.');
+      });
+      expect(await get('/before'), ('200', _body.length, null));
+    });
+
     test('is reset, if the handler did not end it', () async {
       app.get('/open', (req, res) {
         detach(res)
@@ -149,7 +189,7 @@ void main() {
     });
   });
 
-  test('detach gives one stream, of the response\'s', () async {
+  test('detach gives the response\'s stream', () async {
     late ServerTransportStream first, second;
     late ServerTransportStream raw;
     app.get('/same', (req, res) {
@@ -161,6 +201,6 @@ void main() {
     });
     expect((await get('/same')).$1, '204');
     expect(second, same(first));
-    expect(first.id, raw.id);
+    expect(first, same(raw));
   });
 }

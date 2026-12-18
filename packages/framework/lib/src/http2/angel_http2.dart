@@ -285,7 +285,7 @@ class AngelHttp2
   }
 
   /// Resets the stream, as no response can be known to be valid on it, but
-  /// one the handler ended, through the stream that `detach` gave, which is
+  /// one the handler ended, through the stream of its response, which is
   /// left to finish sending: a reset would drop the data still queued, as
   /// under flow control.
   @override

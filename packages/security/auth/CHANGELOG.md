@@ -20,6 +20,7 @@
 
 ### Fixes in 10.3.0
 
+* **Query tokens:** With `allowTokenInQuery`, a request whose query string cannot be decoded, as of a percent-encoding that is not UTF-8, is a 400, of `RequestContext.queryParameters`, where `getJwt` read it of `Uri.queryParameters`, whose `FormatException` `angel3_framework` 10.5.0 answers with a 500
 * **`requireAuthentication`:** Called with `throwError: false`, it returns `false` only for a request of no JWT or of one that is not valid, a 401; another error of the user's resolution, as a 503 of a deserializer whose database is down, is thrown
 * **`logout`:** It tells `onLogout` of the user of the request's JWT, where it told it only if a handler before it had read the user, as `requireAuthentication`; a request of no JWT, or of one that is not valid, is logged out of no one. The README says that without a `successRedirect` it goes on to the handlers after it
 * **Basic credentials:** An empty password is a 401 with a Basic challenge, as one that is not valid, where it was a 400, and a password may hold line breaks (RFC 7617)

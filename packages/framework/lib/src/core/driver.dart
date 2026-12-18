@@ -540,65 +540,75 @@ abstract class Driver<
             if (!done.isCompleted) done.complete();
           }
 
+          // Answers the request after a failure: of the handlers, or of what
+          // they left running in the zone of a response not detached.
+          void failed(Object error, StackTrace stackTrace) {
+            var trace = Trace.from(stackTrace).terse;
+            // TODO: To be revisited
+            Future(() {
+                  AngelHttpException e;
+
+                  // As without the zone, of a FormatException too.
+                  if (error is AngelHttpException) {
+                    e = error;
+                  } else {
+                    e = _unexpected(error, stackTrace);
+                  }
+
+                  app.logger.severe(e.message, error, trace);
+
+                  return handleAngelHttpException(
+                    e,
+                    trace,
+                    req,
+                    res,
+                    request,
+                    response,
+                  );
+                })
+                .catchError((e, StackTrace st) {
+                  var trace = Trace.from(st).terse;
+                  closeResponse(response);
+                  // Ideally, we won't be in a position where an absolutely fatal error occurs,
+                  // but if so, we'll need to log it.
+                  app.logger.severe(
+                    'Fatal error occurred when processing $uri.',
+                    e,
+                    trace,
+                  );
+                })
+                .whenComplete(finish);
+          }
+
+          // Outside the request's zone, so that a failure to answer it is
+          // not taken for one of its own.
+          var outer = Zone.current;
+
           var zoneSpec = ZoneSpecification(
             print: (self, parent, zone, line) {
               app.logger.info(line);
             },
             handleUncaughtError: (self, parent, zone, error, stackTrace) {
-              var trace = Trace.from(stackTrace).terse;
-
               // Of what a handler that detached the response left running in
-              // the zone, as a WebSocket, once the request was handled: the
-              // handler did not fail, and owns the response and the request
-              // still, so they are neither ended nor closed.
-              if (done.isCompleted && res.isDetached) {
+              // the zone, as a WebSocket: the handlers' own failures reach
+              // `failed` through their future, so this one is not theirs.
+              // The handler owns the response and the request still, so they
+              // are neither ended nor closed, though it may still be
+              // running, or have just returned, its work started.
+              if (res.isDetached) {
                 app.logger.severe(
                   'Uncaught error in the zone of a request whose response was '
-                  'detached, once its handlers had run',
+                  'detached, of what its handler left running',
                   error,
-                  trace,
+                  Trace.from(stackTrace).terse,
                 );
                 return;
               }
-
-              // TODO: To be revisited
-              Future(() {
-                    AngelHttpException e;
-
-                    // As without the zone, of a FormatException too.
-                    if (error is AngelHttpException) {
-                      e = error;
-                    } else {
-                      e = _unexpected(error, stackTrace);
-                    }
-
-                    app.logger.severe(e.message, error, trace);
-
-                    return handleAngelHttpException(
-                      e,
-                      trace,
-                      req,
-                      res,
-                      request,
-                      response,
-                    );
-                  })
-                  .catchError((e, StackTrace st) {
-                    var trace = Trace.from(st).terse;
-                    closeResponse(response);
-                    // Ideally, we won't be in a position where an absolutely fatal error occurs,
-                    // but if so, we'll need to log it.
-                    app.logger.severe(
-                      'Fatal error occurred when processing $uri.',
-                      e,
-                      trace,
-                    );
-                  })
-                  .whenComplete(finish);
+              failed(error, stackTrace);
             },
           );
 
-          var zone = Zone.current.fork(specification: zoneSpec);
+          var zone = outer.fork(specification: zoneSpec);
           req.container?.registerSingleton<Zone>(zone);
           req.container?.registerSingleton<ZoneSpecification>(zoneSpec);
 
@@ -606,11 +616,17 @@ abstract class Driver<
           // so use a try/catch, and recover when need be.
 
           try {
-            // On failure the error goes to handleUncaughtError, which
-            // finishes once the error response has been sent.
-            zone.run(() => handle().then((_) => finish()));
+            // On failure, `failed` finishes once the error response has
+            // been sent.
+            zone.run(
+              () => handle().then(
+                (_) => finish(),
+                onError: (Object e, StackTrace st) =>
+                    outer.run(() => failed(e, st)),
+              ),
+            );
           } catch (e, st) {
-            zone.handleUncaughtError(e, st);
+            failed(e, st);
           }
           return done.future;
         }

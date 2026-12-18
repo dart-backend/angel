@@ -152,6 +152,12 @@ void main() {
     expect(errors, ['invalid_state', 'invalid_state', 'invalid_state']);
   });
 
+  test('a callback whose query cannot be decoded is a 400', () async {
+    // Not UTF-8.
+    var got = await get('/auth/callback?code=c&state=%ff');
+    expect(got.status, 400);
+  });
+
   group('the logins of a browser', () {
     /// The cookies of a browser, by name: each sent only to the paths of
     /// its own (RFC 6265 §5.1.4), and replaced or removed as the responses
