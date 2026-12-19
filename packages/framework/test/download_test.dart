@@ -208,6 +208,67 @@ void main() {
       await again.close(force: true);
     });
 
+    test('of a failure once the startup hooks ran, closes the server, '
+        'stops the start, and rethrows', () async {
+      var events = <String>[];
+      var app = _UnservableApp()
+        ..startupHooks.add((app) => events.add('startup'))
+        ..shutdownHooks.add((app) => events.add('shutdown'));
+      var http = AngelHttp(app);
+      var probe = await ServerSocket.bind('127.0.0.1', 0);
+      var port = probe.port;
+      await probe.close();
+
+      await expectLater(
+        http.startServer('127.0.0.1', port),
+        throwsA(
+          isA<StateError>().having((e) => e.message, 'message', 'unservable'),
+        ),
+      );
+      expect(http.server, isNull);
+      expect(events, ['startup', 'shutdown']);
+
+      // The port was released, so it can be bound again.
+      var again = await HttpServer.bind('127.0.0.1', port);
+      await again.close(force: true);
+
+      // The app is closed: it cannot be started again, and a close does
+      // nothing more.
+      await expectLater(app.runStartupHooks(), throwsA(isA<StateError>()));
+      await http.close();
+      expect(events, ['startup', 'shutdown']);
+    });
+
+    test('of a server listened to already, closes it, stops the start, and '
+        'rethrows', () async {
+      var events = <String>[];
+      var app = Angel()
+        ..startupHooks.add((app) => events.add('startup'))
+        ..shutdownHooks.add((app) => events.add('shutdown'));
+      var taken = await HttpServer.bind('127.0.0.1', 0);
+      var port = taken.port;
+      taken.listen((_) {});
+      var http = AngelHttp.custom(app, (_, _) async => taken);
+
+      await expectLater(
+        http.startServer(),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            contains('already listened to'),
+          ),
+        ),
+      );
+      expect(http.server, isNull);
+      expect(events, ['startup', 'shutdown']);
+
+      var again = await HttpServer.bind('127.0.0.1', port);
+      await again.close(force: true);
+      await http.close();
+      expect(events, ['startup', 'shutdown']);
+    });
+
     group('of a driver closed while it starts', () {
       Future<int> freePort() async {
         var probe = await ServerSocket.bind('127.0.0.1', 0);
@@ -482,4 +543,11 @@ class _ClosedService extends Service {
 
   @override
   void close() => closed = true;
+}
+
+/// An app whose routes cannot be flattened for production.
+class _UnservableApp extends Angel {
+  @override
+  void optimizeForProduction({bool force = false}) =>
+      throw StateError('unservable');
 }

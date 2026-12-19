@@ -232,8 +232,9 @@ class AngelHttp
   }
 
   /// `dart:io` refuses a status code once the headers are sent, and an error
-  /// once the response is closed or its socket detached: each says what the
-  /// handler did with the response.
+  /// once the response is closed or its socket detached, or while a stream is
+  /// added to it or it is flushed: each says what the handler did with the
+  /// response.
   ///
   /// The `500` is a response of its own: what the handler set of the one it
   /// did not send, its headers, as a `content-length` or a
@@ -289,8 +290,19 @@ class AngelHttp
     try {
       response.addError(abortErrorOf(error));
       await response.done.then((_) {}, onError: (_) {});
+    } on StateError {
+      // Closed, its socket taken, or still busy with an `addStream` or a
+      // `flush` of the handler's: a close does nothing to the first two, and
+      // is refused by the last.
+      try {
+        response.close().ignore();
+      } on StateError {
+        // Nothing would end it, and no error can be added to it, so its
+        // connection is closed, which cancels the stream.
+        response.deadline = Duration.zero;
+      }
     } catch (_) {
-      // Closed, or its socket taken.
+      // Already ended.
     }
   }
 

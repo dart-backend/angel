@@ -6,6 +6,10 @@
 
 * **SDK:** Requires Dart 3.14 or later, where it required 3.13
 
+### Fixes in 10.1.0
+
+* **IDs:** `read`, `modify`, `update` and `remove` of an ID that is not an integer fail with a 400 `AngelHttpException`, where they failed with a plain `FormatException`, which `angel3_framework` 10.5.0 answers with a `500`. It is still a `FormatException` too
+
 ## 10.0.0
 
 ### Breaking changes in 10.0.0

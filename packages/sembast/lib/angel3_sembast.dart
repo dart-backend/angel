@@ -88,6 +88,11 @@ class SembastService extends Service<String, Map<String, dynamic>> {
   Map<String, dynamic> _withoutId(Map<String, dynamic> data) =>
       Map<String, dynamic>.from(data)..remove('id');
 
+  /// The record of [id], which is its `int` key: one that is not an integer
+  /// is a bad request, a 400.
+  RecordRef<int, Map<String, dynamic>> _recordOf(String id) =>
+      store.record(Service.parseId<int>(id));
+
   @override
   Future<Map<String, dynamic>> findOne([
     Map<String, dynamic>? params,
@@ -117,7 +122,7 @@ class SembastService extends Service<String, Map<String, dynamic>> {
     String id, [
     Map<String, dynamic>? params,
   ]) async {
-    var record = await store.record(int.parse(id)).getSnapshot(database);
+    var record = await _recordOf(id).getSnapshot(database);
 
     if (record == null) {
       throw AngelHttpException.notFound(message: 'No record found for ID $id');
@@ -146,7 +151,7 @@ class SembastService extends Service<String, Map<String, dynamic>> {
     Map<String, dynamic>? params,
   ]) async {
     return await database.transaction((txn) async {
-      var record = store.record(int.parse(id));
+      var record = _recordOf(id);
       if (!await record.exists(txn)) {
         throw AngelHttpException.notFound(
           message: 'No record found for ID $id',
@@ -164,7 +169,7 @@ class SembastService extends Service<String, Map<String, dynamic>> {
     Map<String, dynamic>? params,
   ]) async {
     return await database.transaction((txn) async {
-      var record = store.record(int.parse(id));
+      var record = _recordOf(id);
       if (!await record.exists(txn)) {
         throw AngelHttpException.notFound(
           message: 'No record found for ID $id',
@@ -195,7 +200,7 @@ class SembastService extends Service<String, Map<String, dynamic>> {
     }
 
     return database.transaction((txn) async {
-      var record = store.record(int.parse(id));
+      var record = _recordOf(id);
       var snapshot = await record.getSnapshot(txn);
 
       if (snapshot == null) {

@@ -1020,6 +1020,110 @@ void main() {
       expect(pool.closes, 1);
     });
 
+    for (var way in ['stop', 'close']) {
+      test('is left to a stop in progress by a $way, which waits for '
+          'it', () async {
+        var stopped = Completer<void>();
+        api.shutdownHooks.add((_) => stopped.future);
+        await api.runStartupHooks();
+        var first = api.stop();
+        await Future<void>.delayed(Duration.zero);
+
+        var done = false;
+        var second = (way == 'stop' ? api.stop() : api.close()).then(
+          (_) => done = true,
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        expect(done, isFalse);
+        // Not closed under the hook that still runs.
+        expect(pool.closes, 0);
+
+        stopped.complete();
+        await second;
+        expect(pool.closed, isTrue);
+        await first;
+        expect(hooks, ['started', 'stopped']);
+        expect(pool.closes, 1);
+      });
+
+      test('can be told to $way by its own shutdown hook', () async {
+        api.shutdownHooks.add(
+          (app) => way == 'stop' ? app.stop() : app.close(),
+        );
+        // By a hook of another app that the hook stops, too.
+        other.shutdownHooks.add(
+          (_) => way == 'stop' ? api.stop() : api.close(),
+        );
+        api.shutdownHooks.add((_) => other.stop());
+        await api.runStartupHooks();
+        await api.stop().timeout(const Duration(seconds: 3));
+        expect(hooks, ['started', 'stopped']);
+        expect(pool.closes, 1);
+      });
+
+      test('told to $way while its startup hooks run fails to start, once '
+          'they are done', () async {
+        var release = Completer<void>();
+        api.startupHooks.add((_) => release.future);
+        var driver = AngelHttp(api);
+        var failed = expectLater(driver.startServer(), throwsStateError);
+        while (hooks.isEmpty) {
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+        }
+        await (way == 'stop' ? api.stop() : api.close());
+        expect(pool.closed, isTrue);
+        release.complete();
+        await failed;
+        expect(driver.server, isNull);
+        await driver.close();
+        expect(pool.closes, 1);
+      });
+    }
+
+    test('whose stop fails does not fail another stop, that waits for '
+        'it', () async {
+      api.shutdownHooks.add((_) async {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        throw StateError('A hook failed.');
+      });
+      await api.runStartupHooks();
+      var first = expectLater(api.stop(), throwsStateError);
+      await api.stop();
+      await first;
+      expect(pool.closes, 1);
+    });
+
+    test('is waited for, of a stop in progress, for at most the time limit '
+        'of the hooks', () async {
+      var stopped = Completer<void>();
+      api.shutdownHooks.add((_) => stopped.future);
+      await api.runStartupHooks();
+      var first = api.stop();
+      var timedOut = false;
+      await api.stop(
+        hooksTimeout: const Duration(milliseconds: 20),
+        onHooksTimeout: () => timedOut = true,
+      );
+      expect(timedOut, isTrue);
+      stopped.complete();
+      await first;
+      expect(pool.closes, 1);
+    });
+
+    test('served by a driver is stopped once, though a driver of it that '
+        'never started closes meanwhile', () async {
+      api.shutdownHooks.add(
+        (_) => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      var driver = AngelHttp(api);
+      await driver.startServer();
+      var closing = driver.close();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await Future.wait([closing, AngelHttp(api).close()]);
+      expect(hooks, ['started', 'stopped']);
+      expect(pool.closes, 1);
+    });
+
     test('closed fails to start, and so does an app it is mounted '
         'on', () async {
       await api.close();

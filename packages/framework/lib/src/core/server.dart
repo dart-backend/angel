@@ -318,6 +318,8 @@ class Angel extends Routable {
   /// An app that a stop or a [close] is closing, or has closed, is not
   /// started again: the start fails with a [StateError], as its services and
   /// hooks are, or are about to be, gone. Make a new app to serve it again.
+  /// So does the start of an app closed while its startup hooks run, once
+  /// they are done: what they opened since is not closed.
   Future<AppStart> runStartupHooks() async {
     var start = _AppStart(this);
     var started = Set<Angel>.identity();
@@ -327,7 +329,11 @@ class Angel extends Routable {
           for (var app in _withMounted)
             if (started.add(app)) app,
         ];
-        if (fresh.isEmpty) return start;
+        if (fresh.isEmpty) {
+          // Closed while the hooks ran, as by a stop of it.
+          if (started.any((app) => app._closing)) throw _closedError();
+          return start;
+        }
         await Future.wait([for (var app in fresh) app._start(start)]);
       }
     } catch (_) {
@@ -354,6 +360,32 @@ class Angel extends Routable {
   /// does not start again.
   bool _closing = false;
 
+  static StateError _closedError() => StateError(
+    'The app is being closed, or was closed, and cannot be started again: '
+    'make a new app to serve it again',
+  );
+
+  /// The [stop] that runs the shutdown hooks of this app, or closes it, while
+  /// it does: it completes once the stop is done, and never fails.
+  Future<void>? _stopping;
+
+  /// The zone value of the apps of the stops whose shutdown hooks, or closes
+  /// of services, run in the zone: a stop made by one of those cannot wait
+  /// for them, as they wait for it.
+  static final Object _stoppingZoneKey = Object();
+
+  /// Completes once the stops in progress of this app and those mounted on
+  /// it are done, but those that the caller is part of.
+  Future<void> _othersStopped() {
+    var own = Zone.current[_stoppingZoneKey] as Set<Angel>? ?? const {};
+    var others = Set<Future<void>>.identity();
+    for (var app in _withMounted) {
+      if (own.contains(app)) continue;
+      if (app._stopping case var stopping?) others.add(stopping);
+    }
+    return Future.wait(others);
+  }
+
   /// Ends [start] in this app, as [runStartupHooks] does of one that failed.
   void _undoStart(_AppStart start) {
     _startsIn.remove(start);
@@ -375,12 +407,7 @@ class Angel extends Routable {
     // A future, not a throw, so that the other apps of the start are started,
     // and undone, as for a hook that fails.
     if (_closing) {
-      return Future.error(
-        StateError(
-          'The app is being closed, or was closed, and cannot be started '
-          'again: make a new app to serve it again',
-        ),
-      );
+      return Future.error(_closedError());
     }
     _startsIn.add(start);
     start._apps.add(this);
@@ -429,7 +456,8 @@ class Angel extends Routable {
   /// The apps that a stop, or a [close], of this app that ends [start] (see
   /// [_startToEnd]) closes: of this app and the apps mounted on it, at any
   /// depth, each once, those left in no start, as those it was the last of,
-  /// and those never started.
+  /// and those never started. Those that a stop in progress closes are left
+  /// to it.
   ///
   /// An app mounted on one left in a start, at any depth, is left open, as
   /// that app still serves it, though it is in no start, as one mounted after
@@ -461,7 +489,8 @@ class Angel extends Routable {
     walk(this, false);
     var last = [
       for (var app in reached)
-        if (!served.contains(app) && !startedOn(app)) app,
+        if (!served.contains(app) && !startedOn(app) && app._stopping == null)
+          app,
     ];
     if (end) {
       if (ending != null) {
@@ -623,9 +652,16 @@ class Angel extends Routable {
   /// not closed, and it is closed once it is in none. Nor are the apps
   /// mounted on it, at any depth, as it still serves them, though they were
   /// mounted after its starts began.
+  ///
+  /// An app that a [stop] in progress closes is left to it, and waited for,
+  /// as there.
   @override
-  Future<void> close() =>
-      _closeAll(_lastStops(_latestStart, end: true), _CloseRun());
+  Future<void> close() async {
+    var closing = _lastStops(_latestStart, end: true);
+    var others = _othersStopped();
+    await _closeAll(closing, _CloseRun());
+    await others;
+  }
 
   /// Stops this app as a driver does once it has drained: ends [start] (see
   /// [runStartupHooks]) in each app it is in, runs the [shutdownHooks] of
@@ -644,7 +680,11 @@ class Angel extends Routable {
   ///
   /// Which apps it stops is settled as it is called, so that stops at once,
   /// as of two drivers of an app closed together, stop it once, with its
-  /// hooks. With [onError], each failed hook is given to it; without, the
+  /// hooks. An app that another stop is stopping already is left to it: this
+  /// one waits until that one is done, as part of the hooks, whose failure
+  /// that one alone reports. A stop, or a [close], made by a shutdown hook, or
+  /// by the close of a service, does not wait for the stop it is part of,
+  /// which would wait for it. With [onError], each failed hook is given to it; without, the
   /// first error is rethrown once the apps are closed, and an error of
   /// closing them then is logged. The hooks are waited for for at most
   /// [hooksTimeout], if given, after which [onHooksTimeout] is called and the
@@ -663,7 +703,38 @@ class Angel extends Routable {
   }) async {
     // Settled at once, before any await.
     var stopping = _lastStops(start, end: true);
+    var others = _othersStopped();
+    var done = Completer<void>();
+    for (var app in stopping) {
+      app._stopping = done.future;
+    }
+    var outer = Zone.current[_stoppingZoneKey] as Set<Angel>? ?? const {};
+    try {
+      await runZoned(
+        () => _stop(stopping, others, onError, hooksTimeout, onHooksTimeout),
+        zoneValues: {
+          _stoppingZoneKey: Set<Angel>.identity()
+            ..addAll(outer)
+            ..addAll(stopping),
+        },
+      );
+    } finally {
+      for (var app in stopping) {
+        app._stopping = null;
+      }
+      done.complete();
+    }
+  }
 
+  /// Runs the [shutdownHooks] of [stopping], and waits for [others], then
+  /// closes [stopping], as [stop] does.
+  Future<void> _stop(
+    List<Angel> stopping,
+    Future<void> others,
+    void Function(Object error, StackTrace stackTrace)? onError,
+    Duration? hooksTimeout,
+    void Function()? onHooksTimeout,
+  ) async {
     Object? hookError;
     StackTrace? hookTrace;
     // Once the hooks are no longer waited for, a failure is logged, not
@@ -678,6 +749,7 @@ class Angel extends Routable {
     }
 
     Future<void> hooks = Future.wait([
+      others,
       for (var app in stopping)
         for (var hook in List.of(app.shutdownHooks))
           app

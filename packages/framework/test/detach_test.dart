@@ -306,6 +306,69 @@ void main() {
       );
     });
 
+    for (var busy in ['a stream is added to it', 'it is flushed']) {
+      test('is aborted, while $busy', () async {
+        var cancelled = Completer<void>();
+        var source = StreamController<List<int>>(onCancel: cancelled.complete);
+        app.get('/busy', (req, res) async {
+          var io = (res as HttpResponseContext).detach()..bufferOutput = false;
+          if (busy == 'it is flushed') {
+            io.write('part');
+            unawaited(io.flush());
+          } else {
+            unawaited(io.addStream(source.stream));
+            source.add(utf8.encode('part'));
+            // Until it is sent.
+            await Future<void>.delayed(const Duration(milliseconds: 30));
+          }
+          throw StateError('Failed while sending.');
+        });
+        var rs = await get('/busy').timeout(const Duration(seconds: 3));
+        expect(rs.statusCode, 200);
+        await expectLater(
+          rs.transform(utf8.decoder).join().timeout(const Duration(seconds: 3)),
+          throwsA(isA<HttpException>()),
+        );
+        if (busy != 'it is flushed') {
+          await cancelled.future.timeout(const Duration(seconds: 3));
+        }
+      });
+    }
+
+    test('is left to finish sending, once its close is called, though it is '
+        'long, and the client slow', () async {
+      app.get('/long', (req, res) {
+        var io = (res as HttpResponseContext).detach();
+        io.add(List.filled(5000000, 65));
+        unawaited(io.close());
+        throw StateError('Failed while closing.');
+      });
+      var rs = await get('/long').timeout(const Duration(seconds: 3));
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      var length = 0;
+      await rs
+          .forEach((chunk) => length += chunk.length)
+          .timeout(const Duration(seconds: 5));
+      expect(length, 5000000);
+    });
+
+    test('is left as it is, once a WebSocket took its socket', () async {
+      app.get('/ws', (req, res) async {
+        (res as HttpResponseContext).detach();
+        var ws = await WebSocketTransformer.upgrade(
+          (req as HttpRequestContext).rawRequest!,
+        );
+        Timer(const Duration(milliseconds: 100), () async {
+          ws.add('hello');
+          await ws.close();
+        });
+        throw StateError('Failed after upgrading.');
+      });
+      var server = await driver.startServer();
+      var ws = await WebSocket.connect('ws://127.0.0.1:${server.port}/ws');
+      expect(await ws.toList().timeout(const Duration(seconds: 3)), ['hello']);
+    });
+
     test('is left as it is, once closed', () async {
       app.get('/closed', (req, res) async {
         var io = (res as HttpResponseContext).detach();

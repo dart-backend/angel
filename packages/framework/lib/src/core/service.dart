@@ -207,6 +207,12 @@ class Service<Id, Data> extends Routable {
   /// using two converter functions.
   ///
   /// Handy utility for handling data in a type-safe manner.
+  ///
+  /// Without [readData], a request's body is read as this service reads it,
+  /// and given to [encoder]. A [FormatException] that it fails with then, as
+  /// a serializer's of a missing field, is of the client's body: it becomes
+  /// a 400 [AngelHttpException], which is a [FormatException] too. One of a
+  /// record of this service, or of [decoder], is not, and is left as it is.
   Service<Id, U> map<U>(
     U Function(Data) encoder,
     Data Function(U) decoder, {
@@ -214,7 +220,7 @@ class Service<Id, Data> extends Routable {
   }) {
     readData ??= (req, res) async {
       var inner = await this.readData!(req, res)!;
-      return encoder(inner);
+      return readClientInput('request body', () => encoder(inner));
     };
 
     return AnonymousService<Id, U>(

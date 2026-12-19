@@ -189,6 +189,38 @@ void main() {
     });
   });
 
+  test('a buffered response that its handler detached runs no finalizers, and '
+      'is left to the handler', () async {
+    var finalized = 0;
+    app.responseFinalizers.add((req, res) {
+      finalized++;
+      throw StateError('A finalizer failed.');
+    });
+    late RequestContext request;
+    late ResponseContext response;
+    var closed = false;
+    app.get('/buffered', (req, res) {
+      request = req;
+      response = res;
+      req.session!['user'] = 'a';
+      req.shutdownHooks.add(() => closed = true);
+      res.useBuffer();
+      var stream = detach(res)..sendHeaders([Header.ascii(':status', '200')]);
+      // Once the handler has returned, and the driver is done with it.
+      Timer(
+        const Duration(milliseconds: 50),
+        () => stream.sendData(_body, endStream: true),
+      );
+      return false;
+    });
+    expect(await get('/buffered'), ('200', _body.length, null));
+    expect(finalized, 0);
+    expect(response.cookies, isEmpty);
+    expect(closed, isFalse);
+    await request.close();
+    expect(closed, isTrue);
+  });
+
   test('detach gives the response\'s stream', () async {
     late ServerTransportStream first, second;
     late ServerTransportStream raw;

@@ -76,6 +76,13 @@ abstract class Driver<
   /// Either way the app is not started, and [close] then ends none of its
   /// starts: only the apps in none are closed.
   ///
+  /// If serving fails once the startup hooks have run, as
+  /// `Angel.optimizeForProduction` does of routes it cannot flatten, or
+  /// listening to a server that something else listens to already, the
+  /// server is closed, the start is stopped, so that the shutdown hooks run
+  /// and the app is closed, and the error is rethrown. The app cannot be
+  /// started again then.
+  ///
   /// A driver that is closed does not start: this fails with a
   /// [StateError], before it binds, or, if [close] is called while it
   /// starts, once the server is bound, or the startup hooks have run, with
@@ -163,14 +170,34 @@ abstract class Driver<
       );
     }
 
-    app.optimizeForProduction();
-    // Served in a zone of its own: an error of a connection that escapes its
-    // request (as `dart:io` reports a response's abort) is logged, rather
-    // than reaching the root zone, where it would terminate the server.
-    _sub = runZonedGuarded(() => server.listen(_serve), (e, st) {
-      if (isAbortError(e)) return;
-      app.logger.severe('Uncaught error of a connection', e, st);
-    });
+    try {
+      app.optimizeForProduction();
+      // Served in a zone of its own: an error of a connection that escapes
+      // its request (as `dart:io` reports a response's abort) is logged,
+      // rather than reaching the root zone, where it would terminate the
+      // server. Not with runZonedGuarded, which would log an error that
+      // `listen` throws too, as if the server were serving.
+      var zone = Zone.current.fork(
+        specification: ZoneSpecification(
+          handleUncaughtError: (_, _, _, e, st) {
+            if (isAbortError(e)) return;
+            app.logger.severe('Uncaught error of a connection', e, st);
+          },
+        ),
+      );
+      _sub = zone.run(() => server.listen(_serve));
+    } catch (e, st) {
+      app.logger.severe('Failed to serve once started; closing', e, st);
+      this.server = null;
+      await _closeUnserved(server);
+      // The hooks ran, so the start is stopped, as close would have: its
+      // shutdown hooks run, and the app is closed. Nothing has awaited since
+      // the driver was found open, so close is not waiting to stop it.
+      var start = _appStart;
+      _appStart = null;
+      await _stopLeft(start);
+      rethrow;
+    }
     return server;
   }
 
@@ -186,8 +213,9 @@ abstract class Driver<
     );
   }
 
-  /// Stops [start], as [close] would have, had it not left the start: a
-  /// failure of it is logged, as no caller waits for it.
+  /// Stops [start], as [close] would have, had it not left the start, or of
+  /// a start that failed once its hooks ran: a failure of it is logged, as
+  /// the caller waits for the start's own error, or for none.
   Future<void> _stopLeft(AppStart? start) async {
     try {
       await app.stop(start: start);
