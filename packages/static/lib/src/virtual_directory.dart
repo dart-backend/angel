@@ -410,6 +410,9 @@ class VirtualDirectory {
     } on RangeHeaderParseException {
       // Such as an end before its start, which the parser refuses.
       throw _invalidRange();
+    } on FormatException {
+      // Such as a number too large for an int.
+      throw _invalidRange();
     }
     var items = _satisfiable(header, totalFileSize);
 

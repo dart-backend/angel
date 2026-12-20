@@ -13,7 +13,7 @@ Add the packages to your `pubspec.yaml`, and run `dart pub get`:
 ```yaml
 dependencies:
   angel3_auth: ^10.3.0
-  angel3_auth_saml2: ^10.0.0
+  angel3_auth_saml2: ^10.0.1
 ```
 
 ## How it works

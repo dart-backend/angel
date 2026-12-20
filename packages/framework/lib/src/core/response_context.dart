@@ -319,6 +319,8 @@ abstract class ResponseContext<RawResponse>
   /// use them. Call its `close` once done with it, to run them. If the
   /// handler fails after it detaches, the request is closed then.
   ///
+  /// A value that the handler returns is not sent either, but ignored.
+  ///
   /// Nothing more is sent on it: the [Angel.responseFinalizers] do not run,
   /// and the headers, status and [buffer], of a buffered response, are not
   /// written to it, as the handler writes to it itself. But if the handler

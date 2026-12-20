@@ -220,10 +220,11 @@ class AngelHttp
   @override
   Future closeResponse(HttpResponse response) => response.close();
 
-  /// The headers of a response before its handler runs, as of the first
-  /// one: the server's [HttpServer.defaultResponseHeaders], for a server not
-  /// of this driver, as the HTTP/1 one of an [AngelHttp2].
-  List<(String, List<String>)>? _defaultHeaders;
+  /// The headers of each response before its handler runs: the
+  /// [HttpServer.defaultResponseHeaders], at the time, of the server it is
+  /// of, which may not be this driver's, as the HTTP/1 one of an
+  /// [AngelHttp2].
+  final Expando<List<(String, List<String>)>> _defaultHeaders = Expando();
 
   /// Those of a response's framing and connection are left out: `dart:io`
   /// sets them for each, and refuses `transfer-encoding` over HTTP/1.0.
@@ -266,10 +267,7 @@ class AngelHttp
     }
     if (unsent) {
       try {
-        var defaults = switch (server) {
-          var server? => _headersOf(server.defaultResponseHeaders),
-          null => _defaultHeaders ?? const [],
-        };
+        var defaults = _defaultHeaders[response] ?? const [];
         response.cookies.clear();
         var headers = response.headers..clear();
         for (var (name, values) in defaults) {
@@ -332,7 +330,7 @@ class AngelHttp
     HttpResponse response, [
     HttpRequestContext? correspondingRequest,
   ]) {
-    _defaultHeaders ??= _headersOf(response.headers);
+    _defaultHeaders[response] = _headersOf(response.headers);
     var context = HttpResponseContext(response, app, correspondingRequest);
     context.serializer = (app.serializer ?? json.encode);
     context.encoders.addAll(app.encoders);

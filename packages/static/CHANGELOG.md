@@ -1,5 +1,11 @@
 # Change Log
 
+## 10.1.1
+
+### Fixes in 10.1.1
+
+* **Ranges:** A `Range` with a number too large for an integer is a `416`, as other invalid ranges are. With `angel3_framework` 10.5.0, it would otherwise be a `500`
+
 ## 10.1.0
 
 ### Changes in 10.1.0

@@ -4,6 +4,7 @@
 
 ### Fixes in 10.1.1
 
+* **Invalid hosts:** `embedShelf` answers a request whose `Host` header is malformed with a `400`. With `angel3_framework` 10.5.0, it would otherwise be a `500`
 * **Detached responses:** The request of a detached response stays open for the handler to close, as with the drivers of `angel3_framework` 10.5.0. It was closed while the handler could still be using it
 * **Failed detached responses:** If a handler fails after detaching its response, the client gets a `500`, with `angel3_framework` 10.5.0. It got a `200` with what the handler had written so far
 * **Hijacking:** A hijacked request is closed once its connection closes, or the hijack fails, so that its `shutdownHooks` run, and it no longer stays in memory

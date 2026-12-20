@@ -121,6 +121,21 @@ void main() {
       );
     });
 
+    test('a query that cannot be decoded is refused', () {
+      for (final query in [
+        'SAMLRequest=%FF',
+        'SAMLRequest=%zz',
+        'SAMLRequest=a&%FF=b',
+        'SAMLRequest=a&%zz=b',
+      ]) {
+        expect(
+          () => RedirectMessage.read(query, 'SAMLRequest', maxLength: 100000),
+          throwsA(isA<Saml2Exception>()),
+          reason: query,
+        );
+      }
+    });
+
     test('a changed query is refused', () {
       final url = AuthnRequest(logoutOptions())
           .redirectUrl(relayState: '/home');
@@ -575,6 +590,17 @@ void main() {
       expect(back.headers['location'], '/goodbye');
       expect(setCookies(back).single.maxAge, 0);
       expect(errors, isEmpty);
+    });
+
+    test('refuses a message whose query cannot be decoded', () async {
+      for (final query in [
+        'SAMLResponse=%FF',
+        'SAMLRequest=%FF',
+        'SAMLResponse=a&%FF=b',
+      ]) {
+        final rs = await client.get(Uri.parse('/auth/saml/slo?$query'));
+        expect(rs.statusCode, 400, reason: query);
+      }
     });
 
     test('refuses a logout response that the browser did not ask for', () async {

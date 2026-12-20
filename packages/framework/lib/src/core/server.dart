@@ -1,6 +1,7 @@
 library;
 
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 
 import 'package:angel3_container/angel3_container.dart';
@@ -274,7 +275,7 @@ class Angel extends Routable {
   /// A hook may add others, which run once those before them are done, before
   /// the server serves. One added once the app has started runs when it is
   /// started again, as by another driver, and never if it is not.
-  final List<AngelConfigurer> startupHooks = [];
+  late final List<AngelConfigurer> startupHooks = _StartupHooks(this);
 
   /// Plug-ins to be called right before server shutdown.
   ///
@@ -323,7 +324,8 @@ class Angel extends Routable {
   /// app it started, and one that it ran the hooks of, left in no start,
   /// forgets their run, as does one whose hooks failed. What the hooks that
   /// did not fail opened is not closed. Of an app that another start had
-  /// started, only the hooks added since run again.
+  /// started, only the hooks added since run again. The hooks that a hook
+  /// added are removed as its run is forgotten, as it adds them again.
   ///
   /// An app that a stop or a [close] is closing, or has closed, is not
   /// started again: the start fails with a [StateError], as its services and
@@ -351,7 +353,9 @@ class Angel extends Routable {
           // Closed while the hooks ran, as by a stop of it.
           if (started.any((app) => app._closing)) throw _closedError();
           for (var app in started) {
-            if (app._startingBy == null) app._hasStarted = true;
+            if (app._startingBy != null) continue;
+            app._hasStarted = true;
+            app._runs.clear();
           }
           return start;
         }
@@ -379,14 +383,14 @@ class Angel extends Routable {
   /// progress.
   _AppStart? _startingBy;
 
-  /// The zone value of the [_AppStart] whose startup hooks run in the zone.
+  /// The zone value of the [_HookRun] whose startup hooks run in the zone.
   static final Object _startingZoneKey = Object();
 
   /// Whether the caller is part of the start that runs the hooks of this app
   /// now, as a hook of it is: then it cannot wait for them, as they, or
   /// those run with them, wait for it.
   bool get _isStartingAround {
-    var start = Zone.current[_startingZoneKey] as _AppStart?;
+    var start = _HookRun.current?.start;
     while (start != null) {
       if (identical(start, _startingBy)) return true;
       start = start.outer;
@@ -410,6 +414,10 @@ class Angel extends Routable {
   /// Whether a start of this app has completed, so that what its hooks
   /// opened is in use, or was.
   bool _hasStarted = false;
+
+  /// The runs of startup hooks that completed, until a start does: they may
+  /// yet be forgotten.
+  final List<_HookRun> _runs = [];
 
   /// Whether a stop or a [close] closes this app, or has closed it: then it
   /// does not start again.
@@ -447,7 +455,13 @@ class Angel extends Routable {
   /// forgotten.
   void _undoStart(_AppStart start) {
     _startsIn.remove(start);
-    if (_startsIn.isEmpty && !_hasStarted) _started = null;
+    if (_startsIn.isEmpty && !_hasStarted) {
+      _started = null;
+      for (var run in _runs) {
+        run.forget();
+      }
+      _runs.clear();
+    }
   }
 
   /// Ends this app's starts, as its last stop does, and marks it closing.
@@ -455,6 +469,7 @@ class Angel extends Routable {
     _startsIn.clear();
     _started = null;
     _startingBy = null;
+    _runs.clear();
     _closing = true;
   }
 
@@ -480,10 +495,14 @@ class Angel extends Routable {
     var done = Completer<void>();
     var run = _started = done.future;
     _startingBy = start;
-    var hooks = runZoned(_runNewHooks, zoneValues: {_startingZoneKey: start});
+    var hookRun = _HookRun(start);
+    var hooks = runZoned(_runNewHooks, zoneValues: {_startingZoneKey: hookRun});
     hooks.then<void>(
       (_) {
-        if (identical(_started, run)) _startingBy = null;
+        if (identical(_started, run)) {
+          _startingBy = null;
+          if (!_hasStarted) _runs.add(hookRun);
+        }
         done.complete();
       },
       onError: (Object e, StackTrace st) {
@@ -493,6 +512,7 @@ class Angel extends Routable {
           _startingBy = null;
           _started = previous;
           _begunHooks = begunBefore;
+          hookRun.forget();
         }
         done.completeError(e, st);
       },
@@ -1045,6 +1065,9 @@ class Angel extends Routable {
         return false;
       } else if (result is bool) {
         return result;
+      } else if (res.isDetached) {
+        // The handler writes the response itself.
+        return false;
       } else if (result != null) {
         return res.serialize(result);
       } else {
@@ -1216,9 +1239,86 @@ final class _AppStart extends AppStart {
   final Set<Angel> _apps = Set.identity();
 
   /// The start whose startup hooks this one was made in, if any.
-  final _AppStart? outer = Zone.current[Angel._startingZoneKey] as _AppStart?;
+  final _AppStart? outer = _HookRun.current?.start;
 
   _AppStart(this.app) : super._();
+}
+
+/// One run of startup hooks of an app, by [start].
+class _HookRun {
+  final _AppStart start;
+
+  /// The startup hooks that those of the run added, to any app.
+  final List<(Angel, AngelConfigurer)> _added = [];
+
+  _HookRun(this.start);
+
+  /// The run whose hooks the caller is part of, if any.
+  static _HookRun? get current =>
+      Zone.current[Angel._startingZoneKey] as _HookRun?;
+
+  /// Removes the hooks that those of the run added, as they add them again
+  /// once they run again.
+  void forget() {
+    for (var (app, hook) in _added.reversed) {
+      var at = app.startupHooks.lastIndexOf(hook);
+      if (at != -1) app.startupHooks.removeAt(at);
+      int count(Iterable<AngelConfigurer> hooks) =>
+          hooks.where((other) => other == hook).length;
+      // One equal to it that was there before the run stays begun.
+      if (count(app._begunHooks) > count(app.startupHooks)) {
+        app._begunHooks = List.of(app._begunHooks)..remove(hook);
+      }
+    }
+    _added.clear();
+  }
+}
+
+/// The [Angel.startupHooks] of [_app], which note those that a startup hook
+/// adds, in its [_HookRun].
+class _StartupHooks extends ListBase<AngelConfigurer> {
+  final Angel _app;
+  final List<AngelConfigurer> _hooks = [];
+
+  _StartupHooks(this._app);
+
+  void _note(AngelConfigurer hook) =>
+      _HookRun.current?._added.add((_app, hook));
+
+  @override
+  int get length => _hooks.length;
+
+  @override
+  set length(int value) => _hooks.length = value;
+
+  @override
+  AngelConfigurer operator [](int index) => _hooks[index];
+
+  @override
+  void operator []=(int index, AngelConfigurer value) => _hooks[index] = value;
+
+  @override
+  void add(AngelConfigurer element) {
+    _hooks.add(element);
+    _note(element);
+  }
+
+  @override
+  void addAll(Iterable<AngelConfigurer> iterable) =>
+      List.of(iterable).forEach(add);
+
+  @override
+  void insert(int index, AngelConfigurer element) {
+    _hooks.insert(index, element);
+    _note(element);
+  }
+
+  @override
+  void insertAll(int index, Iterable<AngelConfigurer> iterable) {
+    var hooks = List.of(iterable);
+    _hooks.insertAll(index, hooks);
+    hooks.forEach(_note);
+  }
 }
 
 /// The part of a [run] that closes [app], which the [Angel.close] of [app]

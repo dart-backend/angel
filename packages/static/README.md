@@ -13,7 +13,7 @@ In `pubspec.yaml`:
 
 ```yaml
 dependencies:
-    angel3_static: ^10.1.0
+    angel3_static: ^10.1.1
 ```
 
 ## Usage

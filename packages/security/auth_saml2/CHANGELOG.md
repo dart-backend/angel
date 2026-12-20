@@ -1,5 +1,11 @@
 # Change Log
 
+## 10.0.1
+
+### Fixes in 10.0.1
+
+* **Logout:** A logout message whose query string cannot be decoded is refused with a `400`, as other invalid messages are, and given to `onError`. It was a `500` if a parameter's name was not URL-encoded, and with `angel3_framework` 10.5.0 would be one if it was not UTF-8
+
 ## 10.0.0
 
 ### New in 10.0.0

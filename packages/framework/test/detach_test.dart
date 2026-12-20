@@ -190,6 +190,45 @@ void main() {
     });
   });
 
+  group('a response detached by a handler that returns a value', () {
+    for (var (name, value) in <(String, Object)>[
+      ('a string', 'started'),
+      ('a map', {'started': true}),
+    ]) {
+      test('is left to the handler, of $name', () async {
+        var app = Angel();
+        var driver = AngelHttp(app);
+        var client = HttpClient();
+        addTearDown(() async {
+          client.close(force: true);
+          await driver.close();
+        });
+        var closed = false, later = 0;
+        app.get('/', (req, res) async {
+          req.shutdownHooks.add(() => closed = true);
+          var io = (res as HttpResponseContext).detach()..write('a');
+          await io.flush();
+          Timer(const Duration(milliseconds: 50), () async {
+            expect(closed, isFalse);
+            io.write('b');
+            await io.close();
+            await req.close();
+          });
+          return value;
+        });
+        app.fallback((req, res) => later++);
+        var server = await driver.startServer();
+        var rs = await (await client.get(
+          '127.0.0.1',
+          server.port,
+          '/',
+        )).close();
+        expect(await rs.transform(utf8.decoder).join(), 'ab');
+        expect(later, 0);
+      });
+    }
+  });
+
   group('a response detached by a handler that then fails', () {
     late Angel app;
     late AngelHttp driver;
@@ -307,6 +346,45 @@ void main() {
       expect(rs.headers.value('x-default'), 'kept');
       await rs.drain<void>();
     });
+
+    for (var started in [false, true]) {
+      test(
+        'of a server not of the driver, ${started ? 'which has its own, ' : ''}'
+        'has the defaults set since its first response',
+        () async {
+          app
+            ..get('/ok', (req, res) => 'ok')
+            ..get('/other', (req, res) {
+              (res as HttpResponseContext).detach();
+              throw StateError('Failed before writing.');
+            });
+          if (started) {
+            var own = await driver.startServer('127.0.0.1', 0);
+            own.defaultResponseHeaders.set('x-own', 'yes');
+          }
+          var other = await HttpServer.bind('127.0.0.1', 0);
+          addTearDown(() => other.close(force: true));
+          other.defaultResponseHeaders.set('x-default', 'old');
+          other.listen(driver.handleRequest);
+          Future<HttpClientResponse> get(String path) async {
+            var rq = await client.get('127.0.0.1', other.port, path);
+            var rs = await rq.close().timeout(const Duration(seconds: 3));
+            await rs.drain<void>();
+            return rs;
+          }
+
+          expect((await get('/ok')).statusCode, 200);
+          other.defaultResponseHeaders
+            ..set('x-default', 'new')
+            ..set('x-later', 'yes');
+          var rs = await get('/other');
+          expect(rs.statusCode, 500);
+          expect(rs.headers.value('x-default'), 'new');
+          expect(rs.headers.value('x-later'), 'yes');
+          expect(rs.headers.value('x-own'), isNull);
+        },
+      );
+    }
 
     /// What a server on [port] answers a GET of [path] over HTTP/1.0 with,
     /// until it closes the connection.

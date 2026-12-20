@@ -1324,7 +1324,6 @@ void main() {
       var ready = false;
       app.startupHooks.add((app) async {
         await hook('first')(app);
-        if (ready) return;
         app.startupHooks.add((_) async {
           if (!ready) throw StateError('not ready');
           ran.add('second');
@@ -1336,7 +1335,7 @@ void main() {
       ]);
       ready = true;
       await app.runStartupHooks();
-      expect(ran, ['first', 'second', 'first']);
+      expect(ran, ['first', 'first', 'second']);
     });
 
     test('of an app mounted on one whose hook fails, of two starts at once, '
@@ -1408,6 +1407,117 @@ void main() {
       });
       await app.runStartupHooks().timeout(const Duration(seconds: 5));
       expect(ran, unorderedEquals(['app', 'api']));
+    });
+
+    test('added by another, of a start that fails, runs once on a '
+        'retry', () async {
+      var ready = false;
+      app.startupHooks
+        ..add((app) async {
+          await hook('outer')(app);
+          app.startupHooks
+            ..add(hook('added'))
+            ..insert(0, hook('inserted'))
+            ..insertAll(1, [hook('inserted too')])
+            ..addAll([hook('added too')]);
+        })
+        ..add((_) async {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+          if (!ready) throw StateError('not ready');
+        });
+      for (var i = 0; i < 3; i++) {
+        await expectLater(app.runStartupHooks(), throwsStateError);
+        expect(app.startupHooks, hasLength(2));
+      }
+      ran.clear();
+      ready = true;
+      await app.runStartupHooks();
+      expect(ran, ['outer', 'inserted', 'inserted too', 'added', 'added too']);
+    });
+
+    test('added by one of an app mounted on it, of a start that fails, runs '
+        'once on a retry', () async {
+      var api = Angel(), ready = false;
+      app.mount('/api', api);
+      var added = hook('added');
+      api.startupHooks.add((_) {
+        ran.add('api');
+        app.startupHooks.add(added);
+      });
+      app.startupHooks.add((_) async {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        if (!ready) throw StateError('not ready');
+      });
+      await expectLater(app.runStartupHooks(), throwsStateError);
+      expect(app.startupHooks, hasLength(1));
+      ran.clear();
+      ready = true;
+      await app.runStartupHooks();
+      expect(ran, ['api', 'added']);
+    });
+
+    test('added by one of an app mounted on one that has started, of a start '
+        'that fails, runs again on a retry', () async {
+      var shared = Angel(), ready = false;
+      await shared.runStartupHooks();
+      app.mount('/shared', shared);
+      var added = hook('added');
+      app.startupHooks.add((_) async {
+        shared.startupHooks.add(added);
+        await shared.runStartupHooks();
+        if (!ready) throw StateError('not ready');
+      });
+      await expectLater(app.runStartupHooks(), throwsStateError);
+      expect(shared.startupHooks, isEmpty);
+      ready = true;
+      await app.runStartupHooks();
+      expect(ran, ['added', 'added']);
+    });
+
+    test('that has run does not run again if another adds it again, and '
+        'fails', () async {
+      var ready = false, again = hook('again');
+      app.startupHooks.add(again);
+      await app.runStartupHooks();
+      app.startupHooks.add((app) {
+        app.startupHooks.add(again);
+        if (!ready) throw StateError('not ready');
+      });
+      await expectLater(app.runStartupHooks(), throwsStateError);
+      ready = true;
+      await app.runStartupHooks();
+      expect(ran, ['again', 'again']);
+    });
+
+    test('that adds one that fails runs again with it on a retry, of an app '
+        'that has started', () async {
+      var ready = false;
+      await app.runStartupHooks();
+      app.startupHooks.add((app) async {
+        await hook('first')(app);
+        app.startupHooks.add((_) {
+          if (!ready) throw StateError('not ready');
+          ran.add('second');
+        });
+      });
+      await expectLater(app.runStartupHooks(), throwsStateError);
+      ready = true;
+      await app.runStartupHooks();
+      expect(ran, ['first', 'first', 'second']);
+    });
+
+    test('added by other code while a start fails is kept', () async {
+      var ready = false;
+      app.startupHooks.add((_) async {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        if (!ready) throw StateError('not ready');
+      });
+      var failing = expectLater(app.runStartupHooks(), throwsStateError);
+      app.startupHooks.add(hook('kept'));
+      await failing;
+      ready = true;
+      await app.runStartupHooks();
+      expect(ran, ['kept']);
     });
 
     test('added by one whose app is closed meanwhile does not run', () async {

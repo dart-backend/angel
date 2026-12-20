@@ -15,6 +15,8 @@ import 'hijack.dart';
 ///
 /// The context will also have the original request available as `angel3_shelf.request`.
 ///
+/// Throws a 400 [AngelHttpException] if the `Host` header is not one.
+///
 /// If you want to read the request body, you *must* set `keepRawRequestBuffers` to `true`
 /// on your application instance.
 Future<shelf.Request> convertRequest(
@@ -36,7 +38,11 @@ Future<shelf.Request> convertRequest(
   Uri requestedUri;
 
   protocolVersion = '1.1';
-  requestedUri = Uri.parse('http://${req.hostname}');
+  try {
+    requestedUri = Uri.parse('http://${req.hostname}');
+  } on FormatException {
+    throw AngelHttpException.badRequest(message: 'Invalid Host header.');
+  }
   requestedUri = requestedUri.replace(path: req.uri!.path);
 
   var hijacked = Completer<void>();
