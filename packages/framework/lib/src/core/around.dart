@@ -117,20 +117,37 @@ RequestHandler oncePerRequest(RequestHandler handler) {
 /// An [around] handler is given the rest as its `next`. Whether all of them
 /// returned `true`. If [whileOpen], as of [chain], it stops, as `false`,
 /// before a handler of a response that is closed.
+///
+/// None runs after one that detaches [res]. If it was detached before they
+/// began, as [wasDetached] tells, they run as usual: they may guard an action
+/// of a WebSocket.
 Future<bool> runHandlers(
   Iterator<RequestHandler> handlers,
   RequestContext req,
   ResponseContext res,
   Angel app, {
   bool whileOpen = false,
+  bool? wasDetached,
 }) async {
+  var detachedBefore = wasDetached ?? res.isDetached;
   while (handlers.moveNext()) {
-    if (whileOpen && !res.isOpen) return false;
+    // A response detached before is never open.
+    if (!detachedBefore && (res.isDetached || whileOpen && !res.isOpen)) {
+      return false;
+    }
     var handler = handlers.current;
     if (_anyAround) {
       var wrap = _arounds[handler];
       if (wrap != null) {
-        return _runAround(wrap, handlers, req, res, app, whileOpen);
+        return _runAround(
+          wrap,
+          handlers,
+          req,
+          res,
+          app,
+          whileOpen,
+          detachedBefore,
+        );
       }
     }
     if (await app.executeHandler(handler, req, res) != true) return false;
@@ -145,6 +162,7 @@ Future<bool> _runAround(
   ResponseContext res,
   Angel app,
   bool whileOpen,
+  bool wasDetached,
 ) async {
   Future<bool>? rest;
   // Whether the rest has completed, and how: `null` while it runs.
@@ -163,6 +181,7 @@ Future<bool> _runAround(
         res,
         app,
         whileOpen: whileOpen,
+        wasDetached: wasDetached,
       );
       running.then(
         (result) => completed = result,

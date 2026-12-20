@@ -345,8 +345,7 @@ class AngelWebSocket {
     WebSocketContext socket,
   ) async {
     for (var guard in guards) {
-      // Not executeHandler, which stops after any handler of a detached
-      // response, as a socket's is.
+      // The socket's response is detached already, so a result is not sent.
       var result = await app.getHandlerResult(
         guard,
         socket.request,

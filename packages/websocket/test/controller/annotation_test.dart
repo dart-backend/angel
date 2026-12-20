@@ -172,6 +172,60 @@ void main() {
     expect(answer['data'], containsPair('status_code', 403));
   });
 
+  group('a guard made by chain or ioc', () {
+    late AngelHttp http;
+
+    setUp(() async {
+      Guard.ran.clear();
+      var app = Angel(reflector: StaticReflector.combine([commonReflection]));
+      http = AngelHttp(app);
+      var ws = AngelWebSocket(app);
+      await app.configure(ws.configureServer);
+      app
+        ..get('/ws', ws.handleRequest)
+        ..use('/composed', ComposedService());
+      await app.configure(ComposedController(ws).configureServer);
+      await http.startServer('127.0.0.1', 0);
+    });
+
+    tearDown(() => http.close());
+
+    for (var action in [
+      'chained',
+      'contained',
+      'composed::index',
+      'composed::create',
+    ]) {
+      for (var (refuse, status, ran) in [
+        (null, null, ['first', 'second']),
+        ('first', 401, ['first']),
+        ('second', 403, ['first', 'second']),
+      ]) {
+        test('${refuse == null ? 'allows' : 'refuses, by its $refuse,'} '
+            'the action $action', () async {
+          var socket = await WebSocket.connect(
+            'ws://127.0.0.1:${http.uri.port}/ws?refuse=$refuse',
+          );
+          addTearDown(socket.close);
+          socket.add(
+            json.encode({'eventName': action, 'data': <String, Object?>{}}),
+          );
+          var answer = json.decode(
+            await socket.first.timeout(const Duration(seconds: 5)) as String,
+          ) as Map;
+          expect(
+            answer['eventName'],
+            status == null ? isNot(errorEvent) : errorEvent,
+          );
+          if (status != null) {
+            expect(answer['data'], containsPair('status_code', status));
+          }
+          expect(Guard.ran, ran);
+        });
+      }
+    }
+  });
+
   group('the annotations of a service', () {
     late AngelHttp http;
 

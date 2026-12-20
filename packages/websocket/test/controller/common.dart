@@ -147,6 +147,56 @@ class AdminController extends WebSocketController {
   void closed(WebSocketContext socket) => socket.send('ran', {});
 }
 
+/// The [Guard]s `first` and `second`, in a `chain`, or in an `ioc`.
+class Composed extends HandlerAnnotation {
+  final bool contained;
+
+  const Composed({this.contained = false});
+
+  @override
+  RequestHandler get handler => contained
+      ? ioc(
+          (RequestContext req, ResponseContext res) async =>
+              await const Guard('first').handler(req, res) == true &&
+              await const Guard('second', quietly: true).handler(req, res) ==
+                  true,
+          injection: const InjectionRequest.constant(
+            required: [RequestContext, ResponseContext],
+          ),
+        )
+      : chain([
+          const Guard('first').handler,
+          const Guard('second', quietly: true).handler,
+        ]);
+}
+
+/// Of actions, guarded by handlers made by `chain` and `ioc`.
+@injectable
+@Expose('/composed')
+class ComposedController extends WebSocketController {
+  ComposedController(super.ws);
+
+  @ExposeWs('chained')
+  @Composed()
+  void chained(WebSocketContext socket) => socket.send('ran', {});
+
+  @ExposeWs('contained')
+  @Composed(contained: true)
+  void contained(WebSocketContext socket) => socket.send('ran', {});
+}
+
+/// As [ComposedController], of a service.
+@injectable
+class ComposedService extends Service {
+  @override
+  @Composed()
+  Future<List> index([params]) async => ['ran'];
+
+  @override
+  @Composed(contained: true)
+  Future<Map> create(data, [params]) async => {'ran': true};
+}
+
 bool refuse(RequestContext req, ResponseContext res) =>
     throw AngelHttpException.forbidden();
 

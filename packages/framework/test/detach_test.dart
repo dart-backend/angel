@@ -323,6 +323,101 @@ void main() {
       await driver.handleRequest(rq);
       expect(results, [true, false]);
     });
+
+    test('already, continues after a handler that returns true, also in '
+        'chain, ioc and around', () async {
+      bool yes(RequestContext req, ResponseContext res) => true;
+      bool no(RequestContext req, ResponseContext res) => false;
+      RequestHandler contained(Object? result) =>
+          ioc(() => result, injection: const InjectionRequest.constant());
+      var pass = around((req, res, next) => next());
+      var guards = <String, (RequestHandler, bool)>{
+        'plain': (yes, true),
+        'plain, refusing': (no, false),
+        'plain, of a value': ((req, res) => 'value', false),
+        'chain': (chain([yes, yes]), true),
+        'chain, refusing first': (chain([no, yes]), false),
+        'chain, refusing last': (chain([yes, no]), false),
+        'chain, of a value': (chain([(req, res) => 'value', yes]), false),
+        'chain in chain': (
+          chain([
+            chain([yes]),
+            yes,
+          ]),
+          true,
+        ),
+        'chain with around': (chain([pass, yes]), true),
+        'chain with around, refusing': (chain([pass, no]), false),
+        'ioc': (contained(true), true),
+        'ioc, refusing': (contained(false), false),
+        'ioc in chain': (chain([contained(true), yes]), true),
+      };
+      var results = <String, Object?>{};
+      var executed = <String, Object?>{};
+      app.get('/', (req, res) async {
+        var io = (res as HttpResponseContext).detach();
+        for (var MapEntry(key: name, value: (guard, _)) in guards.entries) {
+          results[name] = await app.getHandlerResult(guard, req, res) == true;
+          executed[name] = await app.executeHandler(guard, req, res);
+        }
+        await io.close();
+        await req.close();
+      });
+      var rq = MockHttpRequest('GET', Uri.parse('/'));
+      await rq.close();
+      await driver.handleRequest(rq);
+      var expected = guards.map((name, guard) => MapEntry(name, guard.$2));
+      expect(results, expected);
+      expect(executed, expected);
+      expect(await rq.response.transform(utf8.decoder).join(), isEmpty);
+    });
+
+    for (var (name, wrap)
+        in <(String, RequestHandler Function(RequestHandler))>[
+          ('a handler', (handler) => handler),
+          ('chain', (handler) => chain([handler])),
+        ]) {
+      test('by a handler of around, runs no $name after it', () async {
+        var ran = <String>[];
+        app.get(
+          '/',
+          chain([
+            around((req, res, next) async {
+              var io = (res as HttpResponseContext).detach();
+              await next();
+              await io.close();
+              await req.close();
+            }),
+            wrap((req, res) {
+              ran.add('chained');
+              return true;
+            }),
+          ]),
+        );
+        app
+            .chain([
+              around((req, res, next) async {
+                var io = (res as HttpResponseContext).detach();
+                await next();
+                await io.close();
+                await req.close();
+              }),
+            ])
+            .get(
+              '/piped',
+              wrap((req, res) {
+                ran.add('piped');
+                return true;
+              }),
+            );
+        for (var path in ['/', '/piped']) {
+          var rq = MockHttpRequest('GET', Uri.parse(path));
+          await rq.close();
+          await driver.handleRequest(rq);
+        }
+        expect(ran, isEmpty);
+      });
+    }
   });
 
   group('a response detached by a handler that then fails', () {

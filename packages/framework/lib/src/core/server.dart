@@ -1073,18 +1073,23 @@ class Angel extends Routable {
   }
 
   /// Runs some [handler]. Returns `true` if request execution should continue.
+  ///
+  /// It does not after a [handler] that detaches [res]. If [res] was detached
+  /// already, as that of a WebSocket whose action [handler] guards, it
+  /// continues only if [handler] returns `true`, and nothing is written.
   Future<bool> executeHandler(
     dynamic handler,
     RequestContext req,
     ResponseContext res,
   ) {
+    var wasDetached = res.isDetached;
     return getHandlerResult(handler, req, res).then((result) {
       if (result == null) {
         return false;
       } else if (res.isDetached) {
         // The handler writes the response itself, though it returned `true`:
         // one after it, as a fallback that throws a 404, would end it.
-        return false;
+        return wasDetached && result == true;
       } else if (result is bool) {
         return result;
       } else if (result != null) {
