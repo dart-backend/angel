@@ -12,7 +12,7 @@ This package is not published on pub.dev yet. Depend on it from the repository, 
 
 ```yaml
 dependencies:
-  angel3_auth: ^10.0.0
+  angel3_auth: ^10.3.0
   angel3_auth_saml2: ^10.0.0
 
 ```

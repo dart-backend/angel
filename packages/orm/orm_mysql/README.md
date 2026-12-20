@@ -20,7 +20,7 @@ In your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  angel3_orm_mysql: ^10.0.0
+  angel3_orm_mysql: ^10.2.0
 ```
 
 ## Usage

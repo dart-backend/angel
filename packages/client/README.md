@@ -13,7 +13,7 @@ In your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  angel3_client: ^10.0.0
+  angel3_client: ^10.1.0
 ```
 
 ## Usage
@@ -35,7 +35,7 @@ You can call `service` to receive an instance of `Service`, which acts as a clie
 foo() async {
   var todos = await app.service('todos').index();
 
-  print(todos.length);
+  print(todos?.length);
 }
 ```
 
@@ -53,7 +53,7 @@ bar() async {
     'todos',
     deserializer: (x) => TodoSerializer.fromMap(x as Map),
   );
-  List<Todo> list = await todos.index();
+  List<Todo> list = await todos.index() ?? [];
 
   print(list.length);
 }

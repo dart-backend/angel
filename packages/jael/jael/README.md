@@ -38,7 +38,7 @@ void myFunction() {
 ''';
 
     var buf = CodeBuffer();
-    var document = jael.parseDocument(template, sourceUrl: 'test.jael', asDSX: false);
+    var document = jael.parseDocument(template, sourceUrl: 'test.jael', asDSX: false)!;
     var scope = SymbolTable(values: {
       'profile': {
         'avatar': 'thosakwe.png',

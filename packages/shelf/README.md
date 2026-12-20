@@ -67,6 +67,8 @@ void main() async {
 }
 ```
 
+A handler can hijack the request, as `package:shelf_web_socket` does for WebSockets. The Angel3 request then stays open until the hijacked connection closes, and its `shutdownHooks` run after that.
+
 ### Communicating with Angel with embedShelf
 
 You can communicate with Angel3:

@@ -29,7 +29,7 @@ Add OpenID Connect to an OAuth 2.0 server built with [`angel3_auth_server`](http
 
 ```yaml
 dependencies:
-  angel3_oidc_server: ^10.0.0
+  angel3_oidc_server: ^10.1.0
 ```
 
 ## Usage

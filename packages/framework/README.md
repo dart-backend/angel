@@ -79,7 +79,7 @@ In your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  angel3_framework: ^10.2.0
+  angel3_framework: ^10.5.0
 ```
 
 ## Usage
@@ -186,6 +186,70 @@ app.chain([
 * **Rewriting the body.** Call `res.useBuffer()` before `next`, and rewrite `res.buffer` after it, of handlers that write without closing the response. A handler that closes it, as one that returns a value, locks the buffer: rewrite that body in one of `app.responseFinalizers`, which also run on unbuffered responses, before their headers are sent.
 * **Cost.** A pipeline of no `around` handler runs as before.
 
+## Middleware from annotations
+
+An annotation that extends `HandlerAnnotation` adds a middleware, built from its arguments, to the routes of the controller or controller method it is on:
+
+```dart
+class RequireHeader extends HandlerAnnotation {
+  final String name;
+
+  const RequireHeader(this.name);
+
+  @override
+  RequestHandler get handler => (req, res) {
+    if (req.headers?.value(name) == null) {
+      throw AngelHttpException.badRequest(message: 'Missing header: $name');
+    }
+    return true;
+  };
+}
+
+@Expose('/reports')
+@RequireHeader('x-tenant')
+class ReportController extends Controller {
+  @Expose('/')
+  List<String> index() => ['sales'];
+}
+```
+
+* **On a class**, it guards all the controller's routes, with those added in `configureRoutes`, and the routes of its subclasses. **On a method**, it also guards a method that overrides it.
+* **Wildcard routes.** The controller's middleware also runs on a wildcard route added in `configureRoutes`, such as `routable.all('*', ...)`, and so for every request under the controller's path, even one that another route serves. The app logs a warning. Add middleware meant for other routes to the app instead.
+* **Reflection.** Annotations are read through the app's reflector. Without one, add the middleware in `configureRoutes`.
+
+[`angel3_auth`](https://pub.dev/packages/angel3_auth) has annotations that require roles and permissions, such as `@RequireRole('admin')`.
+
+## Filtering the results of a service
+
+`mapResult`, called in a `before` hook, changes the result of a service method before the `after` hooks run:
+
+```dart
+var todos = app.use('/api/todos', MapService());
+
+todos.beforeIndexed.listen((e) {
+  e.mapResult((result) => [
+    for (var todo in result as List)
+      if (todo['private'] != true) todo,
+  ]);
+});
+```
+
+For `index`, return a list. For the other methods, return a record, or throw, as with `AngelHttpException.notFound()`, to hide it. The method has run by then: to refuse a write, throw in the `before` hook itself.
+
+## Invalid input
+
+Input that the framework reads itself, such as a body, a query or the id of a service, is answered with a `400 Bad Request` if it is malformed. A `FormatException` of your own code is an unexpected error, and so a `500`. For input that a handler parses, throw an `AngelHttpException`:
+
+```dart
+app.get('/reports/:year', (req, res) {
+  var year = int.tryParse(req.params['year'].toString());
+  if (year == null) {
+    throw AngelHttpException.badRequest(message: 'Invalid year');
+  }
+  return {'year': year};
+});
+```
+
 ## Request limits
 
 `req.parseBody()` (also used by services) reads at most `app.maxBodySize` bytes, 10 MB by default, and answers larger requests with `413 Payload Too Large`:
@@ -203,6 +267,59 @@ app.post('/upload', uploadHandler, middleware: [
 ```
 
 Set `app.maxBodySize = null` to remove the limit. In production, resolved routes are cached per request path; the cache holds at most `app.maxHandlerCacheSize` entries (1024 by default, `0` disables it).
+
+## Starting and stopping
+
+A driver, such as `AngelHttp`, runs the app's `startupHooks` before it serves requests. Its `close` stops accepting requests, waits up to `closeTimeout` (10 seconds by default) for those in progress, then runs the `shutdownHooks` and closes the app's services:
+
+```dart
+var app = Angel();
+
+app.startupHooks.add((app) async {
+  var db = await Database.connect();
+  app.container.registerSingleton<Database>(db);
+  app.shutdownHooks.add((_) => db.close());
+});
+
+var http = AngelHttp(app);
+await http.startServer('127.0.0.1', 3000);
+
+// Later
+await http.close();
+```
+
+* **One server for each driver.** Calling `startServer` again is a `StateError`, unless the start failed to bind, or in a startup hook. Make another driver for another server.
+* **A closed app stays closed.** Make a new `Angel` to start again.
+* **Mounted apps** start and close with the app they are mounted on. Mount an app that also has a driver of its own before the other app starts, or in a startup hook: otherwise stopping it closes it, though the other still serves it.
+* **Services** are closed with the app, which waits up to `app.serviceCloseTimeout` (10 seconds by default) for each. `close` fails if one of them fails to close.
+* **Without a driver**, as in a worker or a test, call `runStartupHooks` and `stop`:
+
+  ```dart
+  var start = await app.runStartupHooks();
+  // ...
+  await app.stop(start: start);
+  ```
+
+## Detached responses
+
+`res.detach()` gives a handler the underlying response, to write to it directly or to upgrade the connection. The framework then sends nothing on it, and leaves the request open: **call `req.close()` once you are done with it**, or it stays in memory and its `shutdownHooks` never run.
+
+```dart
+import 'dart:io';
+
+import 'package:angel3_framework/angel3_framework.dart';
+import 'package:angel3_framework/http.dart';
+
+Future<void> echo(RequestContext req, ResponseContext res) async {
+  await res.detach();
+  var socket = await WebSocketTransformer.upgrade(
+    (req as HttpRequestContext).rawRequest!,
+  );
+  socket.listen(socket.add, onDone: req.close);
+}
+```
+
+If the handler fails after detaching, the framework closes the request for it, and ends the response: with a `500` over HTTP/1, or by closing the connection if part of the response was sent, and by resetting the stream over HTTP/2. `res.isDetached` tells whether a response is detached. For WebSockets, use [`angel3_websocket`](https://pub.dev/packages/angel3_websocket), which does all this.
 
 ## Mutual TLS
 
@@ -344,6 +461,19 @@ Angel3 is a collection of packages: pick the ones a project needs. Each is descr
 | [angel3_openapi](https://pub.dev/packages/angel3_openapi) | OpenAPI 3.1 documents of the routes and services, with a Swagger UI page (new) |
 | [angel3_test](https://pub.dev/packages/angel3_test) | Testing utilities: a client that sends mock requests, and matchers |
 | [angel3_mock_request](https://pub.dev/packages/angel3_mock_request) | Mock `dart:io` requests and responses, for tests without a server |
+
+## Upgrading to 10.5.0
+
+10.5.0 has breaking changes. Those that may need changes in an app:
+
+* **Detached responses:** a handler that `detach`es a response must call `req.close()`: see [Detached responses](#detached-responses). Upgrade `angel3_websocket`, `angel3_proxy` and `angel3_shelf` to 10.1.1 with the framework.
+* **`FormatException`:** one thrown by a handler is a `500`, where it was a `400`: see [Invalid input](#invalid-input).
+* **Mounted apps:** their startup and shutdown hooks run with those of the app they are mounted on. Remove code that runs them.
+* **Restarting:** a closed app cannot be started, and a driver serves one server: see [Starting and stopping](#starting-and-stopping).
+* **Controllers:** the controller's middleware runs on the routes of `configureRoutes` too. Remove it from that method if you add it there, or it runs twice.
+* **Canceled `index`:** the `after` hooks get a list, empty if there is no result, where they got `null`.
+
+The [CHANGELOG](CHANGELOG.md) has the full list.
 
 ## Migrating from 9.x to 10.0.0
 

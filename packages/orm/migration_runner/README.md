@@ -18,7 +18,7 @@ In your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  angel3_migration_runner: ^10.1.0
+  angel3_migration_runner: ^10.3.0
 ```
 
 ## Usage

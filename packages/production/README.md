@@ -17,7 +17,7 @@ In your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  angel3_production: ^10.2.0
+  angel3_production: ^10.3.0
 ```
 
 ## Usage

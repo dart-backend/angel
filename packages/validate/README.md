@@ -32,7 +32,7 @@ In your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  angel3_validate: ^10.0.0
+  angel3_validate: ^10.1.0
 ```
 
 ## Usage
@@ -133,7 +133,7 @@ main() {
     var validator = Validator({
         'key*': (key) {
             var file = File('whitelist.txt');
-            return file.readFileSync().contains(key);
+            return file.readAsStringSync().contains(key);
         }
     });
 }

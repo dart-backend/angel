@@ -14,7 +14,7 @@ In your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  angel3_user_agent: ^10.0.0
+  angel3_user_agent: ^10.1.0
 ```
 
 ## Usage

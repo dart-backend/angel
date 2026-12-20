@@ -13,7 +13,7 @@ In your `pubspec.yaml`:
 
 ```yaml
 dev_dependencies:
-  angel3_test: ^10.0.0
+  angel3_test: ^10.1.1
 ```
 
 ## Usage
@@ -53,6 +53,10 @@ ws.service('api/users').onCreated.listen(...);
 // To receive all blobs of data sent on the WebSocket:
 ws.onData.listen(...);
 ```
+
+### Startup and shutdown hooks
+
+`connectTo` runs the app's `startupHooks`, and those of the apps mounted on it. `client.close()` runs their `shutdownHooks` and closes the app, as a server does, and fails if one of the hooks fails. A closed app cannot be started again, so make a new one for each test, as in `setUp` above.
 
 ### Matchers
 

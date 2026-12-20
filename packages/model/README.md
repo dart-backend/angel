@@ -17,7 +17,7 @@ In your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  angel3_model: ^10.0.0
+  angel3_model: ^10.2.0
 ```
 
 The available data models are:

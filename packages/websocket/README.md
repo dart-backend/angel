@@ -15,7 +15,7 @@ In your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  angel3_websocket: ^10.0.0
+  angel3_websocket: ^10.1.1
 ```
 
 ## Usage
@@ -113,7 +113,7 @@ class MyController extends WebSocketController {
   // Event filtering
   @ExposeWs("foo")
   void foo() {
-    broadcast( WebSocketEvent(...), filter: (socket) async => ...);
+    broadcast('foo', {...}, filter: (socket) => ...);
   }
 }
 ```

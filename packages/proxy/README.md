@@ -13,7 +13,7 @@ In your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  angel3_proxy: ^10.0.0
+  angel3_proxy: ^10.1.1
 ```
 
 ## Usage
@@ -44,6 +44,12 @@ Also, you can map requests to a root path on the remote server:
 
 ```dart
 Proxy(baseUrl.replace(path: '/path'));
+```
+
+If the remote server cannot be reached, or does not answer within `timeout`, if you set one, the next handlers run, for HTTP requests and for WebSockets. Pass `recoverFromDead: false` to answer with a `502 Bad Gateway`, or a `504 Gateway Timeout`, instead:
+
+```dart
+Proxy(baseUrl, recoverFromDead: false, timeout: Duration(seconds: 30));
 ```
 
 Request bodies will be forwarded as well, if they are not empty. This allows things like POST requests to function. For a request body to be forwarded, the body must not have already been parsed.

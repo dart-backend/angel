@@ -25,8 +25,8 @@ In your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  angel3_framework: ^10.2.0
-  angel3_openapi: ^10.0.0
+  angel3_framework: ^10.5.0
+  angel3_openapi: ^10.2.0
 ```
 
 ## Usage
