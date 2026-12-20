@@ -28,7 +28,8 @@ void main() async {
   // A normal Angel route.
   app.get('/angel', (req, ResponseContext res) {
     res.write('Hooray for `package:angel3_shelf`!');
-    return false; // End execution of handlers, so we don't proxy to dartlang.org when we don't need to.
+    // Stop here, so that the static file handler does not run too.
+    return false;
   });
 
   // Pass any other request through to the static file handler

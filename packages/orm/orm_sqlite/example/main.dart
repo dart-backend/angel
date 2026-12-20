@@ -2,6 +2,8 @@ import 'package:angel3_orm_sqlite/angel3_orm_sqlite.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:sqlite_async/sqlite_async.dart';
 
+/// Run it with `dart run example/main.dart`: `sqlite3` builds its native library
+/// then, which `dart example/main.dart` does not.
 void main() async {
   // `SqliteAsyncExecutor`, as for a server: `SqliteDatabase(path: 'app.db')`
   // opens a pool of connections of a file; here, one connection in memory.

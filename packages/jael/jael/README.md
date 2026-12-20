@@ -15,7 +15,7 @@ In your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  jael3: ^10.0.0
+  jael3: ^10.1.0
 ```
 
 ## Usage

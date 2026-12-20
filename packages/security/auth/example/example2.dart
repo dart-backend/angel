@@ -11,7 +11,6 @@ final AngelAuth<Map<String, String>> auth = AngelAuth<Map<String, String>>(
   serializer: (user) async => '1337',
   deserializer: (id) async => sampleUser,
 );
-//var headers = <String, String>{'accept': 'application/json'};
 var localOpts = AngelAuthOptions<Map<String, String>>(
   failureRedirect: '/failure',
   successRedirect: '/success',
@@ -20,27 +19,32 @@ var localOpts2 = AngelAuthOptions<Map<String, String>>(
   canRespondWithJson: false,
 );
 
-Future<Map<String, String>> verifier(String? username, String? password) async {
+Future<Map<String, String>?> verifier(
+  String? username,
+  String? password,
+) async {
   if (username == 'username' && password == 'password') {
     return sampleUser;
-  } else {
-    return {};
   }
+  // Of no user, as of a wrong password.
+  return null;
 }
 
 Future wireAuth(Angel app) async {
-  //auth.strategies['local'] = LocalAuthStrategy(verifier);
   auth.strategies['local'] = LocalAuthStrategy(
     verifier,
+    allowBasic: true,
     forceBasic: true,
     realm: 'test',
   );
   await app.configure(auth.configureServer);
 }
 
-/*
- * Backend for local test cases
- */
+/// Signs users in with HTTP Basic credentials:
+///
+/// ```sh
+/// curl -u username:password http://127.0.0.1:3000/hello
+/// ```
 void main() async {
   Angel app = Angel();
   AngelHttp angelHttp = AngelHttp(app, useZone: false);
@@ -78,4 +82,5 @@ void main() async {
     });
 
   await angelHttp.startServer('127.0.0.1', 3000);
+  print('Listening at ${angelHttp.uri}');
 }

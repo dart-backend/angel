@@ -71,7 +71,7 @@ test('foo', () async {
         hasContentType(ContentType.json),
         hasContentType('application/json'),
         hasHeader('server'), // Assert header present
-        hasHeader('server', 'angel'), // Assert header present with value
+        hasHeader('server', 'Angel3'), // Assert header present with value
         hasHeader('foo', ['bar', 'baz']), // ... Or multiple values
         hasBody(), // Assert non-empty body
         hasBody('{"foo":"bar"}') // Assert specific body

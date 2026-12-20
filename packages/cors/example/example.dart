@@ -2,8 +2,18 @@ import 'dart:async';
 
 import 'package:angel3_cors/angel3_cors.dart';
 import 'package:angel3_framework/angel3_framework.dart';
+import 'package:angel3_framework/http.dart';
 
-Future configureServer(Angel app) async {
+void main() async {
+  var app = Angel();
+  await app.configure(configureServer);
+
+  var http = AngelHttp(app);
+  await http.startServer('127.0.0.1', 3000);
+  print('Listening at ${http.uri}');
+}
+
+Future<void> configureServer(Angel app) async {
   // The default options allow CORS from any origin, without credentials.
   // Combined with `fallback`, you can enable CORS application-wide.
   app.fallback(cors());
@@ -11,12 +21,7 @@ Future configureServer(Angel app) async {
   // You can also enable CORS for a single route.
   app.get(
     '/my_api',
-    chain([
-      cors(),
-      (req, res) {
-        // Request handling logic here...
-      },
-    ]),
+    chain([cors(), (req, res) => 'Any origin may read this.']),
   );
 
   // Likewise, you can apply CORS to a group.

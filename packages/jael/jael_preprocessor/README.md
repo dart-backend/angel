@@ -13,7 +13,7 @@ In your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  jael3_preprocessor: ^10.0.0
+  jael3_preprocessor: ^10.1.1
 ```
 
 ## Usage

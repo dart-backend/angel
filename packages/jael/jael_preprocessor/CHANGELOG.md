@@ -1,5 +1,11 @@
 # Change Log
 
+## 10.1.1
+
+### Fixes in 10.1.1
+
+* **Patchers:** A `Patcher` may return a `Document?`, or a `Future` of one. A function that returned a `Document?`, such as the document it was given, compiled but failed with a `TypeError` when it was used
+
 ## 10.1.0
 
 ### Changes in 10.1.0

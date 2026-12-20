@@ -1,7 +1,6 @@
 import 'package:angel3_auth/angel3_auth.dart';
 import 'package:angel3_framework/angel3_framework.dart';
 import 'package:angel3_framework/http.dart';
-import 'package:collection/collection.dart' show IterableExtension;
 import 'package:io/ansi.dart';
 import 'package:logging/logging.dart';
 import 'package:collection/collection.dart';
@@ -9,32 +8,42 @@ import 'package:collection/collection.dart';
 class User extends Model {
   String? username, password;
 
-  User({this.username, this.password});
+  User({super.id, this.username, this.password});
 
   static User parse(Map<String, dynamic> map) {
-    return User(username: map['username'], password: map['password']);
+    return User(
+      id: map['id'],
+      username: map['username'],
+      password: map['password'],
+    );
   }
 
+  // Without the password, as this is sent to the client.
   Map<String, dynamic> toJson() {
     return {
       'id': id,
       'username': username,
-      'password': password,
       'created_at': createdAt?.toIso8601String(),
       'updated_at': updatedAt?.toIso8601String(),
     };
   }
 }
 
-/*
- * Backend for callback test cases
- */
+/// Signs users in with a username and password, and answers with a callback:
+///
+/// ```sh
+/// curl -c jar -d 'username=jdoe1&password=password' http://127.0.0.1:3000/login
+/// curl -b jar http://127.0.0.1:3000/me
+/// ```
 void main() async {
   hierarchicalLoggingEnabled = true;
 
   Angel app = Angel();
   AngelHttp angelHttp = AngelHttp(app);
-  app.use('/users', MapService());
+
+  // Not mounted on the app, as it would serve the passwords. A real app stores
+  // a hash of each password, not the password itself.
+  var userService = MapService();
 
   var oldErrorHandler = app.errorHandler;
   app.errorHandler = (e, req, res) {
@@ -56,33 +65,22 @@ void main() async {
       }
     });
 
-  await app.findService('users')?.create({
-    'username': 'jdoe1',
-    'password': 'password',
-  });
+  await userService.create({'username': 'jdoe1', 'password': 'password'});
 
   var auth = AngelAuth<User>(
     serializer: (u) => u.id ?? '',
-    deserializer: (id) async =>
-        await app.findService('users')?.read(id) as User,
+    deserializer: (id) async => User.parse(await userService.read(id)),
   );
-  //auth.serializer = (u) => u.id;
-  //auth.deserializer =
-  //    (id) async => await app.findService('users')!.read(id) as User;
 
   await app.configure(auth.configureServer);
 
   auth.strategies['local'] = LocalAuthStrategy((username, password) async {
-    var users = await app
-        .findService('users')
-        ?.index()
-        .then((it) => it.map<User>((m) => User.parse(m)).toList());
+    var users = (await userService.index()).map(User.parse);
 
-    var result = users?.firstWhereOrNull(
+    // `null`, of no such user, is a 401.
+    return users.firstWhereOrNull(
       (user) => user.username == username && user.password == password,
     );
-
-    return Future.value(result);
   }, allowBasic: true);
 
   app.post(
@@ -101,18 +99,11 @@ void main() async {
 
   app.get('/', (req, res) => res.write("Hello"));
 
+  // The signed-in user, of the JWT that `/login` sets as a cookie.
   app
-      .chain([
-        (req, res) {
-          if (!req.container!.has<User>()) {
-            req.container!.registerSingleton<User>(
-              User(username: req.params['name']?.toString()),
-            );
-          }
-          return true;
-        },
-      ])
-      .post('/existing/:name', auth.authenticate('local'));
+      .chain([requireAuthentication<User>()])
+      .get('/me', (req, res) => req.container!.make<User>());
 
   await angelHttp.startServer('127.0.0.1', 3000);
+  print('Listening at ${angelHttp.uri}');
 }

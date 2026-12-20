@@ -43,11 +43,11 @@ void main() {
       })
       ..use(
         '/foo',
-        AnonymousService(
+        AnonymousService<String, Map<String, dynamic>>(
           index: ([params]) async => [
             {'michael': 'jackson'},
           ],
-          create: (dynamic data, [params]) async => {'foo': 'bar'},
+          create: (data, [params]) async => {'foo': 'bar'},
         ),
       );
 
@@ -103,8 +103,8 @@ void main() {
     test('hasHeader', () async {
       var res = await client.get(Uri.parse('/hello'));
       expect(res, hasHeader('server'));
-      expect(res, hasHeader('server', 'angel'));
-      expect(res, hasHeader('server', ['angel']));
+      expect(res, hasHeader('server', 'Angel3'));
+      expect(res, hasHeader('server', ['Angel3']));
     });
 
     test('hasValidBody+hasContentType', () async {
@@ -139,7 +139,7 @@ void main() {
         ]);
       });
 
-      test('index', () async {
+      test('create', () async {
         var foo = client.service('foo');
         var result = await foo.create({});
         expect(result, {'foo': 'bar'});
@@ -149,9 +149,11 @@ void main() {
     test('websocket', () async {
       var ws = await client.websocket();
       var foo = ws.service('foo');
+      // Listen first: an event that nobody listens to is not kept.
+      var created = foo.onCreated.first;
       await foo.create({});
-      var result = await foo.onCreated.first;
-      expect(result.data, equals({'foo': 'bar'}));
+      var result = await created;
+      expect(result, equals({'foo': 'bar'}));
     });
   });
 }

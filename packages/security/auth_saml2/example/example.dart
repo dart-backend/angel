@@ -16,7 +16,9 @@ void main() async {
 
   final app = Angel();
   final auth = AngelAuth<String>(
-    jwtKey: Platform.environment['JWT_SECRET'] ?? 'change me',
+    // So that JWTs stay valid across restarts; by default, a random key of
+    // each run.
+    jwtKey: Platform.environment['JWT_KEY'],
     serializer: (user) => user,
     deserializer: (id) => id.toString(),
   );

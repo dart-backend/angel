@@ -10,69 +10,68 @@ import 'package:postgres/postgres.dart';
 
 import 'todo.dart';
 
+/// Runs the migrations on a PostgreSQL or a MySQL server, with the settings of
+/// the environment:
+///
+/// ```sh
+/// dart example/main.dart postgres up
+/// dart example/main.dart mysql up
+/// ```
 void main(List<String> args) async {
-  // Run migration on PostgreSQL database
-  postgresqlMigration(args);
+  var migrations = [UserMigration(), TodoMigration(), FooMigration()];
 
-  // Run migration on MySQL database
-  mysqlMigration(args);
+  MigrationRunner runner;
+  switch (args.firstOrNull) {
+    case 'postgres':
+      runner = PostgresMigrationRunner(
+        await connectPostgres(),
+        migrations: migrations,
+      );
+    case 'mysql':
+      runner = MySqlMigrationRunner(
+        await connectMySql(),
+        migrations: migrations,
+      );
+    default:
+      stderr.writeln('Usage: main.dart <postgres|mysql> <command>');
+      exit(64);
+  }
+
+  // Closes the runner, and its connection, once it is done.
+  await runMigrations(runner, args.skip(1).toList());
 }
 
-void postgresqlMigration(List<String> args) async {
-  var host = Platform.environment['DB_HOST'] ?? 'localhost';
-  var database = Platform.environment['DB_NAME'] ?? 'demo';
-  var username = Platform.environment['DB_USERNAME'] ?? 'demouser';
-  var password = Platform.environment['DB_PASSWORD'] ?? 'demo123';
-
-  print("$host $database $username $password");
-
-  Connection conn = await Connection.open(
+Future<Connection> connectPostgres() {
+  var env = Platform.environment;
+  return Connection.open(
     Endpoint(
-      host: host,
+      host: env['POSTGRES_HOST'] ?? 'localhost',
       port: 5432,
-      database: database,
-      username: username,
-      password: password,
+      database: env['POSTGRES_DB'] ?? 'orm_test',
+      username: env['POSTGRES_USERNAME'] ?? 'test',
+      password: env['POSTGRES_PASSWORD'] ?? 'test123',
     ),
     settings: ConnectionSettings(sslMode: SslMode.disable),
   );
-
-  var runner = PostgresMigrationRunner(
-    conn,
-    migrations: [UserMigration(), TodoMigration(), FooMigration()],
-  );
-
-  runMigrations(runner, args);
 }
 
-void mysqlMigration(List<String> args) async {
-  var host = Platform.environment['MYSQL_HOST'] ?? 'localhost';
-  var database = Platform.environment['MYSQL_DB'] ?? 'orm_test';
-  var username = Platform.environment['MYSQL_USERNAME'] ?? 'test';
-  var password = Platform.environment['MYSQL_PASSWORD'] ?? 'Test123';
-
-  var mySQLConn = await MySQLConnection.createConnection(
-    host: host,
+Future<MySQLConnection> connectMySql() async {
+  var env = Platform.environment;
+  var connection = await MySQLConnection.createConnection(
+    host: env['MYSQL_HOST'] ?? 'localhost',
     port: 3306,
-    databaseName: database,
-    userName: username,
-    password: password,
-    secure: true,
+    databaseName: env['MYSQL_DB'] ?? 'orm_test',
+    userName: env['MYSQL_USERNAME'] ?? 'test',
+    password: env['MYSQL_PASSWORD'] ?? 'Test123',
+    secure: env['MYSQL_SECURE'] != 'false',
     // `mysql_dart` 4 verifies the server's TLS certificate. A server in Docker
     // or on the same host has a self-signed one, so accept it here; for a
     // server with a certificate from your own CA, keep verifying and trust the
     // CA in `securityContext` instead.
     verifyServerCertificate: false,
   );
-  await mySQLConn.connect();
-
-  // ignore: unused_local_variable
-  var runner = MySqlMigrationRunner(
-    mySQLConn,
-    migrations: [UserMigration(), TodoMigration(), FooMigration()],
-  );
-
-  runMigrations(runner, args);
+  await connection.connect();
+  return connection;
 }
 
 class FooMigration extends Migration {

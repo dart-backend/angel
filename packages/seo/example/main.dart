@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:angel3_framework/angel3_framework.dart';
 import 'package:angel3_framework/http.dart';
@@ -12,9 +13,12 @@ void main() async {
   var fs = const LocalFileSystem();
   var http = AngelHttp(app);
 
+  // The files beside this one, whatever directory it is run from.
+  var web = fs.directory(Platform.script.resolve('web'));
+
   // You can wrap a [VirtualDirectory]
   var vDir = inlineAssetsFromVirtualDirectory(
-    VirtualDirectory(app, fs, source: fs.directory('web')),
+    VirtualDirectory(app, fs, source: web),
   );
 
   app.fallback(vDir.handleRequest);
@@ -23,10 +27,13 @@ void main() async {
   // so a response finalizer does not touch its contents.
   //
   // You likely won't need to use both; it just depends on your use case.
-  app.responseFinalizers.add(inlineAssets(fs.directory('web')));
+  app.responseFinalizers.add(inlineAssets(web));
 
   app.get('/using_response_buffer', (req, res) async {
-    var indexHtml = fs.directory('web').childFile('index.html');
+    // Keep the response in `res.buffer`, for the finalizer to change.
+    res.useBuffer();
+
+    var indexHtml = web.childFile('index.html');
     var contents = await indexHtml.readAsString();
     res
       ..contentType = MediaType('text', 'html', {'charset': 'utf-8'})
