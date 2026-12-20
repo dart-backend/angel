@@ -5,6 +5,7 @@ import 'hooked_service.dart' show HookedService;
 import 'metadata.dart';
 import 'routable.dart' show RequestHandler;
 import 'security.dart';
+import 'server.dart' show Angel;
 import 'service.dart' show Service;
 
 /// The handlers of the [HandlerAnnotation]s and the [Middleware]s among
@@ -110,6 +111,51 @@ List<RequestHandler> handlersOfFunction(
   return const [];
 }
 
+/// The reflectors of each app whose routes are optimized, and so fixed: see
+/// [reflectorsOf].
+final Expando<List<Reflector>> _reflectors = Expando('reflectors');
+
+/// The reflectors that may describe a handler of a route that [app] serves:
+/// its own, then those of the apps mounted on it, at any depth, whose routes
+/// it serves too, each once, without those that cannot reflect.
+List<Reflector> reflectorsOf(Angel app) {
+  // Until then, an app may still be mounted, also on a router of the user's
+  // own, which tells no app of it.
+  var fixed = !identical(app.optimizedRouter, app);
+  if (fixed) {
+    if (_reflectors[app] case var reflectors?) return reflectors;
+  }
+  var reflectors = Set<Reflector>.identity();
+  var seen = Set<Angel>.identity();
+  void visit(Angel app) {
+    if (!seen.add(app)) return;
+    if (canReflect(app.container.reflector)) {
+      reflectors.add(app.container.reflector);
+    }
+    app.children.forEach(visit);
+  }
+
+  visit(app);
+  var result = List<Reflector>.unmodifiable(reflectors);
+  if (fixed) _reflectors[app] = result;
+  return result;
+}
+
+/// The handlers of the annotations of [function], as [handlersOfFunction]
+/// gives them, as far as any of [reflectors] describes it, or one has before.
+List<RequestHandler> handlersOfServed(
+  Function function,
+  List<Reflector> reflectors,
+) {
+  var read = _read[function];
+  if (read != null && read.handlers.isNotEmpty) return read.handlers;
+  for (var reflector in reflectors) {
+    var handlers = handlersOfFunction(function, reflector);
+    if (handlers.isNotEmpty) return handlers;
+  }
+  return const [];
+}
+
 /// The function that each handler of `ioc` runs.
 final Expando<Function> iocFunctions = Expando('ioc');
 
@@ -135,13 +181,14 @@ List<RequestHandler> handlersOfRoute(
 /// [handlers], of a route, with those of the annotations of the last, which
 /// answers it, just before it, unless they are there: a route added to a
 /// router that has no reflector, as a `Routable()` mounted on an app, is added
-/// without them.
+/// without them. [reflectors] are those of the app that serves it (see
+/// [reflectorsOf]), as the router may be mounted on an app mounted on that.
 List<RequestHandler> withAnnotationHandlers(
   List<RequestHandler> handlers,
-  Reflector reflector,
+  List<Reflector> reflectors,
 ) {
   if (handlers.isEmpty) return handlers;
-  var guards = handlersOfFunction(handlers.last, reflector);
+  var guards = handlersOfServed(handlers.last, reflectors);
   if (guards.isEmpty) return handlers;
   var start = handlers.length - 1 - guards.length;
   var there = start >= 0;
@@ -152,23 +199,31 @@ List<RequestHandler> withAnnotationHandlers(
   return [...handlers.take(handlers.length - 1), ...guards, handlers.last];
 }
 
+/// The service that each one made by [Service.map] maps.
+final Expando<Service> mappedServices = Expando('map');
+
+/// [service], and the services it wraps, as a [HookedService] or one made by
+/// [Service.map] does, outermost first.
+Iterable<Service> layersOf(Service service) sync* {
+  Service? layer = service;
+  while (layer != null) {
+    yield layer;
+    layer = layer is HookedService ? layer.inner : mappedServices[layer];
+  }
+}
+
 /// The handlers of the annotations of [service], or of its [method], and of
-/// the services it wraps: see [Service.annotationHandlers].
+/// the services it wraps (see [layersOf]): see [Service.annotationHandlers].
 List<RequestHandler> handlersOfService(
   Service service,
   Reflector reflector, {
   String? method,
 }) {
   if (!canReflect(reflector)) return const [];
-  var handlers = <RequestHandler>[];
-  Service? layer = service;
-  while (layer != null) {
-    handlers.addAll(
-      handlersOfAnnotations(_serviceAnnotations(layer, reflector, method)),
-    );
-    layer = layer is HookedService ? layer.inner : null;
-  }
-  return handlers;
+  return [
+    for (var layer in layersOf(service))
+      ...handlersOfAnnotations(_serviceAnnotations(layer, reflector, method)),
+  ];
 }
 
 /// Those of the [HandlerAnnotation]s of [service], or of its [method], and of

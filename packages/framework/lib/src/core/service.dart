@@ -241,6 +241,9 @@ class Service<Id, Data> extends Routable {
   ///
   /// Handy utility for handling data in a type-safe manner.
   ///
+  /// The handlers of this service's annotations, as a `@RequireRole`, guard
+  /// the routes of the new one too: see [annotationHandlers].
+  ///
   /// Without [readData], a request's body is read as this service reads it,
   /// and given to [encoder]. A [FormatException] that it fails with then, as
   /// a serializer's of a missing field, is of the client's body: it becomes
@@ -256,7 +259,7 @@ class Service<Id, Data> extends Routable {
       return readClientInput('request body', () => encoder(inner));
     };
 
-    return AnonymousService<Id, U>(
+    var mapped = AnonymousService<Id, U>(
       readData: readData,
       index: ([params]) {
         return index(params).then((it) => it.map(encoder).toList());
@@ -277,6 +280,8 @@ class Service<Id, Data> extends Routable {
         return remove(id, params).then(encoder);
       },
     );
+    mappedServices[mapped] = this;
+    return mapped;
   }
 
   /// Transforms an [id] (whether it is a String, num, etc.) into one acceptable by a service.
@@ -355,13 +360,17 @@ class Service<Id, Data> extends Routable {
   }
 
   void _addRoutesInner(Service service, Iterable<RequestHandler> handlerss) {
-    warnIfUndescribed(
-      app.container.reflector,
-      service.runtimeType,
-      app.logger,
-      '@Middleware, @Hooks and handler annotations',
-      skip: const {Service, MapService, AnonymousService},
-    );
+    for (var layer in layersOf(service)) {
+      // One made by `map` has no annotations but those of the one it maps.
+      if (mappedServices[layer] != null) continue;
+      warnIfUndescribed(
+        app.container.reflector,
+        layer.runtimeType,
+        app.logger,
+        '@Middleware, @Hooks and handler annotations',
+        skip: const {Service, MapService, AnonymousService},
+      );
+    }
     var restProvider = {'provider': Providers.rest};
     var handlers = List<RequestHandler>.from(handlerss);
 

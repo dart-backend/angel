@@ -218,13 +218,13 @@ For middleware that takes no arguments, `@Middleware([requireTenant])`, of top-l
 Both kinds of annotation also guard:
 
 * **A handler** given to a route, as to `app.get`, or to `ioc`. They run after the route's middleware. A function given as middleware, as to `chain`, is not guarded by its own annotations.
-* **A service, or one of its methods:** its routes, and the actions that clients send through `angel3_websocket`, but not calls of your own code. A `HandlerAnnotation` also applies to the services that extend it, and to methods that override the one it is on; `@Middleware` on a service does not.
+* **A service, or one of its methods:** its routes, and the actions that clients send through `angel3_websocket`, but not calls of your own code. A `HandlerAnnotation` also applies to the services that extend it, and to methods that override the one it is on; `@Middleware` on a service does not. Both also guard the service that `Service.map` makes of it.
 
 On a controller:
 
 * **On a class**, it guards all the controller's routes, with those added in `configureRoutes`, and the routes of its subclasses. **On a method**, it also guards a method that overrides it.
 * **Wildcard routes.** The controller's middleware also runs on a wildcard route added in `configureRoutes`, such as `routable.all('*', ...)`, and so for every request under the controller's path, even one that another route serves. The app logs a warning. Add middleware meant for other routes to the app instead.
-* **Reflection.** Annotations are read through the app's reflector. Without one, add the middleware in `configureRoutes`.
+* **Reflection.** Annotations are read through the app's reflector. Those of handlers may also be read through that of a mounted app that has them. Without a reflector, add the middleware in `configureRoutes`.
 
 [`angel3_auth`](https://pub.dev/packages/angel3_auth) has annotations that require roles and permissions, such as `@RequireRole('admin')`.
 

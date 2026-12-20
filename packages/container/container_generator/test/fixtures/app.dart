@@ -239,3 +239,36 @@ class GuardedMethodService extends Service {
   @override
   Future<Map> read(id, [params]) async => {'id': id};
 }
+
+/// Services that inherit guarded methods without overriding them, of bases
+/// that the reflector does not describe.
+@injectable
+class GenericIndexService extends guards.GuardedIndexBase<int> {}
+
+@injectable
+class MixinIndexService extends Service with guards.GuardedIndexMixin {}
+
+@injectable
+class OverridingIndexService extends guards.OverridingIndexBase<int> {}
+
+abstract class _PrivateIndexBase extends Service {
+  @override
+  @guards.Refuse('inherited from a private base')
+  Future<List> index([params]) async => [];
+}
+
+@injectable
+class PrivateIndexService extends _PrivateIndexBase {}
+
+abstract class UndescribedIndexBase extends Service {
+  @override
+  @guards.Refuse('inherited from a base that is not injectable')
+  Future<List> index([params]) async => [];
+}
+
+@injectable
+class UndescribedIndexService extends UndescribedIndexBase {}
+
+/// Inherits from [MixinIndexService], which the reflector describes.
+@injectable
+class DescribedIndexService extends MixinIndexService {}

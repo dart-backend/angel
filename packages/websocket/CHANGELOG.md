@@ -14,7 +14,7 @@
 * **IP addresses:** With `AngelAuth.enforceIp`, the JWT is checked against the client's address, now `WebSocketContext.ip`. It was checked against `127.0.0.1`, which refused every client but local ones
 * **Roles:** The role checks and service hooks of `angel3_auth` find the user of a socket when the user is a `Map` or a subclass of `User`, where they answered `401`
 * **Annotations:** Annotations such as `@RequireRole('admin')`, and `@Middleware([...])`, guard the actions of a `WebSocketController`: one on an `@ExposeWs` method that method, and one on the class all its actions. They were ignored, so any client could run the actions. A refused action does not run, and its socket is sent the error
-* **Annotations of services:** `@Middleware([...])`, and annotations such as `@RequireRole('admin')`, on a service or one of its methods guard its actions, as `api/todos::create`, as they do its routes. They were ignored, so a client refused over HTTP could use the service over a WebSocket. A handler must return `true` to let an action run
+* **Annotations of services:** `@Middleware([...])`, and annotations such as `@RequireRole('admin')`, on a service or one of its methods guard its actions, as `api/todos::create`, as they do its routes, also if it is wrapped with `Service.map`, or inherits the method. They were ignored, so a client refused over HTTP could use the service over a WebSocket. A handler must return `true` to let an action run
 * **Queries:** Connecting with a query string that cannot be decoded is a `400`
 * **Requests:** The request of a socket is closed once the socket closes, so that its `shutdownHooks` run
 * **Logging:** A socket that closes while it signs in is no longer logged as a failed authentication

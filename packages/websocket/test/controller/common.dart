@@ -168,3 +168,14 @@ class RefusedService extends Service {
   @override
   Future<List> index([params]) async => ['ran'];
 }
+
+/// A service that inherits a guarded method, of a mixin that the reflector
+/// does not describe.
+mixin GuardedIndex on Service {
+  @override
+  @Guard('inherited')
+  Future<List> index([params]) async => ['ran'];
+}
+
+@injectable
+class InheritingService extends Service with GuardedIndex {}

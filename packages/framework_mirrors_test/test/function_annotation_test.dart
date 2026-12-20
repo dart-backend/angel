@@ -116,6 +116,11 @@ class TracedService extends MapService {
       super.index(params);
 }
 
+/// What [Service.map] makes of [service].
+Service<String?, Map<String, dynamic>> mapped(
+  Service<String?, Map<String, dynamic>> service,
+) => service.map<Map<String, dynamic>>((data) => data, (data) => data);
+
 void main() {
   late Angel app;
 
@@ -226,12 +231,26 @@ void main() {
       ('a method it overrides', OverridingService.new),
       ('its class, as @Middleware,', MiddlewareService.new),
       ('its class, wrapped already,', () => HookedService(GuardedService())),
+      ('its class, mapped,', () => mapped(GuardedService())),
+      ('a method, mapped,', () => mapped(GuardedMethodService())),
+      ('its class, mapped twice,', () => mapped(mapped(GuardedService()))),
+      (
+        'its class, wrapped and mapped,',
+        () => HookedService(mapped(HookedService(GuardedService()))),
+      ),
     ]) {
       test('$name guards it', () async {
         app.use('/service', service());
         expect((await get('/service')).$1, 403);
       });
     }
+
+    test('a method of a mapped one does not guard another', () async {
+      var service = GuardedMethodService();
+      await service.create({'text': 'a'});
+      app.use('/service', mapped(service));
+      expect((await get('/service/0')).$1, 200);
+    });
 
     test('a method does not guard another', () async {
       var service = GuardedMethodService();

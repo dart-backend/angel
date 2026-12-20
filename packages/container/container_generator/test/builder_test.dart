@@ -246,6 +246,46 @@ abstract class Base<T> extends Controller {}
       );
     });
 
+    for (var injectable in [false, true]) {
+      test(
+        'of a method that a service inherits, of another library, that '
+        'names what this one does not import, '
+        '${injectable ? 'are left out if the base is @injectable' : 'fail the build'}',
+        () async {
+          var (errors, output) = await build(
+            '''
+import 'package:angel3_framework/angel3_framework.dart';
+import 'base.dart';
+$header
+@injectable
+class X extends Base {}
+''',
+            {
+              'a|lib/refuse.dart': refuse,
+              'a|lib/base.dart':
+                  '''
+import 'package:angel3_container/angel3_container.dart';
+import 'package:angel3_framework/angel3_framework.dart';
+import 'refuse.dart';
+${injectable ? '@injectable' : ''}
+abstract class Base extends Service {
+  @override
+  @Refuse()
+  Future<List> index([params]) async => [];
+}
+''',
+            },
+          );
+          if (injectable) {
+            expect(errors, isEmpty);
+            expect(output, isTrue);
+          } else {
+            expect(errors.join(), contains('Base.index, which X inherits'));
+          }
+        },
+      );
+    }
+
     test('are the only annotations of a base that are copied', () async {
       var (errors, output) = await build(input('Base<int>'), {
         'a|lib/refuse.dart': refuse,

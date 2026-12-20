@@ -41,6 +41,12 @@ class StaticReflectionGenerator extends Generator {
     inPackage: 'angel3_framework',
   );
 
+  /// A service, whose methods the framework routes to, also those it inherits.
+  static const _service = TypeChecker.typeNamedLiterally(
+    'Service',
+    inPackage: 'angel3_framework',
+  );
+
   static const _controller = TypeChecker.typeNamedLiterally(
     'Controller',
     inPackage: 'angel3_framework',
@@ -174,22 +180,21 @@ class StaticReflectionGenerator extends Generator {
       for (var method in clazz.methods)
         if (!method.isStatic && !method.isPrivate && !method.isOperator) method,
     ];
-    if (methods.isNotEmpty) {
-      var described = [
-        for (var method in methods)
-          await _function(
-            method,
-            method.formalParameters,
+    var functions = [
+      for (var method in methods)
+        await _function(
+          method,
+          method.formalParameters,
+          buildStep,
+          inherited: await _inheritedAnnotations(
+            clazz,
             buildStep,
-            inherited: await _inheritedAnnotations(
-              clazz,
-              buildStep,
-              method: method,
-            ),
+            method: method,
           ),
-      ];
-      fields.add('methods: [${described.join(', ')}]');
-    }
+        ),
+      ...await _inheritedServiceMethods(clazz, buildStep),
+    ];
+    if (functions.isNotEmpty) fields.add('methods: [${functions.join(', ')}]');
 
     // The superclasses the library can name, whose declarations it inherits,
     // such as the `@ExposeWs` methods of a base controller.
@@ -391,57 +396,155 @@ class StaticReflectionGenerator extends Generator {
         if (overridden.isEmpty) continue;
         annotated = overridden.first;
       }
-      var described =
-          !isMixin &&
-          base.typeParameters.isEmpty &&
-          !base.isPrivate &&
-          _nameable(base, library) != null &&
-          _injectable.hasAnnotationOf(base);
-      var node = await buildStep.resolver.astNodeFor(
-        annotated.firstFragment,
-        resolve: true,
+      var expressions = await _handlerExpressions(
+        annotated,
+        clazz,
+        base,
+        buildStep,
+        (type) =>
+            _handlerAnnotation.isAssignableFromType(type) ||
+            (isController && _middleware.isAssignableFromType(type)) ||
+            (unexposable && _noExpose.isAssignableFromType(type)),
+        described: _describes(base, isMixin, library),
+        of: method == null
+            ? '${base.name}, which ${clazz.name} '
+                  '${isMixin ? 'mixes in' : 'extends'}'
+            : '${base.name}.${method.name}, which ${clazz.name}.'
+                  '${method.name} overrides',
+        routes: method == null
+            ? 'the routes of ${clazz.name}'
+            : 'the route of ${clazz.name}.${method.name}',
+        element: method ?? clazz,
       );
-      var metadata = switch (node) {
-        AnnotatedNode(:var metadata) => metadata,
-        _ => const <Annotation>[],
-      };
-      var expressions = <String>[];
-      for (var annotation in metadata) {
-        var type = annotation.elementAnnotation?.computeConstantValue()?.type;
-        if (type == null) continue;
-        if (!_handlerAnnotation.isAssignableFromType(type) &&
-            !(isController && _middleware.isAssignableFromType(type)) &&
-            !(unexposable && _noExpose.isAssignableFromType(type))) {
-          continue;
-        }
-        if (base.library == library) {
-          expressions.add(_qualifiedSource(annotation));
-          continue;
-        }
-        var source = _sourceIn(annotation, library);
-        if (source != null) {
-          expressions.add(source);
-        } else if (!described) {
-          var of = method == null
-              ? '${base.name}, which ${clazz.name} '
-                    '${isMixin ? 'mixes in' : 'extends'}'
-              : '${base.name}.${method.name}, which ${clazz.name}.'
-                    '${method.name} overrides';
-          var routes = method == null
-              ? 'the routes of ${clazz.name}'
-              : 'the route of ${clazz.name}.${method.name}';
-          throw InvalidGenerationSourceError(
-            '${annotation.toSource()}, an annotation of $of, names what this '
-            'library does not import, so the generated code cannot apply it '
-            'to $routes, which would then be served without it. Import what '
-            'it names in this library, as ${base.name}\'s library does.',
-            element: method ?? clazz,
-          );
-        }
-      }
       perClass.add(expressions);
     }
     return [for (var expressions in perClass.reversed) ...expressions];
+  }
+
+  /// Whether the reflector describes [base], an ancestor of a class of
+  /// [library] (see [_ancestors]), with generated data of its own.
+  static bool _describes(
+    InterfaceElement base,
+    bool isMixin,
+    LibraryElement library,
+  ) =>
+      !isMixin &&
+      base.typeParameters.isEmpty &&
+      !base.isPrivate &&
+      _nameable(base, library) != null &&
+      _injectable.hasAnnotationOf(base);
+
+  /// The annotations of [annotated], which is [base] or a method of it, whose
+  /// type [applies], as expressions of the library of [clazz].
+  ///
+  /// One that the library cannot write fails the build, with an error that
+  /// names it as one [of] the base, and the [routes] that would be served
+  /// without it; or is left out if [base] is [described], so that its own
+  /// data has it.
+  Future<List<String>> _handlerExpressions(
+    Element annotated,
+    ClassElement clazz,
+    InterfaceElement base,
+    BuildStep buildStep,
+    bool Function(DartType type) applies, {
+    required bool described,
+    required String of,
+    required String routes,
+    required Element element,
+  }) async {
+    var library = clazz.library;
+    var node = await buildStep.resolver.astNodeFor(
+      annotated.firstFragment,
+      resolve: true,
+    );
+    var metadata = switch (node) {
+      AnnotatedNode(:var metadata) => metadata,
+      _ => const <Annotation>[],
+    };
+    var expressions = <String>[];
+    for (var annotation in metadata) {
+      var type = annotation.elementAnnotation?.computeConstantValue()?.type;
+      if (type == null || !applies(type)) continue;
+      var source = base.library == library
+          ? _qualifiedSource(annotation)
+          : _sourceIn(annotation, library);
+      if (source != null) {
+        expressions.add(source);
+      } else if (!described) {
+        throw InvalidGenerationSourceError(
+          '${annotation.toSource()}, an annotation of $of, names what this '
+          'library does not import, so the generated code cannot apply it '
+          'to $routes, which would then be served without it. Import what '
+          'it names in this library, as ${base.name}\'s library does.',
+          element: element,
+        );
+      }
+    }
+    return expressions;
+  }
+
+  /// The methods of a service that the framework routes to.
+  static const _serviceMethods = [
+    'index',
+    'read',
+    'create',
+    'modify',
+    'update',
+    'remove',
+  ];
+
+  /// Descriptions of the methods that [clazz], a service, inherits without
+  /// overriding them, and the framework routes to, whose annotations guard
+  /// their routes: of a superclass or mixin that the reflector does not
+  /// describe, they would be lost. Only their annotations are described.
+  Future<List<String>> _inheritedServiceMethods(
+    ClassElement clazz,
+    BuildStep buildStep,
+  ) async {
+    if (!_service.isAssignableFrom(clazz)) return const [];
+    var functions = <String>[];
+    for (var name in _serviceMethods) {
+      if (clazz.methods.any((m) => m.name == name && !m.isStatic)) continue;
+      List<String>? own;
+      var perClass = <List<String>>[];
+      for (var (base, isMixin) in _ancestors(clazz)) {
+        var described = _describes(base, isMixin, clazz.library);
+        // Its own data describes the method, or the one that it inherits.
+        if (described && own == null) break;
+        var method = base.methods
+            .where((m) => m.name == name && !m.isStatic)
+            .firstOrNull;
+        if (method == null) continue;
+        // The one that runs, whose `@Middleware`s apply too.
+        var runs = own == null && !method.isAbstract;
+        var expressions = await _handlerExpressions(
+          method,
+          clazz,
+          base,
+          buildStep,
+          (type) =>
+              _handlerAnnotation.isAssignableFromType(type) ||
+              (runs && _middleware.isAssignableFromType(type)),
+          described: described,
+          of: '${base.name}.$name, which ${clazz.name} inherits',
+          routes: 'the route of ${clazz.name}.$name',
+          element: clazz,
+        );
+        if (runs) {
+          own = expressions;
+        } else {
+          perClass.add(expressions);
+        }
+      }
+      var inherited = [for (var e in perClass.reversed) ...e];
+      if (own == null || (own.isEmpty && inherited.isEmpty)) continue;
+      functions.add(
+        "StaticReflectedFunction('$name', const []"
+        '${own.isEmpty ? '' : ', annotations: [${own.join(', ')}]'}'
+        '${inherited.isEmpty ? '' : ', inheritedAnnotations: [${inherited.join(', ')}]'})',
+      );
+    }
+    return functions;
   }
 
   /// [annotation], of another library, as an expression of [library], with

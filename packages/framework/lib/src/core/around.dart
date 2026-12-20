@@ -195,12 +195,15 @@ Future<bool> _runAround(
 /// with those of the annotations of the last (see [withAnnotationHandlers]).
 class PipelineHandlers implements Iterator<RequestHandler> {
   final Iterator<RoutingResult<RequestHandler>> _routes;
-  final Reflector _reflector;
+  final Angel _app;
   Iterator<RequestHandler>? _handlers;
+
+  /// Those of the app that serves the request, and of the apps mounted on it.
+  late final List<Reflector> _reflectors = reflectorsOf(_app);
 
   PipelineHandlers(
     MiddlewarePipelineIterator<RequestHandler> pipeline,
-    this._reflector,
+    this._app,
   ) : _routes = pipeline;
 
   @override
@@ -213,7 +216,7 @@ class PipelineHandlers implements Iterator<RequestHandler> {
       if (!_routes.moveNext()) return false;
       _handlers = withAnnotationHandlers(
         _routes.current.handlers,
-        _reflector,
+        _reflectors,
       ).iterator;
     }
   }

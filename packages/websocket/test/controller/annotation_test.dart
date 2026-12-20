@@ -184,7 +184,9 @@ void main() {
       app
         ..get('/ws', ws.handleRequest)
         ..use('/guarded', GuardedService())
-        ..use('/refused', RefusedService());
+        ..use('/refused', RefusedService())
+        ..use('/mapped', GuardedService().map((data) => data, (data) => data))
+        ..use('/inheriting', InheritingService());
       await http.startServer('127.0.0.1', 0);
     });
 
@@ -214,6 +216,9 @@ void main() {
       ('guarded::create', 'service', 401),
       ('guarded::create', 'create', 401),
       ('refused::index', null, 403),
+      ('mapped::index', 'service', 401),
+      ('mapped::create', 'create', 401),
+      ('inheriting::index', 'inherited', 401),
     ]) {
       test('refuse $action, by ${refuse ?? '@Middleware'}', () async {
         var answer = await send(action, refuse: refuse);

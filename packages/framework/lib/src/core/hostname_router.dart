@@ -138,13 +138,19 @@ class HostnameRouter {
         }
         var pipeline = MiddlewarePipeline<RequestHandler>(resolved);
         // print('Pipeline: $pipeline');
+        var reflectors = reflectorsOf(app);
         var handlers = [
           for (var result in pipeline.routingResults)
-            ...withAnnotationHandlers(
-              result.allHandlers,
-              app.container.reflector,
-            ),
+            ...withAnnotationHandlers(result.allHandlers, reflectors),
         ];
+        // The app of the request stays the one that serves this router, whose
+        // reflectors may not describe the functions given to `ioc` here: read
+        // their annotations with those of this app, for `ioc` to find.
+        for (var handler in handlers) {
+          if (iocFunctions[handler] case var function?) {
+            handlersOfServed(function, reflectors);
+          }
+        }
         for (var handler in handlers) {
           // print(handler);
           // Avoid stack overflow.

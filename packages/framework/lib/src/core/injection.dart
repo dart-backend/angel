@@ -9,7 +9,8 @@ const List<Type> _primitiveTypes = [String, int, num, double, Null];
 /// Calling [ioc] also auto-serializes the result of a [handler].
 ///
 /// The handlers of the [HandlerAnnotation]s and the [Middleware]s on [handler]
-/// run before it, if the app's reflector describes it.
+/// run before it, if the reflector of the app, or of one mounted on it,
+/// describes it.
 ///
 /// Pass [injection] to describe the [handler]'s parameters explicitly instead
 /// of reflecting on it. This works without reflection (e.g. in AOT-compiled
@@ -34,7 +35,7 @@ RequestHandler ioc(
     ResponseContext res,
   ) {
     var app = req.app!;
-    var guards = handlersOfFunction(handler, app.container.reflector);
+    var guards = handlersOfServed(handler, reflectorsOf(app));
     if (guards.isEmpty) return app.executeHandler(contained, req, res);
     return runHandlers(
       [...guards, contained!].iterator,

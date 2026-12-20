@@ -91,3 +91,34 @@ abstract class MiddlewareMethods<T> extends Controller {
 
 @Refuse('service base')
 abstract class GuardedServiceBase<T> extends Service {}
+
+/// Bases and mixins of services whose methods require what an annotation
+/// checks, which the services inherit without overriding them.
+abstract class GuardedIndexBase<T> extends Service {
+  @override
+  @Refuse('inherited from a generic base')
+  Future<List> index([params]) async => [];
+
+  @override
+  Future read(id, [params]) async => {'id': id};
+}
+
+mixin GuardedIndexMixin on Service {
+  @override
+  @Refuse('inherited from a mixin')
+  Future<List> index([params]) async => [];
+
+  @override
+  @Middleware([refuse])
+  Future remove(id, [params]) async => {'id': id};
+
+  @override
+  Future read(id, [params]) async => {'id': id};
+}
+
+/// An unguarded override of a guarded method, inherited in its turn.
+abstract class OverridingIndexBase<T> extends GuardedIndexBase<T> {
+  @override
+  @Tag('override')
+  Future<List> index([params]) async => [];
+}

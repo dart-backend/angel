@@ -250,5 +250,49 @@ void main() {
       await refused('/service', 'service method');
       expect((await send('GET', '/service/5')).$1, 200);
     });
+
+    for (var (base, service) in <(String, Service Function())>[
+      ('a generic base', GenericIndexService.new),
+      ('a mixin', MixinIndexService.new),
+      ('a private base', PrivateIndexService.new),
+      ('a base that is not injectable', UndescribedIndexService.new),
+    ]) {
+      test('on a method that a service inherits from $base, without '
+          'overriding it, guards it', () async {
+        app.use('/service', service());
+        await refused('/service', 'inherited from $base');
+      });
+    }
+
+    test('on an inherited method does not guard another', () async {
+      app
+        ..use('/generic', GenericIndexService())
+        ..use('/mixin', MixinIndexService());
+      expect((await send('GET', '/generic/5')).$1, 200);
+      expect((await send('GET', '/mixin/5')).$1, 200);
+    });
+
+    test('on a method inherited through a class that is described guards '
+        'it', () async {
+      app.use('/service', DescribedIndexService());
+      await refused('/service', 'inherited from a mixin');
+    });
+
+    test('on the method that an inherited one overrides guards it', () async {
+      app.use('/service', OverridingIndexService());
+      await refused('/service', 'inherited from a generic base');
+    });
+  });
+
+  test('@Middleware on a method that a service inherits without overriding '
+      'it guards it', () async {
+    app
+      ..use('/mixin', MixinIndexService())
+      ..use('/described', DescribedIndexService());
+    for (var path in ['/mixin/5', '/described/5']) {
+      var (status, body) = await send('DELETE', path);
+      expect(status, 403);
+      expect(body, contains('middleware'));
+    }
   });
 }
