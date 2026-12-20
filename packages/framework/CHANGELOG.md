@@ -36,14 +36,14 @@
 * **Filtered bodies:** A middleware that changes `req.bodyAsMap` of a JSON body, as `validate` and `filterBody` of `angel3_validate` do, also changes what a service stores. The service read its own copy, so fields that the middleware removed were stored
 * **Forms sent to services:** The `400` of a service that is sent a form, or another body that is not JSON, says that JSON is expected, instead of "found null". It was a `500` from a service of `dynamic` data
 * **Route cache:** In production, a request with a crafted `X-HTTP-Method-Override` could make other requests get the wrong route, or a `404`, from the cache
-* **Detached responses:** The framework no longer writes to a detached response, nor runs the `responseFinalizers` on it
+* **Detached responses:** The framework no longer writes to a detached response, nor runs the `responseFinalizers` on it. A value the handler returns is ignored, also `true`: no later handler runs, such as a fallback that throws a `404`
 * **Failed detached responses:** If a handler fails after detaching, the client no longer waits for a response that never comes. Over HTTP/1 it gets a `500`, or the connection is closed if part of the response was sent; over HTTP/2 the stream is reset. A response the handler had already ended still finishes sending
 * **Errors after detaching:** An uncaught error in work that a handler left running, such as a WebSocket's, is logged, and no longer closes the request
 * **Closing services:** `Angel.close` waits for services to close, and closes each once. One that fails does not keep the others from closing
 * **Mounted apps:** An app that is mounted on several apps, or that also has its own driver, runs its startup hooks once, and is closed once the last app serving it stops. An app mounted on an app already running is the exception: stopping it with its own driver closes it. Mount it before the other app starts, or in a startup hook
 * **Parents of mounted apps:** An app mounted through `chain`, `group` or a router of your own gets its `parent`, so `findProperty` reads that app's configuration, and is closed with it
 * **Stopping apps:** Closing an app twice at once, as by two of its drivers, runs its shutdown hooks once, and the second call waits for the first
-* **Closing while starting:** Calling a driver's `close` during `startServer` stops the start, which then fails with a `StateError`. `close` waits for it up to `closeTimeout`. It used to leave a running server that could not be closed
+* **Closing while starting:** Calling a driver's `close` during `startServer` stops the start, which then fails with a `StateError`. `close` waits for it up to `closeTimeout`. Called by a startup hook, it returns at once, and the app is stopped once the hooks are done. It used to leave a running server that could not be closed
 * **Startup hooks:** A startup hook may add others, which run before the server starts to serve. It never ran, or made `startServer` fail with a `ConcurrentModificationError`
 * **Failed starts:** If `startServer` fails after the startup hooks have run, it closes its server and the app, instead of keeping the port
 * **HTTP/2 starts:** `AngelHttp2.startServer` can be tried again after a startup hook fails. `onHttp1` now ends when the driver is closed or drained

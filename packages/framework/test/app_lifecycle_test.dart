@@ -1281,6 +1281,72 @@ void main() {
       await driver.close();
     });
 
+    for (var mounted in [false, true]) {
+      test('${mounted ? 'of a mounted app ' : ''}that closes its own driver '
+          'does not wait for the start, which fails, and is stopped', () async {
+        var warnings = <String>[];
+        app = Angel(
+          logger: Logger.detached('test')
+            ..onRecord.listen((r) {
+              if (r.level == Level.WARNING) warnings.add(r.message);
+            }),
+        );
+        var api = Angel();
+        app.mount('/api', api);
+        var driver = AngelHttp(app)..closeTimeout = const Duration(minutes: 1);
+        app.shutdownHooks.add((_) => ran.add('stopped'));
+        (mounted ? api : app).startupHooks.add((_) async {
+          await driver.close();
+          expect(driver.server, isNull);
+          ran.add('closed');
+        });
+        await expectLater(
+          driver.startServer().timeout(const Duration(seconds: 5)),
+          throwsStateError,
+        );
+        expect(ran, ['closed', 'stopped']);
+        expect(warnings, isEmpty);
+      });
+    }
+
+    test('that closes another driver of the app, whose start waits for it, '
+        'does not wait for that start', () async {
+      var first = AngelHttp(app);
+      var second = AngelHttp(app)..closeTimeout = const Duration(minutes: 1);
+      app.shutdownHooks.add((_) => ran.add('stopped'));
+      app.startupHooks.add((_) async {
+        while (second.server == null) {
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+        }
+        await second.close();
+        ran.add('closed');
+      });
+      var starting = first.startServer();
+      var failed = expectLater(second.startServer(), throwsStateError);
+      await starting.timeout(const Duration(seconds: 5));
+      await failed;
+      expect(ran, ['closed']);
+      await first.close();
+      expect(ran, ['closed', 'stopped']);
+    });
+
+    test('that closes another driver that has started drains it, and ends '
+        'its start', () async {
+      var first = AngelHttp(app), second = AngelHttp(app);
+      app.shutdownHooks.add((_) => ran.add('stopped'));
+      await first.startServer();
+      var port = first.server!.port;
+      app.startupHooks.add((_) => first.close());
+      await second.startServer().timeout(const Duration(seconds: 5));
+      await expectLater(
+        http.get(Uri.parse('http://127.0.0.1:$port/')),
+        throwsA(anything),
+      );
+      expect(ran, isEmpty);
+      await second.close();
+      expect(ran, ['stopped']);
+    });
+
     test('added to an app by one of an app mounted on it runs', () async {
       var api = Angel();
       app.mount('/api', api);

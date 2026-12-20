@@ -10,6 +10,7 @@ import 'package:angel3_route/angel3_route.dart';
 import 'package:belatuk_combinator/belatuk_combinator.dart';
 import 'package:http_parser/http_parser.dart';
 import 'package:logging/logging.dart';
+import 'package:meta/meta.dart';
 import 'package:mime/mime.dart';
 import 'package:tuple/tuple.dart';
 
@@ -384,6 +385,12 @@ class Angel extends Routable {
   /// The start whose [_start] began the run of [_started], while it is in
   /// progress.
   _AppStart? _startingBy;
+
+  /// Whether the caller is part of startup hooks that run now, of this app
+  /// or of one mounted on it, as [_isStartingAround]: then it cannot wait for
+  /// a start of this app, as a driver's `close` does.
+  @internal
+  bool get isInStartupHook => _withMounted.any((app) => app._isStartingAround);
 
   /// The zone value of the [_HookRun] whose startup hooks run in the zone.
   static final Object _startingZoneKey = Object();
@@ -1065,11 +1072,12 @@ class Angel extends Routable {
     return getHandlerResult(handler, req, res).then((result) {
       if (result == null) {
         return false;
+      } else if (res.isDetached) {
+        // The handler writes the response itself, though it returned `true`:
+        // one after it, as a fallback that throws a 404, would end it.
+        return false;
       } else if (result is bool) {
         return result;
-      } else if (res.isDetached) {
-        // The handler writes the response itself.
-        return false;
       } else if (result != null) {
         return res.serialize(result);
       } else {

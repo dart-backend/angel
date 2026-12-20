@@ -194,6 +194,7 @@ void main() {
     for (var (name, value) in <(String, Object)>[
       ('a string', 'started'),
       ('a map', {'started': true}),
+      ('true', true),
     ]) {
       test('is left to the handler, of $name', () async {
         var app = Angel();
@@ -654,6 +655,41 @@ void main() {
         );
       });
     }
+
+    test('an error left by a handler just before it detaches is logged, and '
+        'closes neither the request nor the response', () async {
+      var events = <String>[];
+      app.get('/before', (req, res) async {
+        req.shutdownHooks.add(() => events.add('closed'));
+        scheduleMicrotask(() => throw StateError('A stray error.'));
+        // Until the error is caught, but not yet answered.
+        await Future<void>.value();
+        await Future<void>.value();
+        expect(res.isDetached, isFalse);
+        var io = (res as HttpResponseContext).detach()..write('a,');
+        await io.flush();
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        io.write('b');
+        events.add('written');
+        await io.close();
+        await req.close();
+      });
+      var rs = await get('/before');
+      expect(
+        await rs
+            .transform(utf8.decoder)
+            .join()
+            .timeout(const Duration(seconds: 3)),
+        'a,b',
+      );
+      expect(events, ['written', 'closed']);
+      expect(
+        logged,
+        contains(
+          allOf(contains('detached, of what its handler'), contains('stray')),
+        ),
+      );
+    });
 
     test('an error left by a handler that did not detach is handled as '
         'before', () async {

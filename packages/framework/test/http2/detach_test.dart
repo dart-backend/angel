@@ -82,6 +82,36 @@ void main() {
   ServerTransportStream detach(ResponseContext res) =>
       (res as Http2ResponseContext).detach();
 
+  /// Sends the headers and a part of [_body], then the rest later.
+  Future<void> sendInParts(ServerTransportStream stream) async {
+    stream
+      ..sendHeaders([Header.ascii(':status', '200')])
+      ..sendData(_body.sublist(0, 10));
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    stream.sendData(_body.sublist(10), endStream: true);
+  }
+
+  test('a detached response whose handler returns true is left to it, and no '
+      'handler runs after it', () async {
+    app.get('/true', (req, res) {
+      unawaited(sendInParts(detach(res)));
+      return true;
+    });
+    app.fallback((req, res) => throw AngelHttpException.notFound());
+    expect(await get('/true'), ('200', _body.length, null));
+  });
+
+  test('a response detached just after an error of what its handler left '
+      'running is left to the handler', () async {
+    app.get('/stray', (req, res) async {
+      scheduleMicrotask(() => throw StateError('A stray error.'));
+      await Future<void>.value();
+      await Future<void>.value();
+      await sendInParts(detach(res));
+    });
+    expect(await get('/stray'), ('200', _body.length, null));
+  });
+
   group('a detached response whose handler fails', () {
     test('finishes sending, once the handler closed it', () async {
       app.get('/closed', (req, res) {

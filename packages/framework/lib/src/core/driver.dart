@@ -64,8 +64,12 @@ abstract class Driver<
   /// serves one server, of one start.
   bool _startedOnce = false;
 
-  /// Whether [close] stopped waiting for [_starting], after [closeTimeout]:
-  /// the start then stops itself, once its startup hooks are done.
+  /// Whether [_starting] is in progress.
+  bool _isStarting = false;
+
+  /// Whether [close] does not wait for [_starting], after [closeTimeout], or
+  /// as a startup hook that the start waits for called it: the start then
+  /// stops itself, once its startup hooks are done.
   bool _startLeft = false;
 
   /// Starts, and returns the server.
@@ -110,12 +114,12 @@ abstract class Driver<
         ),
       );
     }
-    _startedOnce = true;
+    _startedOnce = _isStarting = true;
     var starting = _startServer(address, port);
     // Before the caller sees the failure, so that it may try again.
     _starting = starting.then<void>(
-      (_) {},
-      onError: (_) => _startedOnce = false,
+      (_) => _isStarting = false,
+      onError: (_) => _startedOnce = _isStarting = false,
     );
     return starting;
   }
@@ -254,7 +258,9 @@ abstract class Driver<
   /// fails, and stops it: the shutdown hooks of the startup hooks that ran
   /// run too. It waits up to [closeTimeout]: of startup hooks that run
   /// longer, it closes the server, so that its port is free, and returns,
-  /// and the start is stopped once they are done.
+  /// and the start is stopped once they are done. Called by a startup hook
+  /// that the start waits for, or by work that it started, it does so at
+  /// once, as each would wait for the other.
   ///
   /// A handler still running after [closeTimeout] cannot be stopped: its
   /// connection is closed, but it runs on while the hooks run and the app is
@@ -269,15 +275,20 @@ abstract class Driver<
     // server is closed, so the port is free, and the start stops itself
     // once they are done.
     if (_starting case var starting?) {
-      var done = await starting
-          .then((_) => true)
-          .timeout(closeTimeout, onTimeout: () => false);
+      var fromHook = _isStarting && app.isInStartupHook;
+      var done =
+          !fromHook &&
+          await starting
+              .then((_) => true)
+              .timeout(closeTimeout, onTimeout: () => false);
       if (!done) {
         _startLeft = true;
-        app.logger.warning(
-          'The startup hooks still ran after $closeTimeout; the driver is '
-          'closed, and the app is stopped once they are done.',
-        );
+        if (!fromHook) {
+          app.logger.warning(
+            'The startup hooks still ran after $closeTimeout; the driver is '
+            'closed, and the app is stopped once they are done.',
+          );
+        }
         if (server case var bound?) {
           server = null;
           await _closeUnserved(bound);
@@ -568,12 +579,35 @@ abstract class Driver<
             if (!done.isCompleted) done.complete();
           }
 
+          void logStray(Object error, StackTrace stackTrace) {
+            app.logger.severe(
+              'Uncaught error in the zone of a request whose response was '
+              'detached, of what its handler left running',
+              error,
+              Trace.from(stackTrace).terse,
+            );
+          }
+
           // Answers the request after a failure: of the handlers, or of what
-          // they left running in the zone of a response not detached.
-          void failed(Object error, StackTrace stackTrace) {
+          // they left running in the zone of a response not detached, if
+          // [stray].
+          void failed(
+            Object error,
+            StackTrace stackTrace, {
+            bool stray = false,
+          }) {
             var trace = Trace.from(stackTrace).terse;
+            // Whether the handler, which detached since, finishes the request.
+            var left = false;
             // TODO: To be revisited
             Future(() {
+                  // The handler runs on, and owns the response now.
+                  if (stray && res.isDetached) {
+                    left = true;
+                    logStray(error, stackTrace);
+                    return null;
+                  }
+
                   AngelHttpException e;
 
                   // As without the zone, of a FormatException too.
@@ -605,7 +639,9 @@ abstract class Driver<
                     trace,
                   );
                 })
-                .whenComplete(finish);
+                .whenComplete(() {
+                  if (!left) finish();
+                });
           }
 
           // Outside the request's zone, so that a failure to answer it is
@@ -624,15 +660,10 @@ abstract class Driver<
               // are neither ended nor closed, though it may still be
               // running, or have just returned, its work started.
               if (res.isDetached) {
-                app.logger.severe(
-                  'Uncaught error in the zone of a request whose response was '
-                  'detached, of what its handler left running',
-                  error,
-                  Trace.from(stackTrace).terse,
-                );
+                logStray(error, stackTrace);
                 return;
               }
-              failed(error, stackTrace);
+              failed(error, stackTrace, stray: true);
             },
           );
 
