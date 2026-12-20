@@ -438,26 +438,17 @@ class Angel extends Routable {
   );
 
   /// The [stop] or the [close] that runs the shutdown hooks of this app, or
-  /// closes it, while it does: it completes once that is done, and never
-  /// fails.
-  Future<void>? _stopping;
+  /// closes it, while it does.
+  _Stop? _stopping;
 
-  /// The zone value of the apps of the stops whose shutdown hooks, or closes
-  /// of services, run in the zone: a stop made by one of those cannot wait
-  /// for them, as they wait for it.
+  /// Whether this app has closed, so that its [close], which a subclass may
+  /// override, is not called again by a [stop], or the close of another app.
+  bool _isClosed = false;
+
+  /// The zone value of the [_Stop] whose shutdown hooks, or closes of
+  /// services, run in the zone: a stop made by one of those cannot wait for
+  /// it, as it waits for that one.
   static final Object _stoppingZoneKey = Object();
-
-  /// Completes once the stops in progress of this app and those mounted on
-  /// it are done, but those that the caller is part of.
-  Future<void> _othersStopped() {
-    var own = Zone.current[_stoppingZoneKey] as Set<Angel>? ?? const {};
-    var others = Set<Future<void>>.identity();
-    for (var app in _withMounted) {
-      if (own.contains(app)) continue;
-      if (app._stopping case var stopping?) others.add(stopping);
-    }
-    return Future.wait(others);
-  }
 
   /// Ends [start] in this app, as [runStartupHooks] does of one that failed;
   /// of the last of them, if none has completed, the run of its hooks is
@@ -631,7 +622,8 @@ class Angel extends Routable {
     await Future.wait([
       for (var app in apps)
         Future.sync(
-          () => identical(app, closing)
+          // One that has closed only closes the services added since.
+          () => identical(app, closing) || app._isClosed
               ? app._closeOwn(run)
               : runZoned(
                   app.close,
@@ -786,7 +778,8 @@ class Angel extends Routable {
   ///
   /// A subclass may override this to release what it holds, and must call
   /// `super.close()`. A [stop], as of a driver, and the close of an app this
-  /// one is mounted on, call the override too, once, if they close this app.
+  /// one is mounted on, call the override too, once, if they close this app,
+  /// but not if it has closed already.
   @override
   Future<void> close() async {
     // Called by a stop, or the close of another app, which has settled that
@@ -822,26 +815,21 @@ class Angel extends Routable {
         'shutdown hooks run, and its services close, once that stops too.',
       );
     }
-    var others = _othersStopped();
-    var done = Completer<void>();
+    var stop = _Stop(Zone.current[_stoppingZoneKey] as _Stop?);
+    var others = stop.waitFor([for (var app in _withMounted) ?app._stopping]);
     for (var app in apps) {
-      app._stopping = done.future;
+      app._stopping = stop;
     }
-    var outer = Zone.current[_stoppingZoneKey] as Set<Angel>? ?? const {};
     try {
       await runZoned(
         () => end(apps, others),
-        zoneValues: {
-          _stoppingZoneKey: Set<Angel>.identity()
-            ..addAll(outer)
-            ..addAll(apps),
-        },
+        zoneValues: {_stoppingZoneKey: stop},
       );
     } finally {
       for (var app in apps) {
         app._stopping = null;
       }
-      done.complete();
+      stop.done.complete();
     }
   }
 
@@ -872,9 +860,10 @@ class Angel extends Routable {
   /// hooks. An app that another stop is stopping already is left to it: this
   /// one waits until that one is done, as part of the hooks, whose failure
   /// that one alone reports. A stop, or a [close], made by a shutdown hook, or
-  /// by the close of a service, does not wait for the stop it is part of,
-  /// which would wait for it. With [onError], each failed hook is given to it; without, the
-  /// first error is rethrown once the apps are closed, and an error of
+  /// by the close of a service, does not wait for the stop it is part of, nor
+  /// for one that waits for that stop, as each would wait for the other. With
+  /// [onError], each failed hook is given to it; without, the first error is
+  /// rethrown once the apps are closed, and an error of
   /// closing them then is logged. The hooks are waited for for at most
   /// [hooksTimeout], if given, after which [onHooksTimeout] is called and the
   /// apps are closed anyway: a hook that fails then is given to [onError], or
@@ -1002,6 +991,7 @@ class Angel extends Routable {
     startupHooks.clear();
     shutdownHooks.clear();
     responseFinalizers.clear();
+    _isClosed = true;
     if (error case var e?) Error.throwWithStackTrace(e, errorTrace!);
   }
 
@@ -1328,6 +1318,49 @@ class _StartupHooks extends ListBase<AngelConfigurer> {
     var hooks = List.of(iterable);
     _hooks.insertAll(index, hooks);
     hooks.forEach(_note);
+  }
+}
+
+/// A [Angel.stop], or an [Angel.close], in progress, and the others it waits
+/// for, so that none waits for one that waits for it.
+class _Stop {
+  /// Completes once this is done, and never fails.
+  final done = Completer<void>();
+
+  /// The stop whose shutdown hook, or close of a service, made this one.
+  final _Stop? _parent;
+
+  /// The stops this one waits for: those of others, and those its hooks
+  /// made, which they may await.
+  final _waitsFor = Set<_Stop>.identity();
+
+  _Stop(this._parent) {
+    _parent?._waitsFor.add(this);
+  }
+
+  /// Completes once [stops] are done, but those that this one is part of, or
+  /// that wait, through any others, for one it is part of.
+  Future<void> waitFor(Iterable<_Stop> stops) {
+    var own = Set<_Stop>.identity();
+    for (var stop = _parent; stop != null; stop = stop._parent) {
+      own.add(stop);
+    }
+    var others = Set<_Stop>.identity()
+      ..addAll(stops.where((stop) => !stop._leadsTo(own)));
+    _waitsFor.addAll(others);
+    return Future.wait([for (var stop in others) stop.done.future]);
+  }
+
+  /// Whether this is one of [targets], or waits for one, through any others
+  /// in progress.
+  bool _leadsTo(Set<_Stop> targets) {
+    var seen = Set<_Stop>.identity();
+    bool search(_Stop stop) =>
+        targets.contains(stop) ||
+        (!stop.done.isCompleted &&
+            seen.add(stop) &&
+            stop._waitsFor.any(search));
+    return search(this);
   }
 }
 

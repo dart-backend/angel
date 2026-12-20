@@ -808,10 +808,11 @@ class HookedServiceEvent<Id, Data, T extends Service<Id, Data>> {
   }
 
   /// The record [result] of a method other than `index`, mapped by the maps
-  /// of [mapResult], which must give a record of type [Data].
+  /// of [mapResult], which must give a record of type [Data], and not `null`
+  /// for a record, though [Data] allows it, as `dynamic` does.
   Future<Data> _mapRecord(Data result) async {
     var mapped = await _mapResult(result);
-    if (mapped is Data) return mapped;
+    if (mapped is Data && (mapped != null || result == null)) return mapped;
     throw StateError(
       'A result map of $eventName gave no result of type $Data; a map that '
       'hides a record throws, as AngelHttpException.notFound().',

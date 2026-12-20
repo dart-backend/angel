@@ -663,8 +663,17 @@ class UploadedFile {
   }
 
   /// Reads the contents of the file as [String], using the given [encoding].
-  Future<String> readAsString({Encoding encoding = utf8}) {
-    return encoding.decoder.bind(data).join();
+  ///
+  /// Fails with a [BadRequestFormatException], a `400`, if the file is not of
+  /// that encoding.
+  Future<String> readAsString({Encoding encoding = utf8}) async {
+    try {
+      return await encoding.decoder.bind(data).join();
+    } on AngelHttpException {
+      rethrow;
+    } on FormatException catch (e, st) {
+      Error.throwWithStackTrace(badRequestOf('uploaded file', e, st), st);
+    }
   }
 }
 

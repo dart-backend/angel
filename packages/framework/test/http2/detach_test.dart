@@ -251,6 +251,29 @@ void main() {
       expect(await get('/own'), ('200', _body.length, null));
     });
 
+    for (var (name, end)
+        in <(String, void Function(StreamSink<StreamMessage>))>[
+          ('close it', (sink) => sink.close()),
+          (
+            'add the end of it',
+            (sink) => sink.add(DataStreamMessage(const [], endStream: true)),
+          ),
+        ]) {
+      test('is reset, if it failed to $name, as a stream is being '
+          'added', () async {
+        var adding = StreamController<StreamMessage>();
+        addTearDown(adding.close);
+        app.get('/busy', (req, res) {
+          var stream = detach(res)
+            ..sendHeaders([Header.ascii(':status', '200')]);
+          stream.outgoingMessages.addStream(adding.stream).ignore();
+          end(stream.outgoingMessages);
+        });
+        var (_, _, error) = await get('/busy');
+        expect(error, isA<StreamTransportException>());
+      });
+    }
+
     test('is reset, if the handler did not end it', () async {
       app.get('/open', (req, res) {
         detach(res)

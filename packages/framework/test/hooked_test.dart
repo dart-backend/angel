@@ -328,6 +328,26 @@ void main() {
       expect(ran, isFalse);
     });
 
+    test('that gives null for a record of a service of dynamic data is a '
+        'StateError, before the after hooks run', () async {
+      var ran = false;
+      // As `app.use` makes of a service, without type arguments.
+      var used = HookedService<dynamic, dynamic, Service>(typed);
+      used.beforeRead.listen((e) => e.mapResult((r) => null));
+      used.afterRead.listen((e) => ran = true);
+      var id = typed.inner.items.first['id'] as String;
+      await expectLater(used.read(id), throwsStateError);
+      expect(ran, isFalse);
+    });
+
+    test('may pass on the null that a service of dynamic data gave', () async {
+      var used = HookedService<dynamic, dynamic, Service>(typed);
+      used.beforeRead
+        ..listen((e) => e.mapResult((r) => r))
+        ..listen((e) => e.cancel());
+      expect(await used.read('1'), isNull);
+    });
+
     test('of index that gives a list of another element type gives the after '
         'hooks a list of the Data type', () async {
       Object? seen;

@@ -101,6 +101,15 @@ class _DrivenApp extends Angel {
   }
 }
 
+/// An app that fails as its driver begins to serve it.
+class _UnservableApp extends _ReleasingApp {
+  _UnservableApp(super.log, super.name);
+
+  @override
+  void optimizeForProduction({bool force = false}) =>
+      throw UnsupportedError('Cannot be served.');
+}
+
 void main() {
   late Angel app;
   late List<LogRecord> logged;
@@ -1667,7 +1676,82 @@ void main() {
     });
   });
 
+  group('stops at once that wait for each other complete', () {
+    const limit = Duration(seconds: 5);
+
+    for (var parentFirst in [false, true]) {
+      test('of an app and one mounted on it, whose shutdown hook closes the '
+          'first, ${parentFirst ? 'the first' : 'the mounted one'} stopped '
+          'first', () async {
+        var service = _PoolService(), mounted = _PoolService();
+        var app = Angel()..use('/pool', service);
+        var api = Angel()..use('/pool', mounted);
+        app.mount('/api', api);
+        var hooks = 0;
+        api.shutdownHooks.add((_) async {
+          hooks++;
+          // Once both stops have begun.
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+          await app.close();
+        });
+        var stops = [
+          for (var a in parentFirst ? [app, api] : [api, app]) a.stop(),
+        ];
+        await Future.wait(stops).timeout(limit);
+        expect(hooks, 1);
+        expect([service.closes, mounted.closes], [1, 1]);
+      });
+    }
+
+    test('of two apps whose shutdown hooks close each other', () async {
+      var one = Angel(), two = Angel();
+      var services = [_PoolService(), _PoolService()];
+      one.use('/pool', services[0]);
+      two.use('/pool', services[1]);
+      one.shutdownHooks.add((_) => two.close());
+      two.shutdownHooks.add((_) => one.close());
+      await Future.wait([one.stop(), two.stop()]).timeout(limit);
+      expect(services.map((s) => s.closes), [1, 1]);
+    });
+  });
+
   group('an overridden close', () {
+    test('is not called again by the driver of an app closed '
+        'already', () async {
+      var log = <String>[];
+      var app = _ReleasingApp(log, 'app');
+      var driver = AngelHttp(app);
+      await driver.startServer('127.0.0.1', 0);
+      await app.close();
+      await driver.close();
+      expect(log, ['app closing', 'app closed']);
+    });
+
+    test('is not called again by the driver whose start failed to '
+        'serve', () async {
+      var log = <String>[];
+      var app = _UnservableApp(log, 'app');
+      var driver = AngelHttp(app);
+      await expectLater(
+        driver.startServer('127.0.0.1', 0),
+        throwsUnsupportedError,
+      );
+      await driver.close();
+      expect(log, ['app closing', 'app closed']);
+    });
+
+    test('is not called again by the close of the app it is mounted '
+        'on', () async {
+      var log = <String>[];
+      var app = Angel(), api = _ReleasingApp(log, 'api');
+      app.mount('/api', api);
+      var driver = AngelHttp(api);
+      await driver.startServer('127.0.0.1', 0);
+      await driver.close();
+      await app.close();
+      expect(log, ['api closing', 'api closed']);
+    });
+
     test('is called once by the close of its driver, after the shutdown '
         'hooks', () async {
       var log = <String>[];

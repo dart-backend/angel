@@ -415,8 +415,8 @@ class _EndNotingStream extends ServerTransportStream {
 }
 
 /// [_sink], which calls [_onEnd] once a message of `endStream` is added to
-/// it, or it is closed. Of a stream added, a message is noted as [_sink]
-/// takes it.
+/// it, or it is closed, unless [_sink] refuses that, as while a stream is
+/// added. Of a stream added, a message is noted as [_sink] takes it.
 class _EndingSink implements StreamSink<StreamMessage> {
   final StreamSink<StreamMessage> _sink;
   final void Function() _onEnd;
@@ -429,7 +429,10 @@ class _EndingSink implements StreamSink<StreamMessage> {
   }
 
   @override
-  void add(StreamMessage event) => _sink.add(_noted(event));
+  void add(StreamMessage event) {
+    _sink.add(event);
+    _noted(event);
+  }
 
   @override
   void addError(Object error, [StackTrace? stackTrace]) =>
@@ -441,8 +444,9 @@ class _EndingSink implements StreamSink<StreamMessage> {
 
   @override
   Future close() {
+    var closed = _sink.close();
     _onEnd();
-    return _sink.close();
+    return closed;
   }
 
   @override
