@@ -10,7 +10,8 @@ import 'default_headers.dart';
 import 'http2_request_context.dart';
 
 class Http2ResponseContext extends ResponseContext<ServerTransportStream> {
-  /// The stream of the response: the one it was made with, but that it notes
+  /// The stream of the response, and of its request: the one it was made
+  /// with, but that it notes
   /// when it is ended, by `outgoingMessages.close()` or a message of
   /// `endStream`, whichever way it is reached, so that a driver lets a
   /// detached response that its handler ended, then failed, finish sending.
@@ -46,8 +47,8 @@ class Http2ResponseContext extends ResponseContext<ServerTransportStream> {
     ServerTransportStream stream,
     this._req, {
     @internal this.defaultHeaders,
-  }) : _raw = stream,
-       stream = _EndNotingStream(stream) {
+  }) : _raw = stream is _EndNotingStream ? stream._stream : stream,
+       stream = endNoting(stream) {
     this.app = app;
     _targetUri = _req?.uri;
   }
@@ -71,11 +72,22 @@ class Http2ResponseContext extends ResponseContext<ServerTransportStream> {
     return stream;
   }
 
-  /// The streams that were ended through the [stream] of their response.
+  /// The streams that were ended through their [endNoting].
   static final Expando<bool> _ended = Expando('ended');
 
+  static final Expando<_EndNotingStream> _endNoting = Expando('endNoting');
+
+  /// [stream], but that it notes when it is ended (see [endedByHandler]): the
+  /// same one each time, which a request and its response share.
+  @internal
+  static ServerTransportStream endNoting(ServerTransportStream stream) =>
+      stream is _EndNotingStream
+      ? stream
+      : _endNoting[stream] ??= _EndNotingStream(stream);
+
   /// Whether [stream], as the driver made it, was ended through the [stream]
-  /// of its response, as by the handler of a detached response.
+  /// of its response or of its request, as by the handler of a detached
+  /// response.
   @internal
   static bool endedByHandler(ServerTransportStream stream) =>
       _ended[stream] ?? false;

@@ -10,6 +10,16 @@ import 'package:test/test.dart';
 /// of it is still queued when the handler fails.
 final _body = List<int>.filled(300000, 120);
 
+/// A stream of no connection, which drops what is sent on it.
+class _FakeStream extends ServerTransportStream {
+  @override
+  final StreamSink<StreamMessage> outgoingMessages =
+      StreamController<StreamMessage>()..stream.drain<void>();
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 void main() {
   late Angel app;
   late AngelHttp2 http2;
@@ -175,6 +185,42 @@ void main() {
       expect(await get('/before'), ('200', _body.length, null));
     });
 
+    for (var (name, streamOf)
+        in <(String, ServerTransportStream Function(Http2RequestContext))>[
+          ('stream', (req) => req.stream!),
+          ('rawRequest', (req) => req.rawRequest!),
+        ]) {
+      test('finishes sending, once the handler closed it through the $name of '
+          'its request', () async {
+        app.get('/request', (req, res) {
+          detach(res);
+          var stream = streamOf(req as Http2RequestContext)
+            ..sendHeaders([Header.ascii(':status', '200')])
+            ..sendData(_body);
+          unawaited(stream.outgoingMessages.close());
+          throw StateError('Failed after closing.');
+        });
+        expect(await get('/request'), ('200', _body.length, null));
+      });
+    }
+
+    test('finishes sending, once the handler ended it through a response '
+        'context of its own, of the stream of the request', () async {
+      app.get('/own', (req, res) {
+        detach(res);
+        var own = Http2ResponseContext(
+          app,
+          (req as Http2RequestContext).stream!,
+          req,
+        );
+        own
+          ..add(_body)
+          ..close();
+        throw StateError('Failed after closing.');
+      });
+      expect(await get('/own'), ('200', _body.length, null));
+    });
+
     test('is reset, if the handler did not end it', () async {
       app.get('/open', (req, res) {
         detach(res)
@@ -187,6 +233,33 @@ void main() {
       expect(length, lessThan(_body.length));
       expect(error, isA<StreamTransportException>());
     });
+  });
+
+  test('the stream of a request is that of its response', () async {
+    bool? shared;
+    app.get('/shared', (req, res) {
+      var request = req as Http2RequestContext;
+      var response = res as Http2ResponseContext;
+      shared =
+          identical(request.stream, response.stream) &&
+          identical(request.rawRequest, response.stream);
+    });
+    await get('/shared');
+    expect(shared, isTrue);
+  });
+
+  test('a response context of the stream of another shares it, and notes the '
+      'headers it sends, and its end, of the stream the driver made', () {
+    var made = _FakeStream();
+    var stream = Http2ResponseContext(app, made, null).stream;
+    var other = Http2ResponseContext(app, stream, null);
+    expect(other.stream, same(stream));
+    expect(Http2ResponseContext.sentHeaders(made), isFalse);
+    other.add([120]);
+    expect(Http2ResponseContext.sentHeaders(made), isTrue);
+    expect(Http2ResponseContext.endedByHandler(made), isFalse);
+    other.stream.outgoingMessages.close();
+    expect(Http2ResponseContext.endedByHandler(made), isTrue);
   });
 
   test('a buffered response that its handler detached runs no finalizers, and '

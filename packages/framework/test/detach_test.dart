@@ -8,6 +8,24 @@ import 'package:angel3_mock_request/angel3_mock_request.dart';
 import 'package:logging/logging.dart';
 import 'package:test/test.dart';
 
+/// A response with nothing sent, whose headers cannot be set.
+class _UnanswerableResponse implements HttpResponse {
+  @override
+  int statusCode = 200;
+
+  @override
+  Duration? deadline;
+
+  @override
+  final List<Cookie> cookies = [];
+
+  @override
+  HttpHeaders get headers => throw const HttpException('No headers.');
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 void main() {
   late AngelHttp http;
 
@@ -288,6 +306,49 @@ void main() {
       expect(rs.headers.value('x-upstream'), isNull);
       expect(rs.headers.value('x-default'), 'kept');
       await rs.drain<void>();
+    });
+
+    /// What a server on [port] answers a GET of [path] over HTTP/1.0 with,
+    /// until it closes the connection.
+    Future<String> get10(int port, String path) async {
+      var socket = await Socket.connect('127.0.0.1', port);
+      try {
+        socket.write('GET $path HTTP/1.0\r\n\r\n');
+        return await utf8.decoder
+            .bind(socket)
+            .join()
+            .timeout(const Duration(seconds: 3));
+      } finally {
+        socket.destroy();
+      }
+    }
+
+    test('over HTTP/1.0 is answered with a 500, after a response over '
+        'HTTP/1.1, of a server not of the driver', () async {
+      app
+        ..get('/ok', (req, res) => 'ok')
+        ..get('/old', (req, res) {
+          (res as HttpResponseContext).detach();
+          throw StateError('Failed before writing.');
+        });
+      var other = await HttpServer.bind('127.0.0.1', 0);
+      addTearDown(() => other.close(force: true));
+      other.listen(driver.handleRequest);
+      await (await (await client.get(
+        '127.0.0.1',
+        other.port,
+        '/ok',
+      )).close()).drain<void>();
+      var answer = await get10(other.port, '/old');
+      expect(answer, startsWith('HTTP/1.0 500 '));
+      expect(answer, endsWith('500 Internal Server Error'));
+      expect(answer.toLowerCase(), isNot(contains('transfer-encoding')));
+    });
+
+    test('has its connection closed, if it cannot be answered', () async {
+      var response = _UnanswerableResponse();
+      await driver.endFailedDetachedResponse(response, StateError('Failed.'));
+      expect(response.deadline, Duration.zero);
     });
 
     test('is aborted, partly sent', () async {

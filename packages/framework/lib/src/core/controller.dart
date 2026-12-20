@@ -397,6 +397,10 @@ class Controller {
   /// Middleware it adds to [middleware] is among them, of every route of
   /// the controller; later changes to [middleware] are not.
   ///
+  /// They run before a middleware that this adds to [routable] too: one that
+  /// they need, as one that loads the user a guard checks, goes first in
+  /// [middleware], or in that of the class's `@Expose`.
+  ///
   /// A wildcard route that this adds, as `routable.all('*', ...)`, runs them
   /// for every request under the controller's path that it matches, though
   /// another route of the app serves it: of a controller at `/`, every

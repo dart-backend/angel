@@ -155,7 +155,22 @@ class Service<Id, Data> extends Routable {
 
   FutureOr<Data> Function(RequestContext, ResponseContext)? _readData;
 
+  /// The data of a request's body, as [readData] reads it: a
+  /// [FormatException] that it fails with is of what the client sent, a 400.
+  Future<Data> _readBody(RequestContext req, ResponseContext res) async {
+    try {
+      return (await readData!(req, res))!;
+    } on AngelHttpException {
+      rethrow;
+    } on FormatException catch (e, st) {
+      Error.throwWithStackTrace(badRequestOf('request body', e, st), st);
+    }
+  }
+
   /// A [Function] that reads the request body and converts it into [Data].
+  ///
+  /// A [FormatException] that it fails with, as a serializer's of a missing
+  /// field, is answered with a 400, with its message.
   FutureOr<Data> Function(RequestContext, ResponseContext)? get readData =>
       _readData;
 
@@ -369,7 +384,7 @@ class Service<Id, Data> extends Routable {
       (req, ResponseContext res) {
         return req.parseBody().then((_) async {
           return await create(
-            (await readData!(req, res))!,
+            await _readBody(req, res),
             mergeMap([
               {'query': req.queryParameters},
               restProvider,
@@ -425,7 +440,7 @@ class Service<Id, Data> extends Routable {
         return req.parseBody().then((_) async {
           return await modify(
             service._parseId(req.params['id']),
-            (await readData!(req, res))!,
+            await _readBody(req, res),
             mergeMap([
               {'query': req.queryParameters},
               restProvider,
@@ -452,7 +467,7 @@ class Service<Id, Data> extends Routable {
         return req.parseBody().then((_) async {
           return await update(
             service._parseId(req.params['id']),
-            (await readData!(req, res))!,
+            await _readBody(req, res),
             mergeMap([
               {'query': req.queryParameters},
               restProvider,
@@ -473,7 +488,7 @@ class Service<Id, Data> extends Routable {
         return req.parseBody().then((_) async {
           return await update(
             service._parseId(req.params['id']),
-            (await readData!(req, res))!,
+            await _readBody(req, res),
             mergeMap([
               {'query': req.queryParameters},
               restProvider,

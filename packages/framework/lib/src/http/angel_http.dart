@@ -225,9 +225,18 @@ class AngelHttp
   /// of this driver, as the HTTP/1 one of an [AngelHttp2].
   List<(String, List<String>)>? _defaultHeaders;
 
+  /// Those of a response's framing and connection are left out: `dart:io`
+  /// sets them for each, and refuses `transfer-encoding` over HTTP/1.0.
   static List<(String, List<String>)> _headersOf(HttpHeaders headers) {
+    const own = {
+      HttpHeaders.connectionHeader,
+      HttpHeaders.contentLengthHeader,
+      HttpHeaders.transferEncodingHeader,
+    };
     var all = <(String, List<String>)>[];
-    headers.forEach((name, values) => all.add((name, List.of(values))));
+    headers.forEach((name, values) {
+      if (!own.contains(name.toLowerCase())) all.add((name, List.of(values)));
+    });
     return all;
   }
 
@@ -277,8 +286,9 @@ class AngelHttp
         response.add(body);
         await response.close();
       } catch (e, st) {
-        // dart:io has closed the connection, if it could not end the
-        // response.
+        // The connection is closed, so that the client does not wait, unless
+        // dart:io did, as it does if it could not end the response.
+        response.deadline = Duration.zero;
         app.logger.warning(
           'Could not answer a detached response whose handler failed',
           e,

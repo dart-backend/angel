@@ -330,6 +330,10 @@ class Angel extends Routable {
   /// hooks are, or are about to be, gone. Make a new app to serve it again.
   /// So does the start of an app closed while its startup hooks run, once
   /// they are done: what they opened since is not closed.
+  ///
+  /// A hook may start its own app again, as with another driver: that start
+  /// does not wait for the hooks of the start it is made in, which wait for
+  /// it, so that it may complete, and its driver serve, before they are done.
   Future<AppStart> runStartupHooks() async {
     var start = _AppStart(this);
     var started = Set<Angel>.identity();
@@ -337,12 +341,18 @@ class Angel extends Routable {
       while (true) {
         var fresh = [
           for (var app in _withMounted)
-            if (started.add(app) || app._isStarting || app._newHooks.isNotEmpty)
+            if (started.add(app) ||
+                (app._startingBy == null
+                    ? app._newHooks.isNotEmpty
+                    : !app._isStartingAround))
               app,
         ];
         if (fresh.isEmpty) {
           // Closed while the hooks ran, as by a stop of it.
           if (started.any((app) => app._closing)) throw _closedError();
+          for (var app in started) {
+            if (app._startingBy == null) app._hasStarted = true;
+          }
           return start;
         }
         await Future.wait([for (var app in fresh) app._start(start)]);
@@ -365,8 +375,24 @@ class Angel extends Routable {
   /// one, of the hooks added since.
   Future<void>? _started;
 
-  /// Whether the run of [_started] is in progress.
-  bool _isStarting = false;
+  /// The start whose [_start] began the run of [_started], while it is in
+  /// progress.
+  _AppStart? _startingBy;
+
+  /// The zone value of the [_AppStart] whose startup hooks run in the zone.
+  static final Object _startingZoneKey = Object();
+
+  /// Whether the caller is part of the start that runs the hooks of this app
+  /// now, as a hook of it is: then it cannot wait for them, as they, or
+  /// those run with them, wait for it.
+  bool get _isStartingAround {
+    var start = Zone.current[_startingZoneKey] as _AppStart?;
+    while (start != null) {
+      if (identical(start, _startingBy)) return true;
+      start = start.outer;
+    }
+    return false;
+  }
 
   /// The [startupHooks] that the runs have begun since this app was first
   /// started.
@@ -381,8 +407,9 @@ class Angel extends Routable {
     ];
   }
 
-  /// The start whose [_start] began [_started].
-  _AppStart? _startedBy;
+  /// Whether a start of this app has completed, so that what its hooks
+  /// opened is in use, or was.
+  bool _hasStarted = false;
 
   /// Whether a stop or a [close] closes this app, or has closed it: then it
   /// does not start again.
@@ -415,21 +442,19 @@ class Angel extends Routable {
     return Future.wait(others);
   }
 
-  /// Ends [start] in this app, as [runStartupHooks] does of one that failed.
+  /// Ends [start] in this app, as [runStartupHooks] does of one that failed;
+  /// of the last of them, if none has completed, the run of its hooks is
+  /// forgotten.
   void _undoStart(_AppStart start) {
     _startsIn.remove(start);
-    if (_startsIn.isEmpty && identical(_startedBy, start)) {
-      _started = null;
-      _startedBy = null;
-    }
+    if (_startsIn.isEmpty && !_hasStarted) _started = null;
   }
 
   /// Ends this app's starts, as its last stop does, and marks it closing.
   void _endStarts() {
     _startsIn.clear();
     _started = null;
-    _isStarting = false;
-    _startedBy = null;
+    _startingBy = null;
     _closing = true;
   }
 
@@ -443,32 +468,36 @@ class Angel extends Routable {
     start._apps.add(this);
     var previous = _started;
     if (previous == null) {
-      _startedBy = start;
       _begunHooks = const [];
-    } else if (_isStarting || _newHooks.isEmpty) {
-      // A run in progress runs the hooks added meanwhile too.
+    } else if (_startingBy != null) {
+      // It runs the hooks added meanwhile too.
+      return _isStartingAround ? Future.value() : previous;
+    } else if (_newHooks.isEmpty) {
       return previous;
     }
     var begunBefore = _begunHooks;
-    late Future<void> run;
-    run = _runNewHooks().then<void>(
+    // Set before the hooks run, as one may start this app again at once.
+    var done = Completer<void>();
+    var run = _started = done.future;
+    _startingBy = start;
+    var hooks = runZoned(_runNewHooks, zoneValues: {_startingZoneKey: start});
+    hooks.then<void>(
       (_) {
-        if (identical(_started, run)) _isStarting = false;
+        if (identical(_started, run)) _startingBy = null;
+        done.complete();
       },
       onError: (Object e, StackTrace st) {
         // Forgotten, so that a retry runs its hooks again, though another
         // start, that waited for this run, is still undoing.
         if (identical(_started, run)) {
-          _isStarting = false;
+          _startingBy = null;
           _started = previous;
           _begunHooks = begunBefore;
-          if (previous == null) _startedBy = null;
         }
-        Error.throwWithStackTrace(e, st);
+        done.completeError(e, st);
       },
     );
-    _isStarting = true;
-    return _started = run;
+    return run;
   }
 
   /// Runs the [_newHooks], all at once, then those they added, until none
@@ -1185,6 +1214,9 @@ final class _AppStart extends AppStart {
 
   /// The apps it is in, until a stop ends it.
   final Set<Angel> _apps = Set.identity();
+
+  /// The start whose startup hooks this one was made in, if any.
+  final _AppStart? outer = Zone.current[Angel._startingZoneKey] as _AppStart?;
 
   _AppStart(this.app) : super._();
 }

@@ -486,7 +486,7 @@ Angel3 is a collection of packages: pick the ones a project needs. Each is descr
 * **`FormatException`:** one thrown by a handler is a `500`, where it was a `400`: see [Invalid input](#invalid-input).
 * **Mounted apps:** their startup and shutdown hooks run with those of the app they are mounted on. Remove code that runs them.
 * **Restarting:** a closed app cannot be started, and a driver serves one server: see [Starting and stopping](#starting-and-stopping).
-* **Controllers:** the controller's middleware runs on the routes of `configureRoutes` too. Remove it from that method if you add it there, or it runs twice.
+* **Controllers:** the controller's middleware runs on the routes of `configureRoutes` too. Remove it from that method if you add it there, or it runs twice. It also runs before a wildcard middleware added there, such as `routable.all('*', loadUser)`, which used to run first: if a guard of the controller needs it, put it first in `Controller.middleware`, or in the `middleware` of the class's `@Expose`.
 * **Canceled `index`:** the `after` hooks get a list, empty if there is no result, where they got `null`.
 
 The [CHANGELOG](CHANGELOG.md) has the full list.

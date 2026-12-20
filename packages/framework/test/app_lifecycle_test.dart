@@ -1339,6 +1339,77 @@ void main() {
       expect(ran, ['first', 'second', 'first']);
     });
 
+    test('of an app mounted on one whose hook fails, of two starts at once, '
+        'runs again on a retry', () async {
+      var api = Angel(), ready = false;
+      app.mount('/api', api);
+      api.startupHooks.add(hook('api'));
+      app.startupHooks.add((_) async {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        if (!ready) throw StateError('not ready');
+        ran.add('app');
+      });
+      await Future.wait([
+        for (var i = 0; i < 2; i++)
+          expectLater(app.runStartupHooks(), throwsStateError),
+      ]);
+      ready = true;
+      await app.runStartupHooks();
+      expect(ran, ['api', 'api', 'app']);
+    });
+
+    test('of an app that has started does not run again after a later start '
+        'fails', () async {
+      app.startupHooks.add(hook('first'));
+      var start = await app.runStartupHooks();
+      app.startupHooks.add((_) async {
+        await app.stop(start: start);
+        throw StateError('late');
+      });
+      await expectLater(app.runStartupHooks(), throwsStateError);
+      app.startupHooks.removeLast();
+      await app.runStartupHooks();
+      expect(ran, ['first']);
+    });
+
+    test('can serve its app with another driver', () async {
+      app.get('/', (req, res) => 'served');
+      late AngelHttp other;
+      app.startupHooks.add((app) async {
+        await hook('first')(app);
+        other = AngelHttp(app);
+        await other.startServer('127.0.0.1', 0);
+        app.startupHooks.add(hook('added'));
+      });
+      var driver = AngelHttp(app);
+      await driver
+          .startServer('127.0.0.1', 0)
+          .timeout(const Duration(seconds: 5));
+      expect(ran, ['first', 'added']);
+      app.shutdownHooks.add((_) => ran.add('stopped'));
+      await driver.close();
+      expect((await http.get(other.uri)).body, '"served"');
+      expect(ran, ['first', 'added']);
+      await other.close();
+      expect(ran, ['first', 'added', 'stopped']);
+    });
+
+    test('can start its app again at once, and each runs once', () async {
+      var api = Angel();
+      app.mount('/api', api);
+      app.startupHooks.add((app) async {
+        ran.add('app');
+        await app.runStartupHooks();
+      });
+      api.startupHooks.add((api) async {
+        ran.add('api');
+        await app.runStartupHooks();
+        await api.runStartupHooks();
+      });
+      await app.runStartupHooks().timeout(const Duration(seconds: 5));
+      expect(ran, unorderedEquals(['app', 'api']));
+    });
+
     test('added by one whose app is closed meanwhile does not run', () async {
       app.startupHooks.add((app) async {
         await hook('first')(app);
