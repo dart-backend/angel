@@ -35,7 +35,7 @@ RequestHandler ioc(
     ResponseContext res,
   ) {
     var app = req.app!;
-    var guards = handlersOfServed(handler, reflectorsOf(app));
+    var guards = handlersOfServed(handler, reflectorsOfRequest(req));
     if (guards.isEmpty) return app.executeHandler(contained, req, res);
     return runHandlers(
       [...guards, contained!].iterator,

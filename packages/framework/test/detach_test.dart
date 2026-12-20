@@ -230,6 +230,101 @@ void main() {
     }
   });
 
+  group('a response detached by a handler', () {
+    late Angel app;
+    late AngelHttp driver;
+    late List<String> events;
+
+    setUp(() {
+      events = [];
+      app = Angel(
+        logger: Logger.detached('test')
+          ..onRecord
+              .where((record) => record.level >= Level.WARNING)
+              .listen((record) => events.add('logged ${record.message}')),
+      );
+      driver = AngelHttp(app);
+    });
+
+    tearDown(() => driver.close());
+
+    for (var (name, wrap) in <(String, Object Function(WebSocket))>[
+      ('its WebSocket', (socket) => socket),
+      (
+        'a function that returns it',
+        (socket) =>
+            () => socket,
+      ),
+    ]) {
+      test('that returns $name is left to it, and its request open', () async {
+        var closed = Completer<void>();
+        app.get('/', (req, res) async {
+          req.shutdownHooks.add(() {
+            events.add('closed');
+            closed.complete();
+          });
+          (res as HttpResponseContext).detach();
+          var socket = await WebSocketTransformer.upgrade(
+            (req as HttpRequestContext).rawRequest!,
+          );
+          socket.listen((message) {
+            events.add('echoed');
+            socket.add(message);
+          }, onDone: req.close);
+          return wrap(socket);
+        });
+        var server = await driver.startServer();
+        var client = await WebSocket.connect('ws://127.0.0.1:${server.port}/');
+        var messages = StreamIterator(client);
+        for (var message in ['a', 'b']) {
+          client.add(message);
+          expect(await messages.moveNext(), isTrue);
+          expect(messages.current, message);
+        }
+        await client.close();
+        await closed.future.timeout(const Duration(seconds: 5));
+        expect(events, ['echoed', 'echoed', 'closed']);
+      });
+    }
+
+    test('has the Future that it returns awaited, whose error closes its '
+        'request', () async {
+      app.get('/', (req, res) {
+        req.shutdownHooks.add(() => events.add('closed'));
+        (res as HttpResponseContext).detach();
+        return Future<void>.delayed(Duration.zero, () {
+          events.add('failed');
+          throw StateError('late');
+        });
+      });
+      var rq = MockHttpRequest('GET', Uri.parse('/'));
+      await rq.close();
+      await driver.handleRequest(rq);
+      expect(events.first, 'failed');
+      expect(events, contains('closed'));
+    });
+
+    test('already, has the result of a later one, as of a guard of a '
+        'WebSocket', () async {
+      var results = <Object?>[];
+      app.get('/', (req, res) async {
+        var io = (res as HttpResponseContext).detach();
+        for (var guard in <RequestHandler>[
+          (req, res) => true,
+          (req, res) async => false,
+        ]) {
+          results.add(await app.getHandlerResult(guard, req, res));
+        }
+        await io.close();
+        await req.close();
+      });
+      var rq = MockHttpRequest('GET', Uri.parse('/'));
+      await rq.close();
+      await driver.handleRequest(rq);
+      expect(results, [true, false]);
+    });
+  });
+
   group('a response detached by a handler that then fails', () {
     late Angel app;
     late AngelHttp driver;

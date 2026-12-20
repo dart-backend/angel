@@ -3,6 +3,7 @@ import 'package:angel3_container/angel3_container.dart';
 import '../util.dart';
 import 'hooked_service.dart' show HookedService;
 import 'metadata.dart';
+import 'request_context.dart' show RequestContext;
 import 'routable.dart' show RequestHandler;
 import 'security.dart';
 import 'server.dart' show Angel;
@@ -139,6 +140,26 @@ List<Reflector> reflectorsOf(Angel app) {
   var result = List<Reflector>.unmodifiable(reflectors);
   if (fixed) _reflectors[app] = result;
   return result;
+}
+
+/// The reflectors of the apps that a `HostnameRouter` has run for each
+/// request, whose [RequestContext.app] stays the one that serves the router.
+final Expando<List<Reflector>> _hostedReflectors = Expando('hosted');
+
+/// Notes that a `HostnameRouter` runs an app of [reflectors] for [req], for
+/// [reflectorsOfRequest]. They stay, for what runs once the handlers have
+/// returned, as the actions of a WebSocket.
+void hostFor(RequestContext req, List<Reflector> reflectors) {
+  _hostedReflectors[req] = [...reflectors, ...?_hostedReflectors[req]];
+}
+
+/// The reflectors that may describe a function that runs for [req]: those of
+/// the app that serves it (see [reflectorsOf]), and of the apps that a
+/// `HostnameRouter` has run for it.
+List<Reflector> reflectorsOfRequest(RequestContext req) {
+  var reflectors = reflectorsOf(req.app!);
+  var hosted = _hostedReflectors[req];
+  return hosted == null ? reflectors : [...hosted, ...reflectors];
 }
 
 /// The handlers of the annotations of [function], as [handlersOfFunction]

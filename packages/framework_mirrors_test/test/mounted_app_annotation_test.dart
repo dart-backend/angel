@@ -44,6 +44,20 @@ class Handlers {
 
 class GuardedService extends MapService {}
 
+/// Has [guard] run before its routes.
+@Expose('/controller')
+class GuardedController extends Controller {
+  final RequestHandler guard;
+
+  GuardedController(this.guard);
+
+  @override
+  List<RequestHandler> get middleware => [guard];
+
+  @Expose('/x')
+  String x() => 'ran';
+}
+
 /// An app without a reflector, whose logger does not print that it has none.
 Angel plain() => Angel(logger: Logger.detached('plain'));
 
@@ -133,6 +147,56 @@ void main() {
       }
     }
   }
+
+  group('of a function given to ioc, in an app of a HostnameRouter, guard '
+      'it', () {
+    String open(RequestContext req, ResponseContext res) => 'ran';
+
+    for (var (where, path, add)
+        in <(String, String, Future<void> Function(Angel, RequestHandler))>[
+          (
+            'as middleware of a route',
+            '/x',
+            (app, guard) async => app.get('/x', open, middleware: [guard]),
+          ),
+          (
+            'inside chain',
+            '/x',
+            (app, guard) async => app.get('/x', chain([guard, open])),
+          ),
+          (
+            'inside a chain of a chain',
+            '/x',
+            (app, guard) async => app.get(
+              '/x',
+              chain([
+                chain([guard]),
+                open,
+              ]),
+            ),
+          ),
+          (
+            'in Controller.middleware',
+            '/controller/x',
+            (app, guard) =>
+                app.configure(GuardedController(guard).configureServer),
+          ),
+        ]) {
+      for (var nested in [false, true]) {
+        test('$where${nested ? ', of a router in another' : ''}', () async {
+          var hosted = Angel(reflector: const MirrorsReflector());
+          await add(hosted, explicit(Handlers().injected));
+          for (var i = 0; i < (nested ? 2 : 1); i++) {
+            hosted = plain()
+              ..fallback(
+                HostnameRouter(apps: {'api.test': hosted}).handleRequest,
+              );
+          }
+          expect((await get(hosted, path)).$1, 403);
+        });
+      }
+    }
+  });
 
   test('of an app mounted once the one that serves it has served a request '
       'guard its handlers', () async {

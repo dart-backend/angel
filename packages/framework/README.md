@@ -367,7 +367,7 @@ Future<void> echo(RequestContext req, ResponseContext res) async {
 }
 ```
 
-If the handler fails after detaching, the framework closes the request for it, and ends the response: with a `500` over HTTP/1, or by closing the connection if part of the response was sent, and by resetting the stream over HTTP/2. `res.isDetached` tells whether a response is detached. For WebSockets, use [`angel3_websocket`](https://pub.dev/packages/angel3_websocket), which does all this.
+What the handler returns after detaching is ignored, but a `Future` is awaited. If the handler fails after detaching, the framework closes the request for it, and ends the response: with a `500` over HTTP/1, or by closing the connection if part of the response was sent, and by resetting the stream over HTTP/2. `res.isDetached` tells whether a response is detached. For WebSockets, use [`angel3_websocket`](https://pub.dev/packages/angel3_websocket), which does all this.
 
 ## Mutual TLS
 

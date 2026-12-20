@@ -143,14 +143,10 @@ class HostnameRouter {
           for (var result in pipeline.routingResults)
             ...withAnnotationHandlers(result.allHandlers, reflectors),
         ];
-        // The app of the request stays the one that serves this router, whose
-        // reflectors may not describe the functions given to `ioc` here: read
-        // their annotations with those of this app, for `ioc` to find.
-        for (var handler in handlers) {
-          if (iocFunctions[handler] case var function?) {
-            handlersOfServed(function, reflectors);
-          }
-        }
+        // For the functions given to `ioc`, wherever they run: the app of
+        // the request stays the one that serves this router, whose reflectors
+        // may not describe them.
+        hostFor(req, reflectors);
         for (var handler in handlers) {
           // print(handler);
           // Avoid stack overflow.

@@ -1028,27 +1028,45 @@ class Angel extends Routable {
     }
   }
 
+  /// The result of [handler]: if it is a function, of calling it, and if that
+  /// is a [Future], a [Stream] or a function in its turn, of that one.
+  ///
+  /// `null` if [handler] detaches [res], whatever it returns: it may be a
+  /// stream still in use, as a `WebSocket`, which is not to be listened to.
   Future getHandlerResult(
     dynamic handler,
     RequestContext req,
     ResponseContext res,
+  ) => _handlerResult(handler, req, res, res.isDetached);
+
+  /// That of [getHandlerResult], of a [handler] that ran, if it did, once [res]
+  /// was detached already if [wasDetached], as the guards of a WebSocket's
+  /// actions do, whose results count.
+  Future _handlerResult(
+    dynamic handler,
+    RequestContext req,
+    ResponseContext res,
+    bool wasDetached,
   ) {
-    if (handler is RequestHandler) {
-      var result = handler(req, res);
-      return getHandlerResult(result, req, res);
+    if (handler is Future) {
+      return handler.then(
+        (result) => _handlerResult(result, req, res, wasDetached),
+      );
     }
 
-    if (handler is Future) {
-      return handler.then((result) => getHandlerResult(result, req, res));
+    if (res.isDetached && !wasDetached) return Future.value();
+
+    if (handler is RequestHandler) {
+      return _handlerResult(handler(req, res), req, res, wasDetached);
     }
 
     if (handler is Function) {
       var result = runContained(handler, req, res);
-      return getHandlerResult(result, req, res);
+      return _handlerResult(result, req, res, wasDetached);
     }
 
     if (handler is Stream) {
-      return getHandlerResult(handler.toList(), req, res);
+      return _handlerResult(handler.toList(), req, res, wasDetached);
     }
 
     return Future.value(handler);
