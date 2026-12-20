@@ -157,17 +157,17 @@ Future resolveInjection(
   }
 }
 
-/// Checks if an [InjectionRequest] can be sufficiently executed within the current request/response context.
+/// Checks if an [InjectionRequest] can be sufficiently executed within the
+/// current request/response context: whether each of its parameters that has a
+/// [Parameter.match] matches it.
 bool suitableForInjection(
   RequestContext req,
   ResponseContext res,
   InjectionRequest injection,
 ) {
-  return injection.parameters.values.any((p) {
-    if (p.match == null) return false;
-    var value = p.getValue(req);
-    return value == p.match;
-  });
+  return injection.parameters.values.every(
+    (p) => p.match == null || p.getValue(req) == p.match,
+  );
 }
 
 /// Handles a request with a DI-enabled handler.
@@ -177,9 +177,7 @@ RequestHandler handleContained(
   Container? container,
 ]) {
   return (RequestContext req, ResponseContext res) async {
-    if (injection.parameters.isNotEmpty &&
-        injection.parameters.values.any((p) => p.match != null) &&
-        !suitableForInjection(req, res, injection)) {
+    if (!suitableForInjection(req, res, injection)) {
       return Future.value(true);
     }
 

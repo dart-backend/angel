@@ -25,7 +25,7 @@ void main() {
 }
 
 void parameterMetaTests() {
-  Angel app;
+  late Angel app;
   late AngelHttp http;
 
   setUp(() {
@@ -168,6 +168,33 @@ void parameterMetaTests() {
     http.handleRequest(rq);
     await readResponse(rs);
     expect(rs.statusCode, 400);
+  });
+
+  test('a handler with several parameters to match runs only if all '
+      'do', () async {
+    app
+      ..get(
+        '/match-all',
+        ioc((
+          @Header('x-key', match: 'secret') String key,
+          @Query('mode', match: 'pos') String mode,
+        ) {
+          return 'ran';
+        }),
+      )
+      ..get('/match-all', (req, res) => 'skipped');
+
+    for (var (key, mode, expected) in [
+      ('secret', 'pos', 'ran'),
+      ('wrong', 'pos', 'skipped'),
+      ('secret', 'neg', 'skipped'),
+    ]) {
+      var rq = MockHttpRequest('GET', Uri.parse('/match-all?mode=$mode'))
+        ..headers.add('x-key', key);
+      await rq.close();
+      await http.handleRequest(rq);
+      expect(await readResponse(rq.response), json.encode(expected));
+    }
   });
 
   test('pattern matching', () async {

@@ -126,7 +126,9 @@ class Parameter {
   /// Inject the value of a key from the query.
   final String? query;
 
-  /// Only execute the handler if the value of this parameter matches the given value.
+  /// Only execute the handler if the value of this parameter matches the given
+  /// value. Of a handler with several such parameters, all must match;
+  /// otherwise the request goes on to the next handler.
   final dynamic match;
 
   /// Specify a default value.
