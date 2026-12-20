@@ -303,6 +303,7 @@ await http.close();
 ```
 
 * **One server for each driver.** Calling `startServer` again is a `StateError`, unless the start failed to bind, or in a startup hook. Make another driver for another server.
+* **Several drivers** can serve one app, as on two ports. The app's shutdown hooks run, and its services close, once the last driver closes. Close each driver yourself, not in a shutdown hook of the app.
 * **A closed app stays closed.** Make a new `Angel` to start again.
 * **Mounted apps** start and close with the app they are mounted on. Mount an app that also has a driver of its own before the other app starts, or in a startup hook: otherwise stopping it closes it, though the other still serves it.
 * **Services** are closed with the app, which waits up to `app.serviceCloseTimeout` (10 seconds by default) for each. `close` fails if one of them fails to close.

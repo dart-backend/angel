@@ -36,6 +36,16 @@ class _FailingWith extends Service {
   Future close() async => throw error;
 }
 
+/// A service that closes with [_close].
+class _ClosingService extends Service {
+  final Future<void> Function() _close;
+
+  _ClosingService(this._close);
+
+  @override
+  Future close() => _close();
+}
+
 /// A service whose close completes as [closing] does.
 class _HangingService extends Service {
   final closing = Completer<void>();
@@ -54,6 +64,37 @@ class _FlushingService extends HookedService {
   Future close() async {
     flushed.add('flushed');
     return super.close();
+  }
+}
+
+/// An app that releases what it holds in its own close.
+class _ReleasingApp extends Angel {
+  final List<String> log;
+  final String name;
+  final bool fails;
+
+  _ReleasingApp(this.log, this.name, {this.fails = false, super.logger});
+
+  @override
+  Future<void> close() async {
+    log.add('$name closing');
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    await super.close();
+    log.add('$name closed');
+    if (fails) throw StateError('$name failed');
+  }
+}
+
+/// An app whose close also closes its driver.
+class _DrivenApp extends Angel {
+  late final driver = AngelHttp(this);
+  int closes = 0;
+
+  @override
+  Future<void> close() async {
+    closes++;
+    await driver.close();
+    await super.close();
   }
 }
 
@@ -1150,6 +1191,275 @@ void main() {
       expect(done, isTrue);
       await both[0];
       expect(hooks, ['started']);
+    });
+  });
+
+  group('a stop that leaves the app open', () {
+    late Angel app;
+    late List<String> infos;
+
+    setUp(() {
+      infos = [];
+      app = Angel(
+        logger: Logger.detached('test')
+          ..onRecord.listen((r) {
+            if (r.message.startsWith('The app stays open')) {
+              infos.add(r.level.name);
+            }
+          }),
+      );
+    });
+
+    test('for another driver logs it, and the last one does not', () async {
+      var hooks = 0;
+      app.shutdownHooks.add((_) => hooks++);
+      var one = AngelHttp(app), two = AngelHttp(app);
+      await one.startServer('127.0.0.1', 0);
+      await two.startServer('127.0.0.1', 0);
+      await one.close();
+      expect(infos, ['INFO']);
+      expect(hooks, 0);
+      await two.close();
+      expect(infos, ['INFO']);
+      expect(hooks, 1);
+    });
+
+    test('does not log of a start it did not end', () async {
+      var start = await app.runStartupHooks();
+      var other = await app.runStartupHooks();
+      await app.stop(start: null);
+      expect(infos, isEmpty);
+      await app.stop(start: start);
+      await app.stop(start: start);
+      expect(infos, ['INFO']);
+      await app.stop(start: other);
+      await app.close();
+      expect(infos, ['INFO']);
+    });
+  });
+
+  group('a startup hook', () {
+    late Angel app;
+    late List<String> ran;
+
+    setUp(() {
+      app = Angel();
+      ran = [];
+    });
+
+    AngelConfigurer hook(String name) => (_) async {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      ran.add(name);
+    };
+
+    test('added once the app has started runs with its next start, '
+        'once', () async {
+      app.startupHooks.add(hook('first'));
+      await app.runStartupHooks();
+      app.startupHooks.add(hook('late'));
+      await Future.wait([app.runStartupHooks(), app.runStartupHooks()]);
+      expect(ran, ['first', 'late']);
+      await app.runStartupHooks();
+      expect(ran, ['first', 'late']);
+    });
+
+    test('added by another runs before the server serves, and so do those it '
+        'adds', () async {
+      app.startupHooks.add((app) {
+        app.startupHooks.add((app) async {
+          await hook('second')(app);
+          app.startupHooks.add(hook('third'));
+        });
+        ran.add('first');
+      });
+      var driver = AngelHttp(app);
+      await driver.startServer('127.0.0.1', 0);
+      expect(ran, ['first', 'second', 'third']);
+      await driver.close();
+    });
+
+    test('added to an app by one of an app mounted on it runs', () async {
+      var api = Angel();
+      app.mount('/api', api);
+      api.startupHooks.add((_) async {
+        await hook('api')(api);
+        app.startupHooks.add(hook('app'));
+      });
+      await app.runStartupHooks();
+      expect(ran, ['api', 'app']);
+    });
+
+    test('added twice runs twice', () async {
+      var twice = hook('twice');
+      app.startupHooks
+        ..add(twice)
+        ..add(twice);
+      await app.runStartupHooks();
+      expect(ran, ['twice', 'twice']);
+    });
+
+    test('added late that fails fails its start alone, and runs again on a '
+        'retry', () async {
+      var ready = false;
+      app.startupHooks.add(hook('first'));
+      var start = await app.runStartupHooks();
+      app.startupHooks.add((_) async {
+        if (!ready) throw StateError('not ready');
+        ran.add('late');
+      });
+      await expectLater(app.runStartupHooks(), throwsStateError);
+      ready = true;
+      var retry = await app.runStartupHooks();
+      expect(ran, ['first', 'late']);
+
+      app.shutdownHooks.add((_) => ran.add('stopped'));
+      await app.stop(start: start);
+      expect(ran, ['first', 'late']);
+      await app.stop(start: retry);
+      expect(ran, ['first', 'late', 'stopped']);
+    });
+
+    test('added by another that fails, of two starts at once, has both run '
+        'again on a retry', () async {
+      var ready = false;
+      app.startupHooks.add((app) async {
+        await hook('first')(app);
+        if (ready) return;
+        app.startupHooks.add((_) async {
+          if (!ready) throw StateError('not ready');
+          ran.add('second');
+        });
+      });
+      await Future.wait([
+        for (var i = 0; i < 2; i++)
+          expectLater(app.runStartupHooks(), throwsStateError),
+      ]);
+      ready = true;
+      await app.runStartupHooks();
+      expect(ran, ['first', 'second', 'first']);
+    });
+
+    test('added by one whose app is closed meanwhile does not run', () async {
+      app.startupHooks.add((app) async {
+        await hook('first')(app);
+        app.close().ignore();
+        app.startupHooks.add(hook('second'));
+      });
+      await expectLater(app.runStartupHooks(), throwsStateError);
+      expect(ran, ['first']);
+    });
+  });
+
+  group('closes at once', () {
+    test('of an app close its services once, and all wait for them', () async {
+      var app = Angel(), service = _PoolService();
+      app.use('/pool', service);
+      var first = app.close();
+      await app.close();
+      expect(service.closed, isTrue);
+      await first;
+      expect(service.closes, 1);
+    });
+
+    test('of an app and its driver close its services once', () async {
+      var app = Angel(), service = _PoolService();
+      app.use('/pool', service);
+      var driver = AngelHttp(app);
+      await driver.startServer('127.0.0.1', 0);
+      await Future.wait([app.close(), driver.close()]);
+      expect(service.closed, isTrue);
+      expect(service.closes, 1);
+    });
+
+    test('of an app and one mounted on it close its services once', () async {
+      var app = Angel(), api = Angel(), service = _PoolService();
+      api.use('/pool', service);
+      app.mount('/api', api);
+      await Future.wait([api.close(), app.close()]);
+      expect(service.closed, isTrue);
+      expect(service.closes, 1);
+    });
+
+    test('by the close of a service of the app do not wait for it', () async {
+      var app = Angel();
+      var closed = false;
+      app.use(
+        '/closing',
+        _ClosingService(() async {
+          await app.close();
+          closed = true;
+        }),
+      );
+      await app.close().timeout(const Duration(seconds: 5));
+      expect(closed, isTrue);
+    });
+  });
+
+  group('an overridden close', () {
+    test('is called once by the close of its driver, after the shutdown '
+        'hooks', () async {
+      var log = <String>[];
+      var app = _ReleasingApp(log, 'app');
+      var service = _PoolService();
+      app
+        ..use('/pool', service)
+        ..shutdownHooks.add((_) => log.add('hook'));
+      var driver = AngelHttp(app);
+      await driver.startServer('127.0.0.1', 0);
+      await driver.close();
+      expect(log, ['hook', 'app closing', 'app closed']);
+      expect(service.closes, 1);
+    });
+
+    test('is called once by its own caller, and of the apps mounted on '
+        'it', () async {
+      var log = <String>[];
+      var app = _ReleasingApp(log, 'app'), api = _ReleasingApp(log, 'api');
+      var service = _PoolService();
+      api.use('/pool', service);
+      app.mount('/api', api);
+      await app.close();
+      expect(log, ['app closing', 'api closing', 'api closed', 'app closed']);
+      expect(service.closes, 1);
+    });
+
+    test('is not called by a driver that leaves the app open', () async {
+      var log = <String>[];
+      var app = _ReleasingApp(log, 'app');
+      var one = AngelHttp(app), two = AngelHttp(app);
+      await one.startServer('127.0.0.1', 0);
+      await two.startServer('127.0.0.1', 0);
+      await one.close();
+      expect(log, isEmpty);
+      await two.close();
+      expect(log, ['app closing', 'app closed']);
+    });
+
+    test('that closes the driver of the app completes', () async {
+      var app = _DrivenApp(), service = _PoolService();
+      app.use('/pool', service);
+      await app.driver.startServer('127.0.0.1', 0);
+      await app.close().timeout(const Duration(seconds: 5));
+      expect(service.closes, 1);
+
+      var other = _DrivenApp();
+      await other.driver.startServer('127.0.0.1', 0);
+      await other.driver.close().timeout(const Duration(seconds: 5));
+      expect(other.closes, 1);
+    });
+
+    test('that fails fails the stop, once all are closed; another failure '
+        'is logged', () async {
+      var log = <String>[], records = <LogRecord>[];
+      var logger = Logger.detached('test')..onRecord.listen(records.add);
+      var app = _ReleasingApp(log, 'app', fails: true, logger: logger);
+      var api = _ReleasingApp(log, 'api', fails: true, logger: logger);
+      app.mount('/api', api);
+      await expectLater(app.stop(), throwsStateError);
+      expect(log, containsAll(['app closed', 'api closed']));
+      expect(records.where((r) => r.message == 'Failed to close an app'), [
+        isA<LogRecord>(),
+      ]);
     });
   });
 }

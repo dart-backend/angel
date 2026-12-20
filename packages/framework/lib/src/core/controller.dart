@@ -193,11 +193,23 @@ class Controller {
       if (annotation.reflectee case HandlerAnnotation a) a.handler,
   ];
 
+  /// The methods of [Controller] that a subclass may override, which are
+  /// never routes: a request could otherwise call [configureRoutes] with the
+  /// app, and so add its routes to it.
+  static const _ownMethods = {
+    'configureServer',
+    'applyRoutes',
+    'routesMethod',
+    'configureRoutes',
+    'findExpose',
+  };
+
   /// Whether the public method [declaration], found through the reflector,
   /// is a route of this controller. All are, but those annotated
   /// `@noExpose`, or that override one that is, without an `@Expose` of
-  /// their own; a subclass may keep others off its routes, such as those of
-  /// another protocol.
+  /// their own, and the overrides of the methods of [Controller] itself, as
+  /// [configureRoutes]; a subclass may keep others off its routes, such as
+  /// those of another protocol.
   @protected
   bool routesMethod(ReflectedDeclaration declaration) => true;
 
@@ -244,7 +256,7 @@ class Controller {
       }
 
       // Those the controller keeps off its routes.
-      if (!routesMethod(decl)) return;
+      if (_ownMethods.contains(methodName) || !routesMethod(decl)) return;
 
       // Ignore built-in methods.
       if (methodName != 'toString' &&

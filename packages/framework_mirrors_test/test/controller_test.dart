@@ -1,7 +1,11 @@
+// The overrides of OwnMethodsController are what its test is about.
+// ignore_for_file: unnecessary_overrides
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:angel3_container/angel3_container.dart';
 import 'package:angel3_container_mirrors/angel3_container_mirrors.dart';
 import 'package:angel3_framework/angel3_framework.dart';
 import 'package:angel3_framework/http.dart';
@@ -84,6 +88,34 @@ class OverridingController extends MiddleController {
 
   @override
   String open() => 'open';
+}
+
+/// Overrides each method of [Controller].
+@Expose('/own')
+class OwnMethodsController extends Controller {
+  @override
+  Future<void> configureServer(Angel app) => super.configureServer(app);
+
+  @override
+  Future<String> applyRoutes(
+    Router<RequestHandler> router,
+    Reflector reflector,
+  ) => super.applyRoutes(router, reflector);
+
+  @override
+  bool routesMethod(ReflectedDeclaration declaration) =>
+      super.routesMethod(declaration);
+
+  @override
+  void configureRoutes(Routable routable) {
+    routable.get('/configured', (req, res) => 'configured');
+  }
+
+  @override
+  Expose? findExpose(Reflector reflector, {bool concreteOnly = false}) =>
+      super.findExpose(reflector, concreteOnly: concreteOnly);
+
+  String own() => 'own';
 }
 
 @Expose('/named', as: 'foo')
@@ -177,6 +209,26 @@ void main() {
     var controller = OverridingController();
     await app.configure(controller.configureServer);
     expect(controller.routeMappings.keys, ['published', 'open']);
+  });
+
+  test('an override of a method of Controller is no route', () async {
+    var app = Angel(reflector: MirrorsReflector());
+    var controller = OwnMethodsController();
+    await app.configure(controller.configureServer);
+    expect(controller.routeMappings.keys, ['own']);
+
+    var driver = AngelHttp(app);
+    Future<int> status(String path) async {
+      var rq = MockHttpRequest('GET', Uri(path: path));
+      await rq.close();
+      await driver.handleRequest(rq);
+      return rq.response.statusCode;
+    }
+
+    expect(await status('/own/configure_routes'), 404);
+    expect(await status('/configured'), 404);
+    expect(await status('/own/configured'), 200);
+    expect(await status('/own/own'), 200);
   });
 
   test('middleware', () async {

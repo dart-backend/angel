@@ -8,6 +8,7 @@
 * **Breaking:** An app that is closing or closed, or that is closed while its startup hooks run, cannot be started: `startServer` and `Angel.runStartupHooks` fail with a `StateError`. Make a new app instead
 * **Breaking:** A driver serves one server: calling `startServer` again while it starts, or once it has started, is a `StateError`. It used to bind a second server and lose track of the first. Make another driver for another server. A start that failed to bind, or in a startup hook, may be tried again
 * **Breaking:** A mounted app starts and closes with the app it is mounted on: its startup and shutdown hooks run, and its services close, where none of that happened. Remove any code that does it itself. `Angel.close` of an app that a running app serves leaves it open: close the running app instead
+* **Breaking:** An app served by several drivers closes, and runs its shutdown hooks, with the last of them, where it did with the first. Close each driver yourself, not in a shutdown hook of the app, which would never run. A driver that leaves the app open logs it
 * **Breaking:** `Angel.close`, and so a driver's `close`, fails if a service fails to close. The error used to go uncaught
 * **Breaking:** `Angel.children` also lists the apps mounted through `chain`, `group` or a router of your own, not only through `mount`
 * **Breaking:** Routes added by a controller's `configureRoutes` run the same middleware as the routes of its methods: that of the class's `@Expose` (or `Controller.expose`), the handlers of the class's annotations, then `Controller.middleware`. They ran none of it before. Each runs once per request. If `configureRoutes` adds that middleware itself, remove it, or it runs twice
@@ -30,6 +31,7 @@
 ### Fixes in 10.5.0
 
 * **Errors:** In production, an unexpected error is answered with `500 Internal Server Error`. Its text, which could hold a connection string or a file path, was sent to the client; it is now only logged
+* **Controllers:** A controller's override of `configureRoutes`, or of another method of `Controller`, is no longer a route. With a reflector, `GET /<controller>/configure_routes` called it, and outside production each request added the controller's routes to the root of the app
 * **Filtered bodies:** A middleware that changes `req.bodyAsMap` of a JSON body, as `validate` and `filterBody` of `angel3_validate` do, also changes what a service stores. The service read its own copy, so fields that the middleware removed were stored
 * **Forms sent to services:** The `400` of a service that is sent a form, or another body that is not JSON, says that JSON is expected, instead of "found null". It was a `500` from a service of `dynamic` data
 * **Route cache:** In production, a request with a crafted `X-HTTP-Method-Override` could make other requests get the wrong route, or a `404`, from the cache
@@ -41,6 +43,7 @@
 * **Parents of mounted apps:** An app mounted through `chain`, `group` or a router of your own gets its `parent`, so `findProperty` reads that app's configuration, and is closed with it
 * **Stopping apps:** Closing an app twice at once, as by two of its drivers, runs its shutdown hooks once, and the second call waits for the first
 * **Closing while starting:** Calling a driver's `close` during `startServer` stops the start, which then fails with a `StateError`. `close` waits for it up to `closeTimeout`. It used to leave a running server that could not be closed
+* **Startup hooks:** A startup hook may add others, which run before the server starts to serve. It never ran, or made `startServer` fail with a `ConcurrentModificationError`
 * **Failed starts:** If `startServer` fails after the startup hooks have run, it closes its server and the app, instead of keeping the port
 * **HTTP/2 starts:** `AngelHttp2.startServer` can be tried again after a startup hook fails. `onHttp1` now ends when the driver is closed or drained
 * **Late chains:** Adding a `chain` after the routes are optimized for production logs a warning, as adding a route or a mount does
