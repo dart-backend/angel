@@ -290,6 +290,8 @@ A driver, such as `AngelHttp`, runs the app's `startupHooks` before it serves re
 var app = Angel();
 
 app.startupHooks.add((app) async {
+  // Already open, if another hook failed and the start is tried again.
+  if (app.container.has<Database>()) return;
   var db = await Database.connect();
   app.container.registerSingleton<Database>(db);
   app.shutdownHooks.add((_) => db.close());
@@ -303,6 +305,7 @@ await http.close();
 ```
 
 * **One server for each driver.** Calling `startServer` again is a `StateError`, unless the start failed to bind, or in a startup hook. Make another driver for another server.
+* **A start tried again** runs every startup hook again, also those that did not fail, and keeps what they registered or opened. Write hooks that can run twice, as the one above, which checks the container first: `registerSingleton` fails if the type already has a singleton.
 * **Several drivers** can serve one app, as on two ports. The app's shutdown hooks run, and its services close, once the last driver closes. Close each driver yourself, not in a shutdown hook of the app.
 * **A closed app stays closed.** Make a new `Angel` to start again.
 * **Mounted apps** start and close with the app they are mounted on. Mount an app that also has a driver of its own before the other app starts, or in a startup hook: otherwise stopping it closes it, though the other still serves it.

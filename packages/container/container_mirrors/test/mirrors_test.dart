@@ -17,6 +17,23 @@ void main() {
     expect(const MirrorsReflector().reflectClass(_Root).supertypes, isEmpty);
   });
 
+  test('the annotations of a mixin are those of its application', () {
+    List<Object?> annotations(Type type) => [
+      for (var a in const MirrorsReflector().reflectClass(type).annotations)
+        if (a.reflectee case _Tag tag) tag.name,
+    ];
+    List<Object?> inherited(Type type) => [
+      for (var s in const MirrorsReflector().reflectClass(type).supertypes)
+        ...annotations(s),
+    ];
+
+    expect(annotations(_Mixing), ['own']);
+    expect(inherited(_Mixing), ['generic', 'mixin', 'base']);
+    // A mixin application with a name has its own, too.
+    expect(annotations(_Named), ['named', 'mixin']);
+    expect(inherited(_OfNamed), ['named', 'mixin', 'base']);
+  });
+
   test('futureOf', () {
     var r = MirrorsReflector();
     var fStr = r.reflectFutureOf(String);
@@ -34,6 +51,29 @@ void main() {
     expect(s1, s2);
   });
 }
+
+class _Tag {
+  final String name;
+
+  const _Tag(this.name);
+}
+
+@_Tag('base')
+class _Base {}
+
+@_Tag('mixin')
+mixin _Mixin on _Base {}
+
+@_Tag('generic')
+mixin _Generic<T> {}
+
+@_Tag('own')
+class _Mixing extends _Base with _Mixin, _Generic<int> {}
+
+@_Tag('named')
+class _Named = _Base with _Mixin;
+
+class _OfNamed extends _Named {}
 
 class _Root {}
 

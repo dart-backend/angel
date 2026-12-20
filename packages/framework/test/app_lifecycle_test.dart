@@ -46,6 +46,9 @@ class _ClosingService extends Service {
   Future close() => _close();
 }
 
+/// What a startup hook registers in the container.
+class _Database {}
+
 /// A service whose close completes as [closing] does.
 class _HangingService extends Service {
   final closing = Completer<void>();
@@ -1317,6 +1320,28 @@ void main() {
       expect(ran, ['first', 'late']);
       await app.stop(start: retry);
       expect(ran, ['first', 'late', 'stopped']);
+    });
+
+    test('that checks the container first, as the README\'s, opens what it '
+        'registers once, though another fails and the start is tried '
+        'again', () async {
+      var ready = false;
+      app.startupHooks.add((app) async {
+        if (app.container.has<_Database>()) return;
+        app.container.registerSingleton<_Database>(_Database());
+        ran.add('opened');
+        app.shutdownHooks.add((_) => ran.add('closed'));
+      });
+      app.startupHooks.add((_) {
+        if (!ready) throw StateError('The cache is not ready.');
+      });
+      var driver = AngelHttp(app);
+      await expectLater(driver.startServer(), throwsStateError);
+      ready = true;
+      await driver.startServer();
+      expect(ran, ['opened']);
+      await driver.close();
+      expect(ran, ['opened', 'closed']);
     });
 
     test('added by another that fails, of two starts at once, has both run '

@@ -162,9 +162,15 @@ class _ReflectedClassMirror extends ReflectedClass {
     return out;
   }
 
+  /// Those of the class, then, of the application of a mixin, as a class
+  /// `with` one has among its [supertypes], those of the mixin, which
+  /// `dart:mirrors` gives the application none of.
   @override
-  List<ReflectedInstance> get annotations =>
-      mirror.metadata.map((m) => _ReflectedInstanceMirror(m)).toList();
+  List<ReflectedInstance> get annotations => [
+    for (var m in mirror.metadata) _ReflectedInstanceMirror(m),
+    if (mirror.mixin != mirror)
+      for (var m in mirror.mixin.metadata) _ReflectedInstanceMirror(m),
+  ];
 
   @override
   List<ReflectedFunction> get constructors => _constructorsOf(mirror);

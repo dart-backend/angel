@@ -146,3 +146,37 @@ class HelpersController extends UndescribedHelpers {
   @Expose('/published')
   String published() => 'published';
 }
+
+/// Controllers with mixins of another library.
+@injectable
+@Expose('/mixin')
+class MixinController extends Controller with guards.Refusing {
+  String index() => 'served';
+}
+
+abstract class _MixinBase extends Controller with guards.Refusing {}
+
+@injectable
+@Expose('/mixin-child')
+class MixinChildController extends _MixinBase {
+  String index() => 'served';
+}
+
+@injectable
+@Expose('/mixins')
+@guards.Tag('own')
+class MixinsController extends guards.OuterBase
+    with guards.Tagging, guards.GenericTagging<int> {
+  String index() => 'served';
+}
+
+@injectable
+@Expose('/mixin-methods')
+class MixinMethodsController extends Controller
+    with guards.GuardedMixinMethods {
+  @override
+  String remove() => 'removed anyway';
+
+  @override
+  String helper() => 'secret';
+}

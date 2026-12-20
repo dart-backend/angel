@@ -86,8 +86,8 @@ abstract class ReflectedClass extends ReflectedType {
   List<Type> get supertypes => const [];
 
   /// The annotations of the superclasses that the reflector does not
-  /// describe through [supertypes], as a generic or a private one, farthest
-  /// first, that apply to the class too, as the [annotations] of a
+  /// describe through [supertypes], as a generic or a private one, or of
+  /// such mixins, farthest first, that apply to the class too, as the [annotations] of a
   /// superclass it describes do; none by default.
   ///
   /// `package:angel3_container_generator` lists those that the framework

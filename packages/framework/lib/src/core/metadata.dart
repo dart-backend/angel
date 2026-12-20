@@ -28,8 +28,8 @@ class Middleware {
 /// class's, and never replace them.
 ///
 /// Those of the class also run first on the routes the controller adds in
-/// `configureRoutes`, and those of its superclasses on its own routes, before
-/// its own.
+/// `configureRoutes`, and those of its superclasses, and of the mixins it
+/// uses, on its own routes, before its own.
 ///
 /// Annotations are read through the reflector: without reflection, or with a
 /// reflector that has no information about the controller, they are not, and

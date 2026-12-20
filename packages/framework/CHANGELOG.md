@@ -21,7 +21,7 @@
 
 ### New in 10.5.0
 
-* **Handler annotations:** An annotation that extends `HandlerAnnotation` adds a middleware, built from its arguments, to the routes of the `Controller` or controller method it is on, as `@RequireRole('admin')` of `angel3_auth` does. One on a class guards all its routes, and those of its subclasses; one on a method also guards a method that overrides it. With a `StaticReflector`, regenerate the reflection data with `angel3_container_generator` 10.1.0
+* **Handler annotations:** An annotation that extends `HandlerAnnotation` adds a middleware, built from its arguments, to the routes of the `Controller` or controller method it is on, as `@RequireRole('admin')` of `angel3_auth` does. One on a class or a mixin guards all the routes of the class, and those of its subclasses; one on a method also guards a method that overrides it. With a `StaticReflector`, regenerate the reflection data with `angel3_container_generator` 10.1.1; with `MirrorsReflector`, annotations on mixins need `angel3_container_mirrors` 10.1.1
 * **Security requirements:** `SecurityRequirement` has `roles`, `forbiddenStatus` (`403` by default, if it checks the user) and `description`, which tools such as `angel3_openapi` can list
 * **App lifecycle:** `Angel.runStartupHooks`, `Angel.runShutdownHooks` and `Angel.stop` start and stop an app, and the apps mounted on it, without a driver. `runStartupHooks` returns an `AppStart`, which `stop` can be given to end that start. `stop` takes an `onError`, and a time limit for the hooks
 * **Closing services:** `Angel.serviceCloseTimeout`, 10 seconds by default, limits how long closing an app waits for each service

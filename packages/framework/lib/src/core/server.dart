@@ -323,7 +323,9 @@ class Angel extends Routable {
   /// again, as a retry once what a hook needs is ready: it is ended in each
   /// app it started, and one that it ran the hooks of, left in no start,
   /// forgets their run, as does one whose hooks failed. What the hooks that
-  /// did not fail opened is not closed. Of an app that another start had
+  /// did not fail opened is not closed, nor what they registered in the
+  /// [container] removed: a hook that may be run again checks for it first,
+  /// as `registerSingleton` fails for a type that has one. Of an app that another start had
   /// started, only the hooks added since run again. The hooks that a hook
   /// added are removed as its run is forgotten, as it adds them again.
   ///

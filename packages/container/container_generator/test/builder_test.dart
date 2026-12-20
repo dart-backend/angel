@@ -183,6 +183,20 @@ class X extends $base {}
       expect(output, isTrue);
     });
 
+    test('of a mixin of another library that names what this one does not '
+        'import fail the build', () async {
+      var (errors, _) = await build(input('Controller with Guarded'), {
+        'a|lib/refuse.dart': refuse,
+        'a|lib/base.dart': '''
+import 'package:angel3_framework/angel3_framework.dart';
+import 'refuse.dart';
+@Refuse()
+mixin Guarded on Controller {}
+''',
+      });
+      expect(errors.join(), contains('Guarded, which X mixes in'));
+    });
+
     test('of a method of another library that names what this one does not '
         'import fail the build', () async {
       var (errors, _) = await build(

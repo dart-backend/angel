@@ -193,9 +193,9 @@ class StaticReflectionGenerator extends Generator {
       fields.add('supertypes: [${supertypes.join(', ')}]');
     }
 
-    // The handler annotations of the superclasses, which apply to the routes
+    // The handler annotations of the superclasses and mixins, which apply to the routes
     // of the class too: of those the reflector does not describe, as a
-    // generic or a private base controller, they would be lost.
+    // mixin, or a generic or a private base controller, they would be lost.
     var inherited = await _inheritedAnnotations(clazz, buildStep);
     if (inherited.isNotEmpty) {
       fields.add('inheritedAnnotations: [${inherited.join(', ')}]');
@@ -326,18 +326,37 @@ class StaticReflectionGenerator extends Generator {
     return '[${expressions.join(', ')}]';
   }
 
-  /// The [HandlerAnnotation]s of the superclasses of [clazz], farthest first,
-  /// as expressions of its library, which the framework applies to its
+  /// The superclasses of [clazz], but `Object`, and the mixins that it and
+  /// they apply, nearest first, each with whether it is a mixin.
+  static Iterable<(InterfaceElement, bool)> _ancestors(
+    ClassElement clazz,
+  ) sync* {
+    InterfaceElement? element = clazz;
+    while (element != null) {
+      for (var mixin in element.mixins.reversed) {
+        yield (mixin.element, true);
+      }
+      var supertype = element.supertype;
+      if (supertype == null || supertype.isDartCoreObject) return;
+      element = supertype.element;
+      yield (element, false);
+    }
+  }
+
+  /// The [HandlerAnnotation]s of the superclasses of [clazz], and of the
+  /// mixins that it and they apply (see [_ancestors]), farthest first, as
+  /// expressions of its library, which the framework applies to its
   /// routes, as those of its own annotations.
   ///
-  /// Of every superclass, so that one the reflector does not describe, as a
+  /// Of every one, so that one the reflector does not describe, as a
   /// generic, a private, or one not `@injectable`, keeps them. One that
   /// [clazz]'s library cannot write, as of a name it does not import, fails
   /// the build, as the routes would be served without its middleware; but
   /// of a superclass the reflector describes, which keeps it, it is left out.
+  /// It describes no mixin.
   ///
   /// With [method], of a method of [clazz], those of the methods of the
-  /// superclasses that it overrides instead, which the framework applies to
+  /// superclasses and mixins that it overrides instead, which the framework applies to
   /// its route, and their `@noExpose`, which keeps it from being one, unless
   /// it has an `@Expose`.
   Future<List<String>> _inheritedAnnotations(
@@ -348,12 +367,7 @@ class StaticReflectionGenerator extends Generator {
     var library = clazz.library;
     var unexposable = method != null && !_expose.hasAnnotationOf(method);
     var perClass = <List<String>>[];
-    for (
-      var s = clazz.supertype;
-      s != null && !s.isDartCoreObject;
-      s = s.element.supertype
-    ) {
-      var base = s.element;
+    for (var (base, isMixin) in _ancestors(clazz)) {
       Element annotated = base;
       if (method != null) {
         var overridden = base.methods.where(
@@ -363,6 +377,7 @@ class StaticReflectionGenerator extends Generator {
         annotated = overridden.first;
       }
       var described =
+          !isMixin &&
           base.typeParameters.isEmpty &&
           !base.isPrivate &&
           _nameable(base, library) != null &&
@@ -392,7 +407,8 @@ class StaticReflectionGenerator extends Generator {
           expressions.add(source);
         } else if (!described) {
           var of = method == null
-              ? '${base.name}, which ${clazz.name} extends'
+              ? '${base.name}, which ${clazz.name} '
+                    '${isMixin ? 'mixes in' : 'extends'}'
               : '${base.name}.${method.name}, which ${clazz.name}.'
                     '${method.name} overrides';
           var routes = method == null

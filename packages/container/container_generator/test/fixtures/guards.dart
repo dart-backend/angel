@@ -53,3 +53,23 @@ abstract class GuardedMethods<T> extends Controller {
   @Tag('base')
   String tagged() => 'base';
 }
+
+/// Mixins of controllers, which the reflector does not describe.
+@Refuse('mixin')
+mixin Refusing on Controller {}
+
+@Tag('mixin')
+mixin Tagging on Controller {}
+
+@Tag('generic mixin')
+mixin GenericTagging<T> on Controller {}
+
+/// A mixin whose methods require what an annotation checks, or are no
+/// routes, which their overrides keep.
+mixin GuardedMixinMethods on Controller {
+  @Refuse('mixin method')
+  String remove() => 'removed';
+
+  @noExpose
+  String helper() => 'helper';
+}

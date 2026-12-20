@@ -139,6 +139,44 @@ class RefusedChildController extends RefusingBaseController {
   String method() => 'method';
 }
 
+@Refuse()
+mixin Refusing on Controller {}
+
+/// Refuses every route, through its mixin.
+@Expose('/mixin-refused')
+class MixinRefusedController extends Controller with Refusing {
+  @override
+  void configureRoutes(Routable routable) {
+    routable.get('/manual', (req, res) => 'manual');
+  }
+
+  @Expose('/method')
+  String method() => 'method';
+}
+
+/// Refuses its routes through the mixin of its superclass.
+abstract class MixinRefusedBase extends Controller with Refusing {}
+
+@Expose('/mixin-refused-child')
+class MixinRefusedChild extends MixinRefusedBase {
+  @Expose('/method')
+  String method() => 'method';
+}
+
+@Trace('mixin')
+mixin Traced on Controller {}
+
+@Trace('generic-mixin')
+mixin GenericTraced<T> on Controller {}
+
+/// Has the annotations of its superclass, its mixins, then its own.
+@Expose('/mixins')
+@Trace('own')
+class MixinsController extends BaseController with Traced, GenericTraced<int> {
+  @Expose('/method')
+  String method() => 'method';
+}
+
 /// Base controllers whose methods have annotations, which their overrides
 /// keep, farthest first, then their own, each once.
 abstract class GuardedBase extends Controller {
@@ -428,6 +466,24 @@ void main() {
     test('of a superclass applies, before the class\'s, once', () async {
       expect(await get('/child/method'), (200, 'base,child,"method"'));
       expect((await get('/refused-child/method')).$1, 403);
+    });
+
+    test('of a mixin guards the routes, of the class and of its '
+        'subclasses', () async {
+      await app.mountController<MixinRefusedController>();
+      await app.mountController<MixinRefusedChild>();
+      expect((await get('/mixin-refused/method')).$1, 403);
+      expect((await get('/mixin-refused/manual')).$1, 403);
+      expect((await get('/mixin-refused-child/method')).$1, 403);
+    });
+
+    test('of mixins applies after the superclass\'s, in order, before the '
+        'class\'s', () async {
+      await app.mountController<MixinsController>();
+      expect(await get('/mixins/method'), (
+        200,
+        'base,mixin,generic-mixin,own,"method"',
+      ));
     });
   });
 

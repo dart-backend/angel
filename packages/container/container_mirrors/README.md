@@ -14,7 +14,7 @@ In your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  angel3_container_mirrors: ^10.1.0
+  angel3_container_mirrors: ^10.1.1
 ```
 
 ## Usage

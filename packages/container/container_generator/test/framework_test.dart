@@ -123,6 +123,35 @@ void main() {
     });
   });
 
+  group('the annotations of a mixin', () {
+    test('apply to the class, and its subclasses', () async {
+      await app.configure(MixinController().configureServer);
+      await app.configure(MixinChildController().configureServer);
+      for (var path in ['/mixin', '/mixin-child']) {
+        var (status, body) = await send('GET', path);
+        expect(status, 403);
+        expect(body, contains('mixin'));
+      }
+    });
+
+    test('apply after the superclass\'s, in order, before the '
+        'class\'s', () async {
+      await app.configure(MixinsController().configureServer);
+      expect(await send('GET', '/mixins'), (
+        200,
+        'outer mixin generic mixin own ${json.encode('served')}',
+      ));
+    });
+
+    test('of a method apply to its override', () async {
+      await app.configure(MixinMethodsController().configureServer);
+      var (status, body) = await send('GET', '/mixin-methods/remove');
+      expect(status, 403);
+      expect(body, contains('mixin method'));
+      expect((await send('GET', '/mixin-methods/helper')).$1, 404);
+    });
+  });
+
   group('the annotations of a method that a controller overrides, of a base '
       'the reflector cannot describe', () {
     test('of a private base guard the override', () async {
