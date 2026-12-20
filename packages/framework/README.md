@@ -236,6 +236,8 @@ todos.beforeIndexed.listen((e) {
 
 For `index`, return a list. For the other methods, return a record, or throw, as with `AngelHttpException.notFound()`, to hide it. The method has run by then: to refuse a write, throw in the `before` hook itself.
 
+`mapResult` does not see a result that an `after` hook sets in place of the one it gave, so an `after` hook must not set records that `mapResult` would hide. The exception is a call that a hook `cancel`s without a result: `mapResult` then runs last, on the result that the `after` hooks set.
+
 ## Invalid input
 
 Input that the framework reads itself, such as a body, a query or the id of a service, is answered with a `400 Bad Request` if it is malformed. A `FormatException` of your own code is an unexpected error, and so a `500`. For input that a handler parses, throw an `AngelHttpException`:

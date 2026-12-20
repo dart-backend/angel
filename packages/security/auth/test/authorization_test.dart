@@ -645,6 +645,23 @@ void main() {
       expect((got.body as List).map((p) => (p as Map)['title']), ['Bob\'s']);
     });
 
+    test('restrictToOwner drops others\' records that an after hook lists, of '
+        'a call canceled without a result', () async {
+      var cached = site.app.use('/cached', MapService()) as HookedService;
+      cached
+        ..beforeAll(restrictToOwner(field: 'authorId', idOf: (User u) => u.id))
+        ..beforeIndexed.listen((e) => e.cancel())
+        ..afterIndexed.listen(
+          (e) => e.result = [
+            {'title': 'Alice\'s', 'authorId': 'alice'},
+            {'title': 'Bob\'s', 'authorId': 'bob'},
+          ],
+        );
+      var got = await site.send('GET', '/cached', as: 'bob');
+      expect(got.status, 200);
+      expect((got.body as List).map((p) => (p as Map)['title']), ['Bob\'s']);
+    });
+
     test('a user without an ID is a 403, and owns no record', () async {
       var anon = site.app.use('/anon', MapService()) as HookedService;
       anon

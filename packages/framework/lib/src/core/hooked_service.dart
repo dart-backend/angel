@@ -327,8 +327,14 @@ class HookedService<Id, Data, T extends Service<Id, Data>>
         .then((before) async {
           if (before._canceled) {
             // A list, of no items for no result, before the maps and the
-            // after hooks see it.
+            // after hooks see it. Of no result, the maps run on what the
+            // after hooks give, so that a map that filters it is not passed
+            // by.
+            var given = before.result != null;
             var canceled = _resultList(before.result);
+            if (given) {
+              canceled = _resultList(await before._mapResult(canceled));
+            }
             return afterIndexed
                 ._emit(
                   HookedServiceEvent(
@@ -338,10 +344,15 @@ class HookedService<Id, Data, T extends Service<Id, Data>>
                     inner,
                     HookedServiceEvent.indexed,
                     params: localParams,
-                    result: _resultList(await before._mapResult(canceled)),
+                    result: canceled,
                   ),
                 )
-                .then((after) => _resultList(after.result));
+                .then((after) async {
+                  var result = _resultList(after.result);
+                  return given
+                      ? result
+                      : _resultList(await before._mapResult(result));
+                });
           }
 
           // A list of Data, before the after hooks see it, as of a cancel.
@@ -394,10 +405,10 @@ class HookedService<Id, Data, T extends Service<Id, Data>>
                     HookedServiceEvent.read,
                     id: id,
                     params: localParams,
-                    result: await before._mapResult(before.result),
+                    result: await before._mapCanceled(before.result),
                   ),
                 )
-                .then((after) => _canceledResult(after));
+                .then((after) => _canceledResult(before, after));
           }
 
           return inner.read(id, localParams).then(before._mapRecord).then((
@@ -448,10 +459,10 @@ class HookedService<Id, Data, T extends Service<Id, Data>>
                     HookedServiceEvent.created,
                     data: before.data,
                     params: localParams,
-                    result: await before._mapResult(before.result),
+                    result: await before._mapCanceled(before.result),
                   ),
                 )
-                .then((after) => _canceledResult(after));
+                .then((after) => _canceledResult(before, after));
           }
 
           return inner
@@ -505,10 +516,10 @@ class HookedService<Id, Data, T extends Service<Id, Data>>
                     id: id,
                     data: before.data,
                     params: localParams,
-                    result: await before._mapResult(before.result),
+                    result: await before._mapCanceled(before.result),
                   ),
                 )
-                .then((after) => _canceledResult(after));
+                .then((after) => _canceledResult(before, after));
           }
 
           return inner
@@ -563,10 +574,10 @@ class HookedService<Id, Data, T extends Service<Id, Data>>
                     id: id,
                     data: before.data,
                     params: localParams,
-                    result: await before._mapResult(before.result),
+                    result: await before._mapCanceled(before.result),
                   ),
                 )
-                .then((after) => _canceledResult(after));
+                .then((after) => _canceledResult(before, after));
           }
 
           return inner
@@ -619,10 +630,10 @@ class HookedService<Id, Data, T extends Service<Id, Data>>
                     HookedServiceEvent.removed,
                     id: id,
                     params: localParams,
-                    result: await before._mapResult(before.result),
+                    result: await before._mapCanceled(before.result),
                   ),
                 )
-                .then((after) => _canceledResult(after));
+                .then((after) => _canceledResult(before, after));
           }
 
           return inner.remove(id, localParams).then(before._mapRecord).then((
@@ -646,14 +657,21 @@ class HookedService<Id, Data, T extends Service<Id, Data>>
         });
   }
 
-  /// The result of a call canceled by a before hook, from `e.cancel(result)`.
-  Data _canceledResult(HookedServiceEvent after) {
-    var result = after.result;
+  /// The result of a call that a hook canceled in [before], from
+  /// `e.cancel(result)`, or as the hooks of [after] set it: if it was canceled
+  /// without one, mapped only now, so that a map that checks the record is
+  /// not passed by.
+  Future<Data> _canceledResult(
+    HookedServiceEvent before,
+    HookedServiceEvent after,
+  ) async {
+    var result = before.result == null
+        ? await before._mapCanceled(after.result)
+        : after.result;
     if (result is Data) return result;
     throw StateError(
       'A hook canceled ${after.eventName} without a result of type $Data, '
-      'or a result map gave none; pass one to cancel(), and throw in a map '
-      'that hides a record.',
+      'nor did an after hook set one; pass one to cancel().',
     );
   }
 
@@ -661,7 +679,8 @@ class HookedService<Id, Data, T extends Service<Id, Data>>
   /// it, as a list of [Data]: of no items for `null`, and of the items of a
   /// list of another element type, which must be [Data]. It is made before
   /// the `after` hooks see the result, and again of what they give; of a
-  /// canceled call, also before the result maps see it.
+  /// canceled call, also before the result maps see it, and of one canceled
+  /// without a result, again of what they give.
   List<Data> _resultList(Object? result) {
     if (result is List<Data>) return result;
     if (result == null) return <Data>[];
@@ -781,6 +800,12 @@ class HookedServiceEvent<Id, Data, T extends Service<Id, Data>> {
   /// `AngelHttpException.notFound()`: a result of another type, as `null`, is
   /// a [StateError].
   ///
+  /// Of a call canceled without a result, the maps run after the `after`
+  /// hooks instead, on the result those set: of a method other than `index`,
+  /// on none if they set none. Of any other call, they do not see a result
+  /// that an `after` hook sets in place of theirs: a hook that does so checks
+  /// itself what a map would have hidden.
+  ///
   /// A map runs once the method has run: of `create`, `modify`, `update` and
   /// `remove`, the record is written by then. To refuse the write, a hook
   /// checks the record before the call, and throws or [cancel]s it.
@@ -807,10 +832,17 @@ class HookedServiceEvent<Id, Data, T extends Service<Id, Data>> {
     return result;
   }
 
+  /// The [result] of a canceled method other than `index`, mapped as
+  /// [_mapRecord] does, or `null` if there is none to map.
+  Future<Object?> _mapCanceled(Object? result) async {
+    if (result == null || _resultMaps == null) return result;
+    return _mapRecord(result);
+  }
+
   /// The record [result] of a method other than `index`, mapped by the maps
   /// of [mapResult], which must give a record of type [Data], and not `null`
   /// for a record, though [Data] allows it, as `dynamic` does.
-  Future<Data> _mapRecord(Data result) async {
+  Future<Data> _mapRecord(Object? result) async {
     var mapped = await _mapResult(result);
     if (mapped is Data && (mapped != null || result == null)) return mapped;
     throw StateError(
