@@ -217,7 +217,7 @@ For middleware that takes no arguments, `@Middleware([requireTenant])`, of top-l
 
 Both kinds of annotation also guard:
 
-* **A handler** given to a route, as to `app.get`, or to `ioc`. They run after the route's middleware. A function given as middleware, as to `chain`, is not guarded by its own annotations.
+* **A handler** given to a route, as to `app.get`, or to `ioc`. They run after the route's middleware, and before the `match` of the handler's parameters is checked, so one that refuses the request also keeps it from the next route. A function given as middleware, as to `chain`, is not guarded by its own annotations.
 * **A service, or one of its methods:** its routes, and the actions that clients send through `angel3_websocket`, but not calls of your own code. A `HandlerAnnotation` also applies to the services that extend it, and to methods that override the one it is on; `@Middleware` on a service does not. Both also guard the service that `Service.map` makes of it.
 
 On a controller:

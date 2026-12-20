@@ -39,6 +39,7 @@
 
 ### Fixes in 10.5.0
 
+* **Apps of wrapped services:** A service that is wrapped in a `HookedService`, or mapped with `Service.map`, gets its `app` when the wrapper is given to `app.use`, if it has none. A hook on it that called `getService`, or read `service.app`, failed with `Angel is not initialized`, a `500`
 * **Wrapped services:** The hooks of a `HookedService` that is itself given to `app.use`, or mapped with `Service.map`, see the `request` and `response` of a call. They were `null`, so a hook of `angel3_auth`, such as `restrictToOwner`, took the calls of clients for those of server code, and allowed them
 * **Errors:** In production, an unexpected error is answered with `500 Internal Server Error`. Its text, which could hold a connection string or a file path, was sent to the client; it is now only logged
 * **Controllers:** A controller's override of `configureRoutes`, or of another method of `Controller`, is no longer a route. With a reflector, `GET /<controller>/configure_routes` called it, and outside production each request added the controller's routes to the root of the app

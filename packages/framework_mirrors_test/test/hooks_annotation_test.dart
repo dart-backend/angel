@@ -58,6 +58,14 @@ class CancelingService extends MapService {
   }
 }
 
+/// Reaches the app in a hook.
+void readOther(HookedServiceEvent e) {
+  ran.add('${e.getService('other')?.app == e.service.app}');
+}
+
+@Hooks(before: [readOther])
+class ReadingService extends MapService {}
+
 class Item {
   final String text;
   Item(this.text);
@@ -195,6 +203,38 @@ void main() {
       201,
       json.encode({'text': 'A'}),
     ));
+  });
+
+  for (var (name, service) in <(String, Service<String?, Json> Function())>[
+    ('a service', ReadingService.new),
+    ('one wrapped already', () => HookedService(ReadingService())),
+    ('one mapped', () => mapped(ReadingService())),
+    ('one mapped twice', () => mapped(mapped(ReadingService()))),
+    (
+      'one wrapped and mapped',
+      () => HookedService(mapped(HookedService(ReadingService()))),
+    ),
+    (
+      'one wrapped already, added by hand,',
+      () =>
+          HookedService<String?, Json, MapService>(MapService())
+            ..beforeIndexed.listen(readOther),
+    ),
+  ]) {
+    test('of $name reach the app and its services', () async {
+      app
+        ..use('/other', MapService())
+        ..use('/service', service());
+      expect((await send('GET', '/service')).$1, 200);
+      expect(ran, ['true']);
+    });
+  }
+
+  test('a service wrapped already keeps the app it has', () {
+    var other = Angel(reflector: const MirrorsReflector());
+    var service = MapService()..app = other;
+    app.use('/service', HookedService(service));
+    expect(service.app, same(other));
   });
 
   test('the service wrapped is not given the request', () async {

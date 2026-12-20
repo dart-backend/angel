@@ -139,7 +139,14 @@ class Routable extends Router<RequestHandler> {
         hooked;
     // Those of its annotations first, as one that checks the user must run
     // before one that cancels the call.
-    if (hooked.isAppActive) hooked.addHooks(hooked.app);
+    if (hooked.isAppActive) {
+      // The hooks of a service that it wraps or maps reach the app through
+      // that service.
+      for (var layer in layersOf(service)) {
+        if (!layer.isAppActive) layer.app = hooked.app;
+      }
+      hooked.addHooks(hooked.app);
+    }
     hooked.addRoutes();
     mount(path.toString(), hooked);
     service.onHooked(hooked);
