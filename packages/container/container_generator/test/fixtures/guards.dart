@@ -73,3 +73,21 @@ mixin GuardedMixinMethods on Controller {
   @noExpose
   String helper() => 'helper';
 }
+
+/// Middleware of functions, as of `@Middleware`.
+bool refuse(RequestContext req, ResponseContext res) =>
+    throw AngelHttpException.forbidden(message: 'middleware');
+
+@Middleware([refuse])
+abstract class MiddlewareBase<T> extends Controller {}
+
+@Middleware([refuse])
+mixin MiddlewareMixin on Controller {}
+
+abstract class MiddlewareMethods<T> extends Controller {
+  @Middleware([refuse])
+  String remove() => 'removed';
+}
+
+@Refuse('service base')
+abstract class GuardedServiceBase<T> extends Service {}

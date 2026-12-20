@@ -1,4 +1,5 @@
 import 'package:angel3_auth/angel3_auth.dart';
+import 'package:angel3_container_mirrors/angel3_container_mirrors.dart';
 import 'package:angel3_framework/angel3_framework.dart';
 import 'package:angel3_openapi/angel3_openapi.dart';
 import 'package:test/test.dart';
@@ -9,6 +10,16 @@ const apiKey = SecurityScheme('apiKey', {
   'in': 'header',
   'name': 'X-API-Key',
 });
+
+@RequireRole('admin')
+Map<String, Object?> adminHandler(RequestContext req, ResponseContext res) =>
+    {};
+
+@RequireRole('admin')
+Map<String, Object?> adminFunction() => {};
+
+@RequireRole('admin')
+class AdminService extends MapService {}
 
 void main() {
   late OpenApi openApi;
@@ -366,5 +377,23 @@ void main() {
       },
     ]);
     expect((reports['responses'] as Map).keys, ['200', '401', '403']);
+  });
+
+  test('of @RequireRole on a handler, a function of ioc and a service', () {
+    app = Angel(reflector: const MirrorsReflector())
+      ..get('/handler', adminHandler)
+      ..chain([(req, res) => true]).get('/chained', adminHandler)
+      ..group('/group', (router) => router.get('/x', adminHandler))
+      ..get('/ioc', ioc(adminFunction))
+      ..use('/service', AdminService());
+    for (var path in ['/handler', '/chained', '/group/x', '/ioc', '/service']) {
+      var operation = operationOf('get', path);
+      expect(operation['security'], [
+        {
+          'bearer': ['admin'],
+        },
+      ], reason: path);
+      expect((operation['responses'] as Map).keys, containsAll(['401', '403']));
+    }
   });
 }

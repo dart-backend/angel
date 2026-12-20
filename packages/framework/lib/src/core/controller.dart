@@ -10,6 +10,7 @@ import 'package:recase/recase.dart';
 
 import '../core/core.dart';
 import '../util.dart';
+import 'annotation_handlers.dart';
 import 'around.dart' show oncePerRequest;
 
 /// Supports grouping routes with shared functionality.
@@ -90,11 +91,12 @@ class Controller {
         : null;
     var classHandlers = classMirror == null
         ? const <RequestHandler>[]
-        : _annotationHandlers(_classAnnotations(reflector, classMirror));
+        : handlersOfAnnotations(classAnnotations(reflector, classMirror));
 
     var routable = Routable();
     _mountPoint = router.mount(exposeDecl.path, routable);
-    var configured = Routable();
+    // Of the reflector, for the annotations of the handlers added to it.
+    var configured = Routable(reflector);
     await configureRoutes(configured);
 
     // Of every route of the controller, of its methods and of
@@ -131,10 +133,7 @@ class Controller {
         : tryReflect(() => reflector.reflectInstance(this));
     if (classMirror != null && instanceMirror != null) {
       // Farthest first, whose overridden methods' annotations apply.
-      var supers = [
-        for (var type in classMirror.supertypes.reversed)
-          ?tryReflect(() => reflector.reflectClass(type)),
-      ];
+      var supers = superclassesOf(reflector, classMirror);
       classMirror.declarations.forEach(
         _routeBuilder(reflector, instanceMirror, routable, shared, supers),
       );
@@ -166,32 +165,36 @@ class Controller {
     );
   }
 
-  /// The annotations of the class of [classMirror], after those of its
-  /// superclasses, farthest first: an annotation of a superclass applies to
-  /// its subclasses, once. Those of the superclasses that [reflector] does
-  /// not describe, as a generic or a private base controller under a
-  /// `StaticReflector`, are the [ReflectedClass.inheritedAnnotations], first.
-  static List<ReflectedInstance> _classAnnotations(
-    Reflector reflector,
-    ReflectedClass classMirror,
-  ) {
-    var seen = <Object?>{};
-    return [
-      ...classMirror.inheritedAnnotations,
-      for (var type in classMirror.supertypes.reversed)
-        ...?tryReflect(() => reflector.reflectClass(type))?.annotations,
-      ...classMirror.annotations,
-    ].where((a) => seen.add(a.reflectee)).toList();
+  /// The [HandlerAnnotation.handler]s of the class of [controller], and the
+  /// handlers of its [Middleware] annotations, in the order its routes run
+  /// them, or with [method], which [reflector] found,
+  /// those of that method, with those of the methods it overrides. None
+  /// without reflection.
+  ///
+  /// For a subclass that serves methods other than as routes (see
+  /// [routesMethod]), as those of another protocol: it runs those of the
+  /// class, then of the method, before it calls the method, which they else
+  /// do not guard. Each call reads the handlers anew.
+  static List<RequestHandler> annotationHandlers(
+    Controller controller,
+    Reflector reflector, {
+    ReflectedDeclaration? method,
+  }) {
+    var clazz = canReflect(reflector)
+        ? tryReflect(() => reflector.reflectClass(controller.runtimeType))
+        : null;
+    if (clazz == null) return const [];
+    if (method == null) {
+      return handlersOfAnnotations(classAnnotations(reflector, clazz));
+    }
+    return handlersOfAnnotations(
+      methodAnnotations(
+        method.name,
+        method.function!,
+        superclassesOf(reflector, clazz),
+      ),
+    );
   }
-
-  /// The handlers of the [HandlerAnnotation]s among [annotations], in their
-  /// order.
-  static List<RequestHandler> _annotationHandlers(
-    Iterable<ReflectedInstance> annotations,
-  ) => [
-    for (var annotation in annotations)
-      if (annotation.reflectee case HandlerAnnotation a) a.handler,
-  ];
 
   /// The methods of [Controller] that a subclass may override, which are
   /// never routes: a request could otherwise call [configureRoutes] with the
@@ -212,28 +215,6 @@ class Controller {
   /// those of another protocol.
   @protected
   bool routesMethod(ReflectedDeclaration declaration) => true;
-
-  /// The annotations of the method [decl], after those of the methods of
-  /// the superclasses [supers] (farthest first) it overrides: an annotation
-  /// of an overridden method applies to its override, once. Those of the
-  /// superclasses that the reflector does not describe, as a generic or a
-  /// private base controller under a `StaticReflector`, are the
-  /// [ReflectedFunction.inheritedAnnotations], first.
-  static List<ReflectedInstance> _methodAnnotations(
-    ReflectedDeclaration decl,
-    List<ReflectedClass> supers,
-  ) {
-    var seen = <Object?>{};
-    var function = decl.function!;
-    return [
-      ...function.inheritedAnnotations,
-      for (var base in supers)
-        for (var overridden in base.declarations)
-          if (overridden.name == decl.name && !overridden.isStatic)
-            ...?overridden.function?.annotations,
-      ...function.annotations,
-    ].where((a) => seen.add(a.reflectee)).toList();
-  }
 
   void Function(ReflectedDeclaration) _routeBuilder(
     Reflector reflector,
@@ -264,7 +245,7 @@ class Controller {
           methodName != 'call' &&
           methodName != 'equals' &&
           methodName != '==') {
-        var annotations = _methodAnnotations(decl, supers);
+        var annotations = methodAnnotations(methodName, decl.function!, supers);
         var exposeDecl =
             decl.function!.annotations
                     .map((m) => m.reflectee)
@@ -286,7 +267,7 @@ class Controller {
         var middleware = <RequestHandler>[
           ...handlers,
           ...exposeDecl.middleware,
-          ..._annotationHandlers(annotations),
+          ...handlersOfAnnotations(annotations),
         ];
         var name = exposeDecl.as?.isNotEmpty == true
             ? exposeDecl.as
@@ -391,7 +372,8 @@ class Controller {
   ///
   /// Its routes, and those added to [routable] later, run what the
   /// controller's methods do first: the middleware of the class's `@Expose`,
-  /// the handlers of the class's [HandlerAnnotation]s, then [middleware],
+  /// the handlers of the class's [HandlerAnnotation]s and [Middleware]
+  /// annotations, then [middleware],
   /// each once per request, though the request matches several routes, as
   /// of a wildcard middleware that this adds and a method's route.
   /// Middleware it adds to [middleware] is among them, of every route of

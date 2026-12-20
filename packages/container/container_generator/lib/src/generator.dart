@@ -33,6 +33,19 @@ class StaticReflectionGenerator extends Generator {
     inPackage: 'angel3_framework',
   );
 
+  /// The annotation that adds middleware of functions, which the framework
+  /// applies to the routes of a [_controller] as it does a
+  /// [_handlerAnnotation].
+  static const _middleware = TypeChecker.typeNamedLiterally(
+    'Middleware',
+    inPackage: 'angel3_framework',
+  );
+
+  static const _controller = TypeChecker.typeNamedLiterally(
+    'Controller',
+    inPackage: 'angel3_framework',
+  );
+
   /// Keeps a controller method, and those that override it, off the routes,
   /// but an override with an [_expose] of its own.
   static const _noExpose = TypeChecker.typeNamedLiterally(
@@ -343,7 +356,8 @@ class StaticReflectionGenerator extends Generator {
     }
   }
 
-  /// The [HandlerAnnotation]s of the superclasses of [clazz], and of the
+  /// The [HandlerAnnotation]s, and of a controller the `@Middleware`s, which
+  /// the framework does not inherit elsewhere, of the superclasses of [clazz], and of the
   /// mixins that it and they apply (see [_ancestors]), farthest first, as
   /// expressions of its library, which the framework applies to its
   /// routes, as those of its own annotations.
@@ -365,6 +379,7 @@ class StaticReflectionGenerator extends Generator {
     MethodElement? method,
   }) async {
     var library = clazz.library;
+    var isController = _controller.isAssignableFrom(clazz);
     var unexposable = method != null && !_expose.hasAnnotationOf(method);
     var perClass = <List<String>>[];
     for (var (base, isMixin) in _ancestors(clazz)) {
@@ -395,6 +410,7 @@ class StaticReflectionGenerator extends Generator {
         var type = annotation.elementAnnotation?.computeConstantValue()?.type;
         if (type == null) continue;
         if (!_handlerAnnotation.isAssignableFromType(type) &&
+            !(isController && _middleware.isAssignableFromType(type)) &&
             !(unexposable && _noExpose.isAssignableFromType(type))) {
           continue;
         }

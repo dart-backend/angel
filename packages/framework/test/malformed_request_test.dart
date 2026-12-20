@@ -90,4 +90,32 @@ void main() {
     expect(await upload(utf8.encode('é')), 200);
     expect(await upload([0xff, 0xfe]), 400);
   });
+
+  for (var useZone in [true, false]) {
+    test('a multipart body with a malformed part header is a 400 that the '
+        'handler can catch, with useZone: $useZone', () async {
+      Object? caught;
+      var app = Angel()
+        ..post('/', (req, res) async {
+          try {
+            await req.parseBody();
+          } catch (e) {
+            caught = e;
+            rethrow;
+          }
+        });
+      var http = AngelHttp(app, useZone: useZone);
+      await http.startServer('127.0.0.1', 0);
+      addTearDown(http.close);
+      var client = HttpClient();
+      addTearDown(() => client.close(force: true));
+      var request = await client.postUrl(http.uri);
+      request.headers.set('content-type', 'multipart/form-data; boundary=x');
+      request.write('--x\r\nfoo\r\n');
+      var response = await request.close().timeout(const Duration(seconds: 5));
+      await response.drain<void>();
+      expect(response.statusCode, 400);
+      expect(caught, isA<AngelHttpException>());
+    });
+  }
 }

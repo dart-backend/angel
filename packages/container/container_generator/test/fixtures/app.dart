@@ -180,3 +180,62 @@ class MixinMethodsController extends Controller
   @override
   String helper() => 'secret';
 }
+
+@injectable
+@Expose('/middleware')
+@Middleware([guards.refuse])
+class MiddlewareController extends Controller {
+  String index() => 'served';
+}
+
+@injectable
+@Expose('/middleware-base')
+class MiddlewareBaseController extends guards.MiddlewareBase<int> {
+  String index() => 'served';
+}
+
+@injectable
+@Expose('/middleware-mixin')
+class MiddlewareMixinController extends Controller with guards.MiddlewareMixin {
+  String index() => 'served';
+}
+
+@injectable
+@Expose('/middleware-methods')
+class MiddlewareMethodsController extends guards.MiddlewareMethods<int> {
+  @override
+  String remove() => 'removed anyway';
+
+  @Middleware([guards.refuse])
+  String own() => 'own';
+
+  String open() => 'open';
+}
+
+@injectable
+@Middleware([guards.refuse])
+String guardedHello(String name) => 'Hello, $name!';
+
+@injectable
+@guards.Refuse('function')
+String refusedHandler(RequestContext req, ResponseContext res) => 'served';
+
+@injectable
+@guards.Refuse('function')
+String refusedHello(String name) => 'Hello, $name!';
+
+@injectable
+class GuardedService extends guards.GuardedServiceBase<int> {
+  @override
+  Future<List> index([params]) async => [];
+}
+
+@injectable
+class GuardedMethodService extends Service {
+  @override
+  @guards.Refuse('service method')
+  Future<List> index([params]) async => [];
+
+  @override
+  Future<Map> read(id, [params]) async => {'id': id};
+}

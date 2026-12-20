@@ -5,6 +5,7 @@ import 'package:angel3_route/angel3_route.dart';
 import 'package:logging/logging.dart';
 
 import '../util.dart';
+import 'annotation_handlers.dart';
 import 'env.dart';
 import 'hostname_parser.dart';
 import 'request_context.dart';
@@ -137,7 +138,14 @@ class HostnameRouter {
         }
         var pipeline = MiddlewarePipeline<RequestHandler>(resolved);
         // print('Pipeline: $pipeline');
-        for (var handler in pipeline.handlers) {
+        var handlers = [
+          for (var result in pipeline.routingResults)
+            ...withAnnotationHandlers(
+              result.allHandlers,
+              app.container.reflector,
+            ),
+        ];
+        for (var handler in handlers) {
           // print(handler);
           // Avoid stack overflow.
           if (handler == handleRequest) {

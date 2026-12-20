@@ -176,4 +176,79 @@ void main() {
       ));
     });
   });
+
+  group('@Middleware', () {
+    Future<void> refused(String path) async {
+      var (status, body) = await send('GET', path);
+      expect(status, 403);
+      expect(body, contains('middleware'));
+    }
+
+    test('on a controller guards its routes', () async {
+      await app.configure(MiddlewareController().configureServer);
+      await refused('/middleware');
+    });
+
+    test('on a base, or a mixin, that is not described guards a '
+        'controller\'s routes', () async {
+      await app.configure(MiddlewareBaseController().configureServer);
+      await app.configure(MiddlewareMixinController().configureServer);
+      await refused('/middleware-base');
+      await refused('/middleware-mixin');
+    });
+
+    test('on a method guards it, and its override, alone', () async {
+      await app.configure(MiddlewareMethodsController().configureServer);
+      await refused('/middleware-methods/own');
+      await refused('/middleware-methods/remove');
+      expect(await send('GET', '/middleware-methods/open'), (
+        200,
+        json.encode('open'),
+      ));
+    });
+
+    test('on a function given to ioc guards it, also with an explicit '
+        'injection', () async {
+      app
+        ..get('/ioc/:name', ioc(guardedHello))
+        ..get(
+          '/explicit/:name',
+          ioc(
+            guardedHello,
+            injection: const InjectionRequest.constant(required: ['name']),
+          ),
+        );
+      await refused('/ioc/bob');
+      await refused('/explicit/bob');
+    });
+  });
+
+  group('a HandlerAnnotation', () {
+    Future<void> refused(String path, String reason) async {
+      var (status, body) = await send('GET', path);
+      expect(status, 403);
+      expect(body, contains(reason));
+    }
+
+    test('on a function guards it, as a handler and given to ioc', () async {
+      app
+        ..get('/handler', refusedHandler)
+        ..mount('/routable', Routable()..get('/handler', refusedHandler))
+        ..get('/ioc/:name', ioc(refusedHello));
+      await refused('/handler', 'function');
+      await refused('/routable/handler', 'function');
+      await refused('/ioc/bob', 'function');
+    });
+
+    test('on a base of a service that is not described guards it', () async {
+      app.use('/service', GuardedService());
+      await refused('/service', 'service base');
+    });
+
+    test('on a method of a service guards it alone', () async {
+      app.use('/service', GuardedMethodService());
+      await refused('/service', 'service method');
+      expect((await send('GET', '/service/5')).$1, 200);
+    });
+  });
 }

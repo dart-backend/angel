@@ -24,6 +24,14 @@ typedef WebSocketActionHandler = FutureOr<dynamic> Function(
 /// Its handlers of actions, by event name, are those registered with
 /// [exposeWs], in [configureWs], and the `@ExposeWs` methods the app's
 /// [Reflector] finds.
+///
+/// The [HandlerAnnotation]s of the class, as `@RequireRole` of
+/// `angel3_auth`, and its `@Middleware`, then those of an `@ExposeWs` method, guard its actions, as
+/// they do its routes: they run before each action, with the request of the
+/// socket, and one that throws, or does not return `true`, refuses it, with
+/// its error or a `403`, which the socket is sent. They do not guard the
+/// hooks, as [onConnect], [onAction] and [onData]. Other middleware, as of
+/// `@Expose` and [middleware], runs for routes only.
 class WebSocketController extends Controller {
   /// The plug-in instance powering this controller.
   final AngelWebSocket ws;
@@ -31,8 +39,13 @@ class WebSocketController extends Controller {
   /// The handlers of [exposeWs], by event name.
   final Map<String, WebSocketActionHandler> _handlers = {};
 
-  /// The `@ExposeWs` methods, by event name, with what they inject.
-  final Map<String, (Function, InjectionRequest)> _exposed = {};
+  /// The `@ExposeWs` methods, by event name, with what they inject, and the
+  /// handlers of their annotations.
+  final Map<String, (Function, InjectionRequest, List<RequestHandler>)>
+  _exposed = {};
+
+  /// The handlers of the annotations of the class.
+  List<RequestHandler> _guards = const [];
 
   WebSocketController(this.ws) : super();
 
@@ -49,7 +62,8 @@ class WebSocketController extends Controller {
   }
 
   /// Handles the actions of [eventName] with [handler], in place of an
-  /// `@ExposeWs` method of that name. Needs no reflection.
+  /// `@ExposeWs` method of that name. Needs no reflection, but for the
+  /// annotations of the class that guard it.
   void exposeWs(String eventName, WebSocketActionHandler handler) {
     _handlers[eventName] = handler;
   }
@@ -64,7 +78,8 @@ class WebSocketController extends Controller {
   /// Fired on disconnections.
   dynamic onDisconnect(WebSocketContext socket) {}
 
-  /// Fired on all incoming actions.
+  /// Fired on all incoming actions, also of other controllers, before the
+  /// handler of the action. The annotations of the class do not guard it.
   dynamic onAction(WebSocketAction action, WebSocketContext socket) async {}
 
   /// Fired on arbitrary incoming data.
@@ -76,6 +91,7 @@ class WebSocketController extends Controller {
       await super.configureServer(app);
     }
 
+    _guards = Controller.annotationHandlers(this, app.container.reflector);
     _findExposed(app.container.reflector);
     await configureWs();
 
@@ -103,13 +119,17 @@ class WebSocketController extends Controller {
           await onAction(action, socket);
 
           var handler = _handlers[action.eventName];
-          if (handler != null) return await handler(action, socket);
+          if (handler != null) {
+            await ws._guard(_guards, socket);
+            return await handler(action, socket);
+          }
 
           var exposed = _exposed[action.eventName];
           if (exposed != null) {
+            var (fn, injection, guards) = exposed;
+            await ws._guard([..._guards, ...guards], socket);
             var container = socket.request.container!.createChild();
             container.registerSingleton<WebSocketAction>(action);
-            var (fn, injection) = exposed;
             return await handleContained(fn, injection, container)(
               socket.request,
               socket.response,
@@ -191,7 +211,11 @@ class WebSocketController extends Controller {
         if (expose == null || _exposed.containsKey(expose.eventName)) continue;
 
         var method = instance.getField(decl.name).reflectee as Function;
-        _exposed[expose.eventName] = (method, injectionFor(function));
+        _exposed[expose.eventName] = (
+          method,
+          injectionFor(function),
+          Controller.annotationHandlers(this, reflector, method: decl),
+        );
       }
     }
   }

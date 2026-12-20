@@ -155,6 +155,10 @@ class MyController extends WebSocketController {
 
 A handler of `exposeWs` is used in place of an `@ExposeWs` method of the same event name.
 
+Annotations such as `@RequireRole('admin')` of [`angel3_auth`](https://pub.dev/packages/angel3_auth), and `@Middleware([...])`, on the class or on an `@ExposeWs` method, guard the actions too: an action they refuse does not run, and its socket is sent the error. One on the class also guards the handlers of `exposeWs`, if the app has a reflector. They do not guard `onConnect`, `onAction` and `onData`, and the `middleware` of the controller or of `@Expose` runs for HTTP routes only.
+
+The annotations of a service, or of one of its methods, guard its actions too, such as `api/todos::create`, as they do its routes. Middleware given to a route, a `chain` or a `group` does not run for actions.
+
 The `@ExposeWs` methods and the hooks of a `WebSocketController` (`onConnect`, `configureWs`, ...) are not HTTP routes; its other public methods are, as those of a `Controller`, unless annotated `@noExpose`. An `@ExposeWs` method a controller inherits is found if the reflector describes the base class too: mark it `@injectable` as well.
 
 The streams of the server, of a socket and of the clients are broadcast streams: an event is given to those listening when it comes, and is not kept for later. Listen before the event can come, as to `client.on['searched']` before sending the action. On the server, listen to a socket's `onAction` or `onData` in the `onConnection` listener before awaiting anything, as `WebSocketController` does: it listens to them before `onConnect` runs, and handles what comes meanwhile once it has run.

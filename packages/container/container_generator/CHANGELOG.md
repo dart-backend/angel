@@ -5,6 +5,7 @@
 ### Fixes in 10.1.1
 
 * **Mixins:** The `HandlerAnnotation`s of the mixins that a class, or a superclass, uses, and of the mixin methods it overrides, are part of the generated data, so that `angel3_framework` applies them. They were left out, and the routes served without them. Regenerate the data. The build fails if one cannot be written, as for a superclass
+* **`@Middleware`:** The `@Middleware`s of a controller's superclasses and mixins, and of the methods it overrides, are part of the generated data, so that `angel3_framework` 10.5.0 applies them. Regenerate the data. The build fails if one cannot be written, as for a `HandlerAnnotation`
 * **`@noExpose`:** The `@noExpose` of a method that a controller overrides is part of the generated data, so that `angel3_framework` 10.5.0 keeps the override off the routes, unless it has its own `@Expose`. Regenerate the data with `dart run build_runner build`
 
 ## 10.1.0

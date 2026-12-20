@@ -29,6 +29,8 @@ import 'routable.dart';
 import 'server.dart' show Angel;
 import 'quality_list.dart';
 import '../util.dart';
+import 'annotation_handlers.dart';
+import 'around.dart' show runHandlers;
 import 'bad_request.dart';
 
 part 'injection.dart';
@@ -470,7 +472,7 @@ abstract class RequestContext<RawRequest> {
       // stream of parts while the part being read never ends.
       var values = <(String, Future<String>)>[];
       try {
-        await for (var mime in transformer.bind(contentBody)) {
+        await for (var mime in transformer.bind(_CatchingStream(contentBody))) {
           // A part with a filename is a file, even with a text Content-Type
           // (e.g. text/csv), so keep its bytes rather than decoding them.
           bool isFile;
@@ -510,7 +512,8 @@ abstract class RequestContext<RawRequest> {
           }
         }
       } on MimeMultipartException catch (e) {
-        // e.g. a body cut off before its closing boundary
+        // e.g. a body cut off before its closing boundary, or of a part with
+        // a malformed header
         throw AngelHttpException.badRequest(
           message: 'Invalid multipart body: ${e.message}',
         );
@@ -675,6 +678,41 @@ class UploadedFile {
       Error.throwWithStackTrace(badRequestOf('uploaded file', e, st), st);
     }
   }
+}
+
+/// [_source], whose listener is given what its own `onData` throws as an error
+/// of the stream: the [MimeMultipartTransformer] parses in it, and what it
+/// throws of a malformed body would else be uncaught, and its stream of parts
+/// never end.
+class _CatchingStream extends Stream<List<int>> {
+  final Stream<List<int>> _source;
+
+  _CatchingStream(this._source);
+
+  @override
+  StreamSubscription<List<int>> listen(
+    void Function(List<int> event)? onData, {
+    Function? onError,
+    void Function()? onDone,
+    bool? cancelOnError,
+  }) => _source.listen(
+    onData == null || onError == null
+        ? onData
+        : (data) {
+            try {
+              onData(data);
+            } catch (e, st) {
+              if (onError is void Function(Object, StackTrace)) {
+                onError(e, st);
+              } else {
+                (onError as void Function(Object))(e);
+              }
+            }
+          },
+    onError: onError,
+    onDone: onDone,
+    cancelOnError: cancelOnError,
+  );
 }
 
 /// A multipart part presented as `application/octet-stream`, so

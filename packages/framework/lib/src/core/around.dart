@@ -1,7 +1,9 @@
 import 'dart:async';
 
+import 'package:angel3_container/angel3_container.dart';
 import 'package:angel3_route/angel3_route.dart';
 
+import 'annotation_handlers.dart';
 import 'request_context.dart';
 import 'response_context.dart';
 import 'routable.dart';
@@ -189,13 +191,17 @@ Future<bool> _runAround(
   return completed ?? await running;
 }
 
-/// The handlers of the routes of [pipeline], one after another.
+/// The handlers of the routes of [pipeline], one after another, each route's
+/// with those of the annotations of the last (see [withAnnotationHandlers]).
 class PipelineHandlers implements Iterator<RequestHandler> {
   final Iterator<RoutingResult<RequestHandler>> _routes;
+  final Reflector _reflector;
   Iterator<RequestHandler>? _handlers;
 
-  PipelineHandlers(MiddlewarePipelineIterator<RequestHandler> pipeline)
-    : _routes = pipeline;
+  PipelineHandlers(
+    MiddlewarePipelineIterator<RequestHandler> pipeline,
+    this._reflector,
+  ) : _routes = pipeline;
 
   @override
   RequestHandler get current => _handlers!.current;
@@ -205,7 +211,10 @@ class PipelineHandlers implements Iterator<RequestHandler> {
     while (true) {
       if (_handlers?.moveNext() == true) return true;
       if (!_routes.moveNext()) return false;
-      _handlers = _routes.current.handlers.iterator;
+      _handlers = withAnnotationHandlers(
+        _routes.current.handlers,
+        _reflector,
+      ).iterator;
     }
   }
 }

@@ -899,7 +899,12 @@ abstract class Driver<
     // and then of the routes after it; one made by `around` runs the rest.
     // Awaited, not returned, so the pipeline takes as many microtasks as it
     // did: code relies on them (see the README of performance/issue_2, fix 6).
-    var continued = await runHandlers(PipelineHandlers(it), req, res, app);
+    var continued = await runHandlers(
+      PipelineHandlers(it, app.container.reflector),
+      req,
+      res,
+      app,
+    );
     return continued;
   }
 

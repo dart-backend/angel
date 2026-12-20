@@ -1,3 +1,4 @@
+import 'package:angel3_auth/angel3_auth.dart';
 import 'package:angel3_container/angel3_container.dart';
 import 'package:angel3_framework/angel3_framework.dart';
 import 'package:angel3_websocket/server.dart';
@@ -73,4 +74,97 @@ class PingController extends WebSocketController {
   void configureWs() {
     exposeWs('ping', (action, socket) => socket.send('pong', {'ok': true}));
   }
+}
+
+/// Adds [name] to [ran], and refuses a socket whose request has it in its
+/// `refuse` query, by throwing, or by returning `false` if [quietly].
+class Guard extends HandlerAnnotation {
+  static final ran = <String>[];
+
+  final String name;
+  final bool quietly;
+
+  const Guard(this.name, {this.quietly = false});
+
+  @override
+  RequestHandler get handler => (req, res) {
+    ran.add(name);
+    if (req.uri?.queryParameters['refuse'] != name) return true;
+    if (quietly) return false;
+    throw AngelHttpException.notAuthenticated(message: 'Refused by $name');
+  };
+}
+
+/// Of actions that [Guard]s of the class and of the methods guard.
+@injectable
+@Expose('/guarded')
+@Guard('class')
+class GuardedController extends WebSocketController {
+  GuardedController(super.ws);
+
+  @override
+  void configureWs() {
+    exposeWs('registered', (action, socket) => _run('registered', socket));
+  }
+
+  @ExposeWs('method')
+  @Guard('method')
+  @Guard('quiet', quietly: true)
+  void method(WebSocketContext socket) => _run('method', socket);
+
+  @ExposeWs('plain')
+  void plain(WebSocketContext socket) => _run('plain', socket);
+
+  void _run(String name, WebSocketContext socket) {
+    Guard.ran.add('ran $name');
+    socket.send('ran', {'name': name});
+  }
+}
+
+/// Of the guarded actions of [GuardedController], one of them overridden.
+@injectable
+@Expose('/sub-guarded')
+class SubGuardedController extends GuardedController {
+  SubGuardedController(super.ws);
+
+  @override
+  @ExposeWs('method')
+  void method(WebSocketContext socket) => _run('method', socket);
+}
+
+/// Of an action that only an admin may run.
+@injectable
+@Expose('/admin')
+class AdminController extends WebSocketController {
+  AdminController(super.ws);
+
+  @ExposeWs('delete_all')
+  @RequireRole('admin')
+  void deleteAll(WebSocketContext socket) => socket.send('deleted', {});
+
+  @ExposeWs('closed')
+  @Middleware([refuse])
+  void closed(WebSocketContext socket) => socket.send('ran', {});
+}
+
+bool refuse(RequestContext req, ResponseContext res) =>
+    throw AngelHttpException.forbidden();
+
+/// A service whose methods, or one of them, an annotation guards.
+@injectable
+@Guard('service')
+class GuardedService extends Service {
+  @override
+  Future<List> index([params]) async => ['ran'];
+
+  @override
+  @Guard('create')
+  Future<Map> create(data, [params]) async => {'ran': true};
+}
+
+@injectable
+@Middleware([refuse])
+class RefusedService extends Service {
+  @override
+  Future<List> index([params]) async => ['ran'];
 }

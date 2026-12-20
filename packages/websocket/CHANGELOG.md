@@ -13,6 +13,8 @@
 * **Expired JWTs:** An expired JWT, or one of another IP address, is refused with a `401`, not a `403`, as over HTTP
 * **IP addresses:** With `AngelAuth.enforceIp`, the JWT is checked against the client's address, now `WebSocketContext.ip`. It was checked against `127.0.0.1`, which refused every client but local ones
 * **Roles:** The role checks and service hooks of `angel3_auth` find the user of a socket when the user is a `Map` or a subclass of `User`, where they answered `401`
+* **Annotations:** Annotations such as `@RequireRole('admin')`, and `@Middleware([...])`, guard the actions of a `WebSocketController`: one on an `@ExposeWs` method that method, and one on the class all its actions. They were ignored, so any client could run the actions. A refused action does not run, and its socket is sent the error
+* **Annotations of services:** `@Middleware([...])`, and annotations such as `@RequireRole('admin')`, on a service or one of its methods guard its actions, as `api/todos::create`, as they do its routes. They were ignored, so a client refused over HTTP could use the service over a WebSocket. A handler must return `true` to let an action run
 * **Queries:** Connecting with a query string that cannot be decoded is a `400`
 * **Requests:** The request of a socket is closed once the socket closes, so that its `shutdownHooks` run
 * **Logging:** A socket that closes while it signs in is no longer logged as a failed authentication
@@ -21,7 +23,7 @@
 * **Event filters:** Events with a filter are not passed to other nodes through `synchronizationChannel`, as those sent them to all of their sockets
 * **Event errors:** A filter that throws, or an event that cannot be encoded, is logged, and the event is not sent. It no longer fails the service call, whose change was already made
 * **README:** It shows a filter that works, and explains who is sent events by default and what `allowedOrigins` protects against
-* **Dependencies:** Requires `angel3_auth` 10.3.0
+* **Dependencies:** Requires `angel3_auth` 10.3.0 and `angel3_framework` 10.5.0
 
 ## 10.1.0
 

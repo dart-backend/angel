@@ -15,6 +15,7 @@ import 'package:mime/mime.dart';
 import 'package:tuple/tuple.dart';
 
 import '../util.dart';
+import 'annotation_handlers.dart';
 import 'controller.dart';
 import 'env.dart';
 import 'hooked_service.dart';
@@ -1456,6 +1457,24 @@ class _AppChain extends ChainedRouter<RequestHandler> {
 
   _AppChain(this.app, super.root, super.middleware);
 
+  /// With the handlers of the annotations of [handler], as of a route of
+  /// [app].
+  @override
+  Route<RequestHandler> addRoute(
+    String method,
+    String path,
+    dynamic handler, {
+    Iterable<RequestHandler> middleware = const [],
+  }) => super.addRoute(
+    method,
+    path,
+    handler,
+    middleware: [
+      ...middleware,
+      ...handlersOfRoute(handler as RequestHandler, app.container.reflector),
+    ],
+  );
+
   @override
   SymlinkRoute<RequestHandler> mount(
     String path,
@@ -1473,6 +1492,24 @@ class _AppGroup extends Router<RequestHandler> {
   final Angel app;
 
   _AppGroup(this.app);
+
+  /// With the handlers of the annotations of [handler], as of a route of
+  /// [app].
+  @override
+  Route<RequestHandler> addRoute(
+    String method,
+    String path,
+    RequestHandler handler, {
+    Iterable<RequestHandler> middleware = const [],
+  }) => super.addRoute(
+    method,
+    path,
+    handler,
+    middleware: [
+      ...middleware,
+      ...handlersOfRoute(handler, app.container.reflector),
+    ],
+  );
 
   @override
   SymlinkRoute<RequestHandler> mount(

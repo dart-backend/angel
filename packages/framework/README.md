@@ -213,6 +213,15 @@ class ReportController extends Controller {
 }
 ```
 
+For middleware that takes no arguments, `@Middleware([requireTenant])`, of top-level or static functions, works the same way.
+
+Both kinds of annotation also guard:
+
+* **A handler** given to a route, as to `app.get`, or to `ioc`. They run after the route's middleware. A function given as middleware, as to `chain`, is not guarded by its own annotations.
+* **A service, or one of its methods:** its routes, and the actions that clients send through `angel3_websocket`, but not calls of your own code. A `HandlerAnnotation` also applies to the services that extend it, and to methods that override the one it is on; `@Middleware` on a service does not.
+
+On a controller:
+
 * **On a class**, it guards all the controller's routes, with those added in `configureRoutes`, and the routes of its subclasses. **On a method**, it also guards a method that overrides it.
 * **Wildcard routes.** The controller's middleware also runs on a wildcard route added in `configureRoutes`, such as `routable.all('*', ...)`, and so for every request under the controller's path, even one that another route serves. The app logs a warning. Add middleware meant for other routes to the app instead.
 * **Reflection.** Annotations are read through the app's reflector. Without one, add the middleware in `configureRoutes`.
@@ -235,6 +244,8 @@ todos.beforeIndexed.listen((e) {
 ```
 
 For `index`, return a list. For the other methods, return a record, or throw, as with `AngelHttpException.notFound()`, to hide it. The method has run by then: to refuse a write, throw in the `before` hook itself.
+
+Register a hook that filters before any that may `cancel` the call, such as one that returns a cached result: the hooks after a `cancel` do not run, and the result would not be filtered.
 
 `mapResult` does not see a result that an `after` hook sets in place of the one it gave, so an `after` hook must not set records that `mapResult` would hide. The exception is a call that a hook `cancel`s without a result: `mapResult` then runs last, on the result that the `after` hooks set.
 
@@ -492,6 +503,7 @@ Angel3 is a collection of packages: pick the ones a project needs. Each is descr
 * **Mounted apps:** their startup and shutdown hooks run with those of the app they are mounted on. Remove code that runs them.
 * **Restarting:** a closed app cannot be started, and a driver serves one server: see [Starting and stopping](#starting-and-stopping).
 * **Controllers:** the controller's middleware runs on the routes of `configureRoutes` too. Remove it from that method if you add it there, or it runs twice. It also runs before a wildcard middleware added there, such as `routable.all('*', loadUser)`, which used to run first: if a guard of the controller needs it, put it first in `Controller.middleware`, or in the `middleware` of the class's `@Expose`.
+* **Annotations:** `@Middleware` now also guards controllers, `ioc` functions, and handlers added through `chain`, `group`, a mounted `Routable` or `configureRoutes`, where it was ignored: see [Middleware from annotations](#middleware-from-annotations). Check that its handlers return `true` to continue.
 * **Canceled `index`:** the `after` hooks get a list, empty if there is no result, where they got `null`.
 
 The [CHANGELOG](CHANGELOG.md) has the full list.

@@ -289,6 +289,16 @@ void main() {
           'Content-Disposition: form-data; name="a"\r\n\r\n'
           'value',
     ),
+    ('a part header of no colon', '--XYZ\r\nfoo\r\n\r\nvalue\r\n--XYZ--\r\n'),
+    ('a part header cut off', '--XYZ\r\nfoo\r\n'),
+    ('a malformed boundary', '--XYZfoo\r\n'),
+    (
+      'a malformed header of a later part',
+      '--XYZ\r\n'
+          'Content-Disposition: form-data; name="a"\r\n\r\n'
+          'value\r\n'
+          '--XYZ\r\nfoo\r\n\r\nvalue\r\n--XYZ--\r\n',
+    ),
   ]) {
     test('a multipart body with $name is a 400', () async {
       var req = await rawRequest('multipart/form-data; boundary=XYZ', body);

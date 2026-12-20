@@ -8,6 +8,9 @@ const List<Type> _primitiveTypes = [String, int, num, double, Null];
 ///
 /// Calling [ioc] also auto-serializes the result of a [handler].
 ///
+/// The handlers of the [HandlerAnnotation]s and the [Middleware]s on [handler]
+/// run before it, if the app's reflector describes it.
+///
 /// Pass [injection] to describe the [handler]'s parameters explicitly instead
 /// of reflecting on it. This works without reflection (e.g. in AOT-compiled
 /// apps), as long as every required type is registered in the container:
@@ -23,6 +26,31 @@ RequestHandler ioc(
   Iterable<String> optional = const [],
   InjectionRequest? injection,
 }) {
+  /// Runs [contained], of [handler], after the handlers of the annotations of
+  /// [handler], as those of a route run.
+  Future<bool> run(
+    RequestHandler? contained,
+    RequestContext req,
+    ResponseContext res,
+  ) {
+    var app = req.app!;
+    var guards = handlersOfFunction(handler, app.container.reflector);
+    if (guards.isEmpty) return app.executeHandler(contained, req, res);
+    return runHandlers(
+      [...guards, contained!].iterator,
+      req,
+      res,
+      app,
+      whileOpen: true,
+    );
+  }
+
+  /// [result], noted as the one that runs [handler].
+  RequestHandler note(RequestHandler result) {
+    iocFunctions[result] = handler;
+    return result;
+  }
+
   if (injection != null) {
     var explicit = injection;
     if (optional.isNotEmpty) {
@@ -36,10 +64,10 @@ RequestHandler ioc(
       );
     }
     var contained = handleContained(handler, explicit);
-    return (req, res) => req.app!.executeHandler(contained, req, res);
+    return note((req, res) => run(contained, req, res));
   }
 
-  return (req, res) {
+  return note((req, res) {
     RequestHandler? contained;
 
     if (req.app?.container != null) {
@@ -50,8 +78,8 @@ RequestHandler ioc(
       //}
     }
 
-    return req.app!.executeHandler(contained, req, res);
-  };
+    return run(contained, req, res);
+  });
 }
 
 Future resolveInjection(

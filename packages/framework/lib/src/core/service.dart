@@ -2,11 +2,13 @@ library;
 
 import 'dart:async';
 
+import 'package:angel3_container/angel3_container.dart';
 import 'package:angel3_http_exception/angel3_http_exception.dart';
 import 'package:belatuk_merge_map/belatuk_merge_map.dart';
 import 'package:quiver/core.dart';
 
 import '../util.dart';
+import 'annotation_handlers.dart';
 import 'anonymous_service.dart';
 import 'hooked_service.dart' show HookedService;
 import 'map_service.dart' show MapService;
@@ -329,6 +331,24 @@ class Service<Id, Data> extends Routable {
 
   bool _acceptsId(Object? id) => id is Id;
 
+  /// The handlers of the annotations of the class of [service], or with
+  /// [method] (`index`, `read`, `create`, `modify`, `update` or `remove`), of
+  /// that method of it, in the order its routes run them, those of the class
+  /// first; of a [HookedService], also those of the service it wraps. None
+  /// without reflection.
+  ///
+  /// Of [HandlerAnnotation]s, those of its superclasses, and of the methods it
+  /// overrides, too; of `@Middleware`, its own alone.
+  ///
+  /// For what lets clients call a service other than through its routes, as
+  /// `angel3_websocket` does: it runs them before the method, which they else
+  /// do not guard. Calls of server code are not guarded.
+  static List<RequestHandler> annotationHandlers(
+    Service service,
+    Reflector reflector, {
+    String? method,
+  }) => handlersOfService(service, reflector, method: method);
+
   /// Generates RESTful routes pointing to this class's methods.
   void addRoutes([Service? service]) {
     _addRoutesInner(service ?? this, bootstrappers);
@@ -339,217 +359,150 @@ class Service<Id, Data> extends Routable {
       app.container.reflector,
       service.runtimeType,
       app.logger,
-      '@Middleware and @Hooks annotations',
+      '@Middleware, @Hooks and handler annotations',
       skip: const {Service, MapService, AnonymousService},
     );
     var restProvider = {'provider': Providers.rest};
     var handlers = List<RequestHandler>.from(handlerss);
 
-    // Add global middleware if declared on the instance itself
-    var before = getAnnotation<Middleware>(service, app.container.reflector);
+    // Those of the annotations of the service, then, below, of its method.
+    var reflector = app.container.reflector;
+    handlers.addAll(annotationHandlers(service, reflector));
 
-    if (before != null) handlers.addAll(before.handlers);
-
-    var indexMiddleware = getMethodAnnotation<Middleware>(
+    var indexMiddleware = annotationHandlers(
       service,
-      'index',
-      service.index,
-      app.container.reflector,
+      reflector,
+      method: 'index',
     );
-    get(
-      '/',
-      (req, res) {
-        return index(
+    get('/', (req, res) {
+      return index(
+        mergeMap([
+          {'query': req.queryParameters},
+          restProvider,
+          req.serviceParams,
+        ]),
+      );
+    }, middleware: [...handlers, ...indexMiddleware]);
+
+    var createMiddleware = annotationHandlers(
+      service,
+      reflector,
+      method: 'create',
+    );
+    post('/', (req, ResponseContext res) {
+      return req.parseBody().then((_) async {
+        return await create(
+          await _readBody(req, res),
           mergeMap([
             {'query': req.queryParameters},
             restProvider,
             req.serviceParams,
           ]),
-        );
-      },
-      middleware: [
-        ...handlers,
-        ...(indexMiddleware == null) ? [] : indexMiddleware.handlers.toList(),
-      ],
-    );
-
-    var createMiddleware = getMethodAnnotation<Middleware>(
-      service,
-      'create',
-      service.create,
-      app.container.reflector,
-    );
-    post(
-      '/',
-      (req, ResponseContext res) {
-        return req.parseBody().then((_) async {
-          return await create(
-            await _readBody(req, res),
-            mergeMap([
-              {'query': req.queryParameters},
-              restProvider,
-              req.serviceParams,
-            ]),
-          ).then((r) {
-            res.statusCode = 201;
-            return r;
-          });
+        ).then((r) {
+          res.statusCode = 201;
+          return r;
         });
-      },
-      middleware: [
-        ...handlers,
-        ...(createMiddleware == null) ? [] : createMiddleware.handlers.toList(),
-      ],
-    );
+      });
+    }, middleware: [...handlers, ...createMiddleware]);
 
-    var readMiddleware = getMethodAnnotation<Middleware>(
+    var readMiddleware = annotationHandlers(service, reflector, method: 'read');
+
+    get('/:id', (req, res) {
+      return read(
+        service._parseId(req.params['id']),
+        mergeMap([
+          {'query': req.queryParameters},
+          restProvider,
+          req.serviceParams,
+        ]),
+      );
+    }, middleware: [...handlers, ...readMiddleware]);
+
+    var modifyMiddleware = annotationHandlers(
       service,
-      'read',
-      service.read,
-      app.container.reflector,
+      reflector,
+      method: 'modify',
     );
 
-    get(
-      '/:id',
-      (req, res) {
-        return read(
+    patch('/:id', (req, res) {
+      return req.parseBody().then((_) async {
+        return await modify(
           service._parseId(req.params['id']),
+          await _readBody(req, res),
           mergeMap([
             {'query': req.queryParameters},
             restProvider,
             req.serviceParams,
           ]),
         );
-      },
-      middleware: [
-        ...handlers,
-        ...(readMiddleware == null) ? [] : readMiddleware.handlers.toList(),
-      ],
-    );
+      });
+    }, middleware: [...handlers, ...modifyMiddleware]);
 
-    var modifyMiddleware = getMethodAnnotation<Middleware>(
+    var updateMiddleware = annotationHandlers(
       service,
-      'modify',
-      service.modify,
-      app.container.reflector,
+      reflector,
+      method: 'update',
     );
-
-    patch(
-      '/:id',
-      (req, res) {
-        return req.parseBody().then((_) async {
-          return await modify(
-            service._parseId(req.params['id']),
-            await _readBody(req, res),
-            mergeMap([
-              {'query': req.queryParameters},
-              restProvider,
-              req.serviceParams,
-            ]),
-          );
-        });
-      },
-      middleware: [
-        ...handlers,
-        ...(modifyMiddleware == null) ? [] : modifyMiddleware.handlers.toList(),
-      ],
-    );
-
-    var updateMiddleware = getMethodAnnotation<Middleware>(
-      service,
-      'update',
-      service.update,
-      app.container.reflector,
-    );
-    post(
-      '/:id',
-      (req, res) {
-        return req.parseBody().then((_) async {
-          return await update(
-            service._parseId(req.params['id']),
-            await _readBody(req, res),
-            mergeMap([
-              {'query': req.queryParameters},
-              restProvider,
-              req.serviceParams,
-            ]),
-          );
-        });
-      },
-      middleware: [
-        ...handlers,
-        ...(updateMiddleware == null) ? [] : updateMiddleware.handlers.toList(),
-      ],
-    );
-
-    put(
-      '/:id',
-      (req, res) {
-        return req.parseBody().then((_) async {
-          return await update(
-            service._parseId(req.params['id']),
-            await _readBody(req, res),
-            mergeMap([
-              {'query': req.queryParameters},
-              restProvider,
-              req.serviceParams,
-            ]),
-          );
-        });
-      },
-      middleware: [
-        ...handlers,
-        ...(updateMiddleware == null) ? [] : updateMiddleware.handlers.toList(),
-      ],
-    );
-
-    var removeMiddleware = getMethodAnnotation<Middleware>(
-      service,
-      'remove',
-      service.remove,
-      app.container.reflector,
-    );
-    delete(
-      '/',
-      (req, res) {
-        // "Remove all" is requested with the id 'null' (see [parseId]), which
-        // only String ids can carry. Check the wrapped [service]: a
-        // HookedService created by `app.use` usually has a `dynamic` Id.
-        if (!service._acceptsId('null')) {
-          throw AngelHttpException.methodNotAllowed();
-        }
-        return remove(
-          'null' as Id,
-          mergeMap([
-            {'query': req.queryParameters},
-            restProvider,
-            req.serviceParams,
-          ]),
-        );
-      },
-      middleware: [
-        ...handlers,
-        ...(removeMiddleware == null) ? [] : removeMiddleware.handlers.toList(),
-      ],
-    );
-
-    delete(
-      '/:id',
-      (req, res) {
-        return remove(
+    post('/:id', (req, res) {
+      return req.parseBody().then((_) async {
+        return await update(
           service._parseId(req.params['id']),
+          await _readBody(req, res),
           mergeMap([
             {'query': req.queryParameters},
             restProvider,
             req.serviceParams,
           ]),
         );
-      },
-      middleware: [
-        ...handlers,
-        ...(removeMiddleware == null) ? [] : removeMiddleware.handlers.toList(),
-      ],
+      });
+    }, middleware: [...handlers, ...updateMiddleware]);
+
+    put('/:id', (req, res) {
+      return req.parseBody().then((_) async {
+        return await update(
+          service._parseId(req.params['id']),
+          await _readBody(req, res),
+          mergeMap([
+            {'query': req.queryParameters},
+            restProvider,
+            req.serviceParams,
+          ]),
+        );
+      });
+    }, middleware: [...handlers, ...updateMiddleware]);
+
+    var removeMiddleware = annotationHandlers(
+      service,
+      reflector,
+      method: 'remove',
     );
+    delete('/', (req, res) {
+      // "Remove all" is requested with the id 'null' (see [parseId]), which
+      // only String ids can carry. Check the wrapped [service]: a
+      // HookedService created by `app.use` usually has a `dynamic` Id.
+      if (!service._acceptsId('null')) {
+        throw AngelHttpException.methodNotAllowed();
+      }
+      return remove(
+        'null' as Id,
+        mergeMap([
+          {'query': req.queryParameters},
+          restProvider,
+          req.serviceParams,
+        ]),
+      );
+    }, middleware: [...handlers, ...removeMiddleware]);
+
+    delete('/:id', (req, res) {
+      return remove(
+        service._parseId(req.params['id']),
+        mergeMap([
+          {'query': req.queryParameters},
+          restProvider,
+          req.serviceParams,
+        ]),
+      );
+    }, middleware: [...handlers, ...removeMiddleware]);
 
     // REST compliance
     put('/', (req, res) => throw AngelHttpException.notFound());

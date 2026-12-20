@@ -778,6 +778,10 @@ class HookedServiceEvent<Id, Data, T extends Service<Id, Data>> {
 
   /// Use this to end processing of an event.
   ///
+  /// The hooks after the one that calls it do not run, nor any [mapResult]
+  /// they would have called: register a hook that limits access before those
+  /// that may cancel, as one that gives a cached result.
+  ///
   /// Of `index`, [result] must be a list, or none, of no items: the result
   /// maps and the `after` hooks get it as a list, an empty one for none, and
   /// a result of another type is a [StateError].
@@ -792,7 +796,8 @@ class HookedServiceEvent<Id, Data, T extends Service<Id, Data>> {
   /// hooks after it still run.
   ///
   /// Maps run in the reverse order of their registration, the last one
-  /// first, as middleware unwinds; each gets the result of the one before,
+  /// first, as middleware unwinds. Those of a hook registered after one that
+  /// [cancel]s the call do not, as that hook does not run. Each gets the result of the one before,
   /// and must give one of the method's type: a `Data`, or for `index` a
   /// list of them. Only a map of `index` can so filter what the method
   /// returns, as the records of another user, by leaving them out of the

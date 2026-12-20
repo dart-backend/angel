@@ -226,6 +226,26 @@ abstract class Base<T> extends Controller {
       expect(errors.join(), contains('Base.remove, which X.remove overrides'));
     });
 
+    test('as its @Middleware, of a function that this one does not import, '
+        'fail the build', () async {
+      var (errors, _) = await build(input('Base<int>'), {
+        'a|lib/guard.dart': '''
+import 'package:angel3_framework/angel3_framework.dart';
+bool guard(RequestContext req, ResponseContext res) => false;
+''',
+        'a|lib/base.dart': '''
+import 'package:angel3_framework/angel3_framework.dart';
+import 'guard.dart';
+@Middleware([guard])
+abstract class Base<T> extends Controller {}
+''',
+      });
+      expect(
+        errors.join(),
+        contains('names what this library does not import'),
+      );
+    });
+
     test('are the only annotations of a base that are copied', () async {
       var (errors, output) = await build(input('Base<int>'), {
         'a|lib/refuse.dart': refuse,

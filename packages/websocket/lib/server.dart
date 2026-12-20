@@ -268,6 +268,17 @@ class AngelWebSocket {
     ]);
 
     try {
+      var method = switch (actionName) {
+        indexAction => 'index',
+        readAction => 'read',
+        createAction => 'create',
+        modifyAction => 'modify',
+        updateAction => 'update',
+        removeAction => 'remove',
+        _ => null,
+      };
+      if (method != null) await _guard(_guardsOf(service, method), socket);
+
       if (actionName == indexAction) {
         socket.send('${split[0]}::$indexedEvent', await service.index(params));
         return null;
@@ -308,6 +319,40 @@ class AngelWebSocket {
     } catch (e, st) {
       _log.severe('Failed to handle the action "${action.eventName}"');
       catchError(e, st, socket);
+    }
+  }
+
+  /// The handlers of the annotations of each service, by its methods.
+  final Expando<Map<String, List<RequestHandler>>> _serviceGuards = Expando(
+    'serviceGuards',
+  );
+
+  /// The handlers of the annotations that guard [method] of [service], as they
+  /// do its routes, read once.
+  List<RequestHandler> _guardsOf(Service service, String method) {
+    var reflector = app.container.reflector;
+    return (_serviceGuards[service] ??= {})[method] ??= [
+      ...Service.annotationHandlers(service, reflector),
+      ...Service.annotationHandlers(service, reflector, method: method),
+    ];
+  }
+
+  /// Runs [guards], in turn, for an action of [socket], and throws if one
+  /// refuses it: what it throws, or a `403` if it does not return `true`, as
+  /// the request of a route would stop there.
+  Future<void> _guard(
+    List<RequestHandler> guards,
+    WebSocketContext socket,
+  ) async {
+    for (var guard in guards) {
+      // Not executeHandler, which stops after any handler of a detached
+      // response, as a socket's is.
+      var result = await app.getHandlerResult(
+        guard,
+        socket.request,
+        socket.response,
+      );
+      if (result != true) throw AngelHttpException.forbidden();
     }
   }
 
