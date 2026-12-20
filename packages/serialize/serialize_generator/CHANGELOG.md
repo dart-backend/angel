@@ -11,14 +11,14 @@
 
 ### Fixes in 10.1.1
 
-* **Constructors:** A parameter of the unnamed constructor of the model class that is of a field, as `_User(this.name)` of `String name`, is given by the field's named parameter, where it was a positional parameter too, of the same name, so the generated class did not compile ("The name 'name' is already defined"), and `copyWith` and `fromMap` keep and read it as of any field. A named parameter is a named one of the generated constructor, `copyWith` and `fromMap`, with its `required` or its default, and is passed by name, where it was positional and passed by position, which did not compile (issue 171)
+* **Constructors:** A model class may have a constructor with parameters of its fields, as `_User(this.name)`, positional or named, where the generated class did not compile (issue 171)
 
 ## 10.1.0
 
 ### Breaking changes in 10.1.0
 
 * **Breaking:** `toMap` writes an enum field as its index, which `fromMap` reads, where it wrote the enum value, which `json.encode` cannot encode, so a `toJson` of a model with an enum failed in a JSON response. Regenerate your models; code that reads the enum value out of a `toMap` reads its index
-* **Breaking:** `toMap` throws a `FormatException` of a required field (`@SerializableField(isNullable: false)`) that is `null`, as `fromMap` does of a map without it, where it wrote `null`. Its check had been left out of the generated code. Regenerate your models, and give such a field before serializing a model
+* **Breaking:** `toMap` throws a `FormatException` if a required field (`@SerializableField(isNullable: false)`) is `null`, as `fromMap` does, where it wrote `null`. Regenerate your models, and set such fields before serializing
 
 ### New in 10.1.0
 
@@ -26,7 +26,7 @@
 
 ### Fixes in 10.1.0
 
-* **Aliases:** An `alias` with `'`, `$` or `\`, such as `$ref`, is written as an escaped string in `toMap`, `fromMap`, the `Fields` class and the messages of required fields, where it made the generated code fail to compile, or read another key, and is quoted in the TypeScript definitions where it is not an identifier
+* **Aliases:** An `alias` with `'`, `$` or `\`, such as `$ref`, works, where the generated code did not compile, or read another key
 * **Nested models:** `toMap` writes `null` of a nullable `Map` of models that is `null`, where the generated code did not compile
 * **Nested models:** `toMap` writes `null` of a nullable model field that is `null`, where it threw "Required field [model] cannot be null", as of a `@BelongsTo Author? author` that is not set
 * **Nested models:** A non-nullable model field without a default is required by `fromMap`, where it was read as `null`, so the generated class did not compile

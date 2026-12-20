@@ -11,7 +11,7 @@
 ### Breaking changes in 10.0.0
 
 * **Breaking:** `ResponseCache` bypasses requests with cookies, as it does those with `Authorization`, so a page of a session is not served to others; set `cacheRequestsWithCookies` if no cached response depends on cookies
-* **Breaking:** `ResponseCache` does not store a response with a `Vary` other than `Accept-Encoding` (one response is kept per path), a `Content-Encoding` set by the handler (it was served to clients that do not accept it), or `Cache-Control: no-cache`; nor a response to `HEAD` (it has no body, and was served to `GET`), or one longer than `maxEntryBytes`
+* **Breaking:** `ResponseCache` no longer stores responses to `HEAD`, responses longer than `maxEntryBytes`, or those with `Cache-Control: no-cache`, a `Content-Encoding` set by the handler, or a `Vary` other than `Accept-Encoding`. Some were served to clients that could not read them
 
 ### New in 10.0.0
 

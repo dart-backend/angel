@@ -651,7 +651,8 @@ class Angel extends Routable {
   /// mounted on another app that serves, or served by a driver of its own, is
   /// not closed, and it is closed once it is in none. Nor are the apps
   /// mounted on it, at any depth, as it still serves them, though they were
-  /// mounted after its starts began.
+  /// mounted after its starts began. But this app is closed under one it was
+  /// mounted on after that started, as [stop] says.
   ///
   /// An app that a [stop] in progress closes is left to it, and waited for,
   /// as there.
@@ -670,6 +671,13 @@ class Angel extends Routable {
   /// closes them, as [close] does. The others are left open, for the starts
   /// that still use them, with the apps mounted on them, at any depth,
   /// though those were mounted after the starts began, or are in none.
+  ///
+  /// It looks at the apps mounted on this one, not at those this one is
+  /// mounted on, which keep it open only by the starts it is in: one that
+  /// started before this app was mounted on it does not, so that a stop of
+  /// this app, as by a driver of its own, closes it under that one. Mount an
+  /// app that has a driver of its own too before the other starts, or in a
+  /// startup hook.
   ///
   /// [start] is the start that [runStartupHooks] completed with, which a
   /// driver passes; of another app, it fails with an [ArgumentError]. Without

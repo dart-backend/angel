@@ -4,27 +4,29 @@
 
 ### Breaking changes in 10.3.0
 
-* **Breaking:** `requireAuthentication` refuses a request without a user with a 401 and `WWW-Authenticate: Bearer`, where it answered 403, and is tagged with a requirement of a 401. So does any resolution of the user of a request whose JWT has expired, is of another IP address with `enforceIp`, or is of a user who no longer exists, where it was a 403, and the token revival route of a JWT that is missing, expired beyond `reviveGracePeriod`, of another IP address or of a user who no longer exists. The 401s of `requireAuthentication`, `forceBasicAuth` of a JWT that is not valid, the route checks, the service hooks and the token revival route ask for a JWT with `WWW-Authenticate: Bearer`; that of a handler that injects the `User` does not, as one may catch it and go on; `login` and `loginById` of a user who does not exist are still a 403. A 403 now always means a signed-in user who is not allowed: clients that sign in again on a 403 should do so on a 401
-* **Breaking:** An app has one `AngelAuth`: a second, of any `User` type, throws a `StateError` in `configureServer`, where it was accepted, sharing the `token` cookie, the token revival route and the `AngelAuth` of the app's container with the first. Give one `User` type roles for its kinds of user
+* **Breaking:** A request without a valid user is refused with a `401` and `WWW-Authenticate: Bearer`, where it was a `403`. This covers `requireAuthentication`, the token revival route, and a JWT that has expired, is of another IP address (with `enforceIp`), or is of a user who no longer exists. A `403` now means a signed-in user who is not allowed, so clients that sign in again on a `403` should do so on a `401`. `login` and `loginById` of an unknown user are still a `403`
+* **Breaking:** An app has one `AngelAuth`: configuring a second throws a `StateError`. They used to share the `token` cookie and the revival route. For several kinds of user, give one `User` type roles
 
 ### New in 10.3.0
 
-* **Ignored JWTs:** `AngelAuth.ignoreRequestJwt` makes the JWT of a request not count: a later resolution of its user finds none, and is a `401`, as of a request without one. For a JWT that should not be trusted, such as the `token` cookie of a WebSocket's upgrade request, which a browser sends to a socket that another site opens too
-* **Roles and permissions:** `Authorities`, the roles and permissions of a request's user, which `AngelAuth` gives of each request, of a user that is `HasAuthorities` or of a new `authoritiesOf`, with the roles a new `roleHierarchy` (`RoleHierarchy`) adds; `await req.authorities` in a handler. Without either, a check throws a `StateError`, a 500, and never passes. `Authorities.fromClaims` reads roles kept in a JWT
-* **Route checks:** `requireRole`, `requireAnyRole`, `requireAllRoles`, `requirePermission`, `requireAnyPermission` and `requireThat`: a 401 with `WWW-Authenticate: Bearer` without a user, a 403 to a user without the authority, whose body does not name it, logged at `FINE` on the `angel3_auth` logger; `OPTIONS` passes. They are tagged with their roles, which `angel3_openapi` 10.2.0 lists in the `security` of their routes, with a 403
-* **Controller annotations:** `@RequireRole`, `@RequireAnyRole`, `@RequireAllRoles`, `@RequirePermission` and `@RequireAnyPermission`, of `HandlerAnnotation` of `angel3_framework` 10.5.0, which this version requires, on a controller or a method
-* **Service hooks:** `restrictToRoles` and `restrictToPermission`; `restrictToOwner`, which lists only the user's records, answers 404 for another's, keeps the owner on `modify` and `update`, and lets `bypassRoles` through; and `associateCurrentUser`, which sets the owner of a new record. Calls without a request pass them, unless `allowInternal` is `false`. `restrictToOwner` also drops others' records from the results of `index`, in case the service ignores the query, by `HookedServiceEvent.mapResult` of `angel3_framework` 10.5.0, so that the hooks after it still run; records that are not maps need `ownerOf`, on `index` too, or it throws a `StateError`, and data that is not a map needs `assign` on `modify` and `update`, so that the owner is kept. It does not check `create`. It reads a record with the call's `params`, and a record that the service answers `null` of is a 404, as another's. As an after hook, it filters the result of `index` and checks that of `read`, lets `create` pass, and throws a `StateError` for `modify`, `update` and `remove`. It does not filter the events of `angel3_websocket`, which every connected client receives. Owners are compared as values, and as text when either is a number or a string; the query of `index` as the service compares it. `req.authorities` reads only those of `AngelAuth`, not an `Authorities` registered in a container; they are kept of each user of a request, and not of a failure, so that a WebSocket that signs in after a call refused with a 401 gets its user's. A user whose ID is `null` is a 403. `idOf` must have a typed, non-nullable parameter, of the user type, or the hooks throw an `ArgumentError`
-* **Empty lists:** `requireAnyRole`, `requireAllRoles`, `requireAnyPermission`, `restrictToRoles` and the annotations of a list throw an `ArgumentError` for an empty list, which would let every user through or none
-* **Identity providers:** `RoleMapping` maps the groups of an identity provider to roles, dropping the groups it does not name
-* **`userType`:** `AngelAuth.userType` is its `User` type, under which code that signs a user in itself, as `angel3_websocket` 10.1.1 does a socket, registers the user, so that `AngelAuth`, its checks and its hooks find a user whose runtime type differs, as a `Map` or a subclass of `User`
+* **Roles and permissions:** `await req.authorities` gives the `Authorities`, the roles and permissions, of a request's user. They come from a user that is `HasAuthorities`, or from `AngelAuth.authoritiesOf`; with neither, a check is a `500`, and never passes. `roleHierarchy` lets a role include others, and `Authorities.fromClaims` reads roles kept in a JWT
+* **Route checks:** `requireRole`, `requireAnyRole`, `requireAllRoles`, `requirePermission`, `requireAnyPermission` and `requireThat` answer `401` without a user, and `403` to a user who is not allowed. `angel3_openapi` 10.2.0 lists the roles
+* **Controller annotations:** `@RequireRole`, `@RequireAnyRole`, `@RequireAllRoles`, `@RequirePermission` and `@RequireAnyPermission` guard a controller or a method
+* **Service hooks:** `restrictToRoles` and `restrictToPermission` guard service methods. `restrictToOwner` limits users to their own records: others' are left out of `index`, and are a `404` elsewhere. `associateCurrentUser` sets the owner of a new record. Server-side calls pass these hooks unless `allowInternal` is `false`
+* **Limits of `restrictToOwner`:** It does not check `create`, and does not filter the events of `angel3_websocket`, which go to every client. Records that are not maps need `ownerOf`, and data that is not a map needs `assign`
+* **Empty lists:** The checks, hooks and annotations that take a list of roles or permissions throw an `ArgumentError` for an empty one
+* **Identity providers:** `RoleMapping` maps the groups of an identity provider to roles, and drops the groups it does not name
+* **Ignored JWTs:** `AngelAuth.ignoreRequestJwt` makes the JWT of a request not count, for one that should not be trusted
+* **`userType`:** `AngelAuth.userType` is its `User` type, for code that signs a user in itself
+* **Dependencies:** Requires `angel3_framework` 10.5.0
 
 ### Fixes in 10.3.0
 
-* **Query tokens:** With `allowTokenInQuery`, a request whose query string cannot be decoded, as of a percent-encoding that is not UTF-8, is a 400, of `RequestContext.queryParameters`, where `getJwt` read it of `Uri.queryParameters`, whose `FormatException` `angel3_framework` 10.5.0 answers with a 500
-* **`requireAuthentication`:** Called with `throwError: false`, it returns `false` only for a request of no JWT or of one that is not valid, a 401; another error of the user's resolution, as a 503 of a deserializer whose database is down, is thrown
-* **`logout`:** It tells `onLogout` of the user of the request's JWT, where it told it only if a handler before it had read the user, as `requireAuthentication`; a request of no JWT, or of one that is not valid, is logged out of no one. The README says that without a `successRedirect` it goes on to the handlers after it
-* **Basic credentials:** An empty password is a 401 with a Basic challenge, as one that is not valid, where it was a 400, and a password may hold line breaks (RFC 7617)
-* **Logging:** `ExternalAuthOptions` logs as `ExternalAuthOptions`, where it logged as `VirtualDirectory`
+* **Query tokens:** With `allowTokenInQuery`, a query string that cannot be decoded is a `400`
+* **`requireAuthentication`:** With `throwError: false`, it returns `false` only if the request has no valid JWT. Other errors, such as a database that is down, are thrown
+* **`logout`:** `onLogout` is always given the user of the request's JWT, not only if an earlier handler had read the user
+* **Basic credentials:** An empty password is a `401`, not a `400`, and a password may contain line breaks
+* **Logging:** `ExternalAuthOptions` logs under its own name, not as `VirtualDirectory`
 
 ## 10.2.0
 
@@ -36,7 +38,7 @@
 
 ### New in 10.1.0
 
-* **Documents:** `requireAuthentication` is tagged with a `SecurityRequirement` of `angel3_framework` 10.2.0, which this version requires, of a `Bearer` JWT and a 403, and `forceBasicAuth` with one of a `Bearer` JWT or Basic authentication and a 401, so that `angel3_openapi` documents the security of the routes they protect
+* **Documents:** `requireAuthentication` and `forceBasicAuth` are tagged with a `SecurityRequirement`, so that `angel3_openapi` documents the security of the routes they protect. Requires `angel3_framework` 10.2.0
 
 ## 10.0.2
 
@@ -54,9 +56,9 @@
 ### Fixes in 10.0.1
 
 * **Logout:** Once `logout` redirects to `successRedirect`, no handler after it runs
-* **Local strategy:** Without valid credentials, of the form, it returns `null`, where it threw a 401 or redirected to `failureRedirect` itself, so that `authenticate` tries the next strategy of a list, as documented; of the last, `authenticate` answers the 401, or redirects to its `failureRedirect` with a 302, which browsers follow, where it was a 401. Invalid Basic credentials, and `forceBasic`, still answer a 401 with a Basic challenge
+* **Local strategy:** Without valid form credentials, it returns `null`, so that `authenticate` tries the next strategy of a list, as documented. If none is left, `authenticate` answers a 401, or redirects to its `failureRedirect` with a 302. Invalid Basic credentials, and `forceBasic`, still answer a 401
 * **`authenticate`:** No strategy runs after one that has answered the request, which wrote to the closed response. The JSON answer of a login no longer serializes the user twice
-* **`onLogin`:** Told of every new login once it is accepted, however it is answered, as by a redirect or a callback, where it was only of one answered with JSON; not of a login that `tokenCallback` refuses, nor of a user who is signed in already. With one `AngelAuth` configured on several apps, `onLogin` and `onLogout` close once the last of them shuts down, where the first one closed them for all; a login or logout after that, as of an instance configured again on a new app, is not an error, and the dropped event is warned about once
+* **`onLogin`:** It is told of every new accepted login, also one answered by a redirect or a callback. With one `AngelAuth` on several apps, `onLogin` and `onLogout` close with the last app, not the first
 * **Basic authentication:** `forceBasicAuth` sends its `WWW-Authenticate: Basic` challenge, a 401, to a request of no JWT, where it was a 403 once `AngelAuth` was configured; a JWT that is not valid, as one that has expired, is still a 403
 * **`requireAuthentication`:** Called with `throwError: false`, it returns `false` for a request of no JWT, where it threw a 403
 * **`login` and `loginById`:** A user that does not exist is a 403, where it was logged in as `null`. `login` trusts its token, which the caller must have verified, as by `AuthToken.validate`. A request whose user is known already keeps that user; the new one is of the next request

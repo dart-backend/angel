@@ -22,7 +22,7 @@ The mocks now behave as `dart:io`'s `HttpRequest`, `HttpResponse` and `HttpHeade
 ### Fixes in 10.0.0
 
 * **Encoding:** `write` and its relatives use the charset of the `content-type` header (or UTF-8, or the response's `encoding`), chosen at the first write, instead of writing each UTF-16 code unit as a byte. `write('')` adds nothing, `write(null)` writes `null`, and `writeln` ends lines with `\n`
-* **Headers:** `contentType`, `contentLength`, `chunkedTransferEncoding`, `date`, `expires` and `ifModifiedSince` are backed by their headers, with `dart:io`'s defaults, parsing and `null` handling. `content-length` holds one validated value. A header is removed with its last value, a `preserveHeaderCase` name is stored lowercase, and locked headers also reject `persistentConnection`, `host` and `port`
+* **Headers:** Properties such as `contentType`, `contentLength`, `date` and `expires` read and write their headers, as in `dart:io`. A header is removed with its last value, and locked headers reject more changes
 * **Content length:** `MockHttpRequest.close` sets `content-length` to the bytes written (unless set, empty or chunked); a response's length starts at `-1`, and the constructor's `contentLength` is optional
 * **Streams:** Errors come after the bytes added before them, no empty chunk is emitted on `close` or `flush`, `add([])` does nothing, and `firstWhere`, `lastWhere` and `singleWhere` throw `StateError` when nothing matches
 * **`close` and `addStream`:** `close` may be called more than once and returns `done`; during `addStream`, other writes throw `StateError`, and `addStream` completes with the source's first error

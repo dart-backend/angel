@@ -8,7 +8,7 @@
 
 ### Fixes in 10.1.0
 
-* **IDs:** `read`, `modify`, `update` and `remove` of an ID that is not an integer fail with a 400 `AngelHttpException`, where they failed with a plain `FormatException`, which `angel3_framework` 10.5.0 answers with a `500`. It is still a `FormatException` too
+* **IDs:** An ID that is not an integer is a `400`. With `angel3_framework` 10.5.0, it would otherwise be a `500`
 
 ## 10.0.0
 

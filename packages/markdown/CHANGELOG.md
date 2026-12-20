@@ -10,8 +10,8 @@
 
 ### Breaking changes in 10.0.0
 
-* **Breaking:** No longer uses `dart:mirrors`, so apps can be compiled with `dart compile exe`. In `{{user.name}}`, each part is read as a key of a `Map` or of the object's `toJson()`, plus list indexes, `length`, `isEmpty`, `isNotEmpty`, `first` and `last`. Other getters (`{{date.year}}`) throw an `ArgumentError`; put such values in the locals. Values read through `toJson()` render as it writes them
-* **Breaking:** Values of `{{...}}` are HTML-escaped (an XSS hole when a value came from the request), percent-encoded in Markdown link URLs, and encoded as character references wherever raw HTML could otherwise be changed. A link made unsafe by its values (e.g. `javascript:`) becomes `#`. A bare `{{url}}` is no longer a link; use `<{{url}}>`. Pass `escape: false` to `markdown()` for trusted values
+* **Breaking:** No longer uses `dart:mirrors`, so apps can be compiled with `dart compile exe`. `{{user.name}}` reads keys of a `Map` or of the object's `toJson()`, list indexes, `length`, `isEmpty`, `isNotEmpty`, `first` and `last`. Other getters (`{{date.year}}`) throw an `ArgumentError`; put such values in the locals
+* **Breaking:** Values of `{{...}}` are HTML-escaped, and percent-encoded in link URLs, which closes an XSS hole. A link made unsafe by its values (e.g. `javascript:`) becomes `#`. A bare `{{url}}` is no longer a link; use `<{{url}}>`. Pass `escape: false` to `markdown()` for trusted values
 * **Breaking:** A view name that resolves outside the views directory (`../secret`, an absolute path, a symbolic link out of it), and a missing view or views directory, throw a 404 `AngelHttpException` instead of reading the file or throwing `FileSystemException`
 
 ### Fixes in 10.0.0

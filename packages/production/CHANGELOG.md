@@ -10,13 +10,13 @@
 
 ### New in 10.2.0
 
-* **Environment:** `Runner` runs its instances in production mode unless `ANGEL_ENV` is set (and not empty), so that a deployed app caches the routes of its requests without being told to; an `Angel` alone is still in development mode without `ANGEL_ENV`. `ANGEL_ENV=development` runs them in development mode, as before. `Runner.environment` gives the environment they run in. In production mode the routes are read once, when an instance starts: add them in `configureServer`
+* **Environment:** `Runner` runs its instances in production mode unless `ANGEL_ENV` is set, so that routes are cached; set `ANGEL_ENV=development` for development mode. `Runner.environment` gives the mode. In production mode, routes are read once, as an instance starts: add them in `configureServer`
 
 ## 10.1.0
 
 ### New in 10.1.0
 
-* **Mutual TLS:** `--client-ca-file` asks each client for a certificate, which a handler reads as `req.clientCertificate`, and trusts the CAs of the file to sign it, for `--ssl` and `--http2`. `--require-client-certificate` refuses a client that presents none. `RunnerOptions` takes them as `clientCaFile` and `requireClientCertificate`, and throws an `ArgumentError` of a `clientCaFile` without `ssl` or `http2`, or of `requireClientCertificate` without `clientCaFile`, which `run` reports as usage errors. Requires `angel3_framework` 10.2.0
+* **Mutual TLS:** `--client-ca-file`, with `--ssl` or `--http2`, asks clients for a certificate signed by one of its CAs, which a handler reads as `req.clientCertificate`. `--require-client-certificate` refuses a client without one. `RunnerOptions` has `clientCaFile` and `requireClientCertificate`. Requires `angel3_framework` 10.2.0
 
 ### Fixes in 10.1.0
 
@@ -34,7 +34,7 @@
 
 ### New in 10.0.0
 
-* Graceful shutdown on `SIGINT`, `SIGTERM` and `Runner.stop()`: requests in progress finish and shutdown hooks run, within `shutdownTimeout`, and the process exits as soon as the instances have closed. It closes the instances of `run` and of `spawnIsolate` alike, and `spawnIsolate` can start instances again afterwards. Called while no instance runs, it makes the next `run` return without starting instances, unless `spawnIsolate` starts one before. One signal closes every `run` in progress gracefully
+* Graceful shutdown on `SIGINT`, `SIGTERM` and `Runner.stop()`: requests in progress finish and shutdown hooks run, within `shutdownTimeout`, then the process exits. `Runner.stop()` while no instance runs makes the next `run` return at once
 * Key and certificate passwords can come from the `ANGEL_KEY_PASSWORD` and `ANGEL_CERTIFICATE_PASSWORD` environment variables
 
 ### Fixes in 10.0.0
@@ -42,8 +42,8 @@
 * **Logs:** Each record is printed once, at its own level and with the time it was logged at, including records logged during `configureServer`. The runner prints the records of every logger, so a listener that `configureServer` adds to print them prints each one twice
 * **Respawn:** Crashed instances are respawned with a backoff from 1 s to 30 s, also when their isolate fails to spawn again, and no longer leak ports
 * **Arguments:** An invalid `--port` or `--concurrency` is a usage error; `--help` comes before other checks
-* **HTTP/2:** `responseHeaders` and `removeResponseHeaders` apply with `--http2` as without it, to HTTP/2 requests and to the HTTP/1 requests it also serves: the added headers are defaults that a handler's own headers replace, and the removed values are removed from the defaults only. A list value is one header of its values, except `Set-Cookie`, whose values are sent one header each, before the cookies of the handler, so that one of these wins. Its HTTP/1 requests finish on shutdown
-* **`removeResponseHeaders`:** A list value removes each of its values, where it removed nothing; a value matches exactly, or ignoring case if nothing matches exactly, such as `sameorigin` for the `SAMEORIGIN` of `dart:io`, and a `null` value removes a header whatever its values, as with `AngelHttp.removeResponseHeader`
+* **HTTP/2:** `responseHeaders` and `removeResponseHeaders` apply with `--http2` too, also to its HTTP/1 requests. They set defaults, which a handler's own headers replace. Its HTTP/1 requests finish on shutdown
+* **`removeResponseHeaders`:** A list removes each of its values, where it removed nothing, and `null` removes the header whatever its value. Values match ignoring case if none matches exactly
 * **Docs:** The README tells how to install and use the package, and how to migrate from 9.x
 
 

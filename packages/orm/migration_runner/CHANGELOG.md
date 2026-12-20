@@ -10,7 +10,7 @@
 
 ### New in 10.2.0
 
-* **UUID columns:** A `ColumnType.uuid` column, of `angel3_orm` 10.3.0, which this version requires, is `uuid` on PostgreSQL, `CHAR(36) CHARACTER SET ascii COLLATE ascii_bin` on MySQL and MariaDB, which have no UUID type, compared exactly, as on SQLite, where the default collation would match a UUID of another case in SQL but not when relations are loaded, and `TEXT` on SQLite, where its name was written as it is, which MySQL rejects
+* **UUID columns:** A `ColumnType.uuid` column is `uuid` on PostgreSQL, `CHAR(36)`, compared exactly, on MySQL and MariaDB, and `TEXT` on SQLite. Requires `angel3_orm` 10.3.0
 
 ### Fixes in 10.2.0
 
@@ -20,24 +20,24 @@
 
 ### New in 10.1.0
 
-* **SQLite:** `SqliteMigrationRunner`, of `package:angel3_migration_runner/sqlite.dart`, runs migrations on SQLite 3.35 or later, with a database of the `sqlite3` package. Each migration runs and is recorded in one savepoint, so one that fails is neither applied nor recorded. A `DateTime` default and `currentTimestamp` are UTC text, as `angel3_orm_sqlite` stores a `DateTime`. `changeColumnType`, `setNotNull`, `dropNotNull` and the changes of a primary key throw an `UnsupportedError`, as SQLite makes them only by creating the table again
+* **SQLite:** `SqliteMigrationRunner`, of `package:angel3_migration_runner/sqlite.dart`, runs migrations on SQLite 3.35 or later. A migration that fails is neither applied nor recorded. `changeColumnType`, `setNotNull`, `dropNotNull` and changes of a primary key throw an `UnsupportedError`
 
 ## 10.0.1
 
 ### Breaking changes in 10.0.1
 
-* **Breaking:** `MySqlMigrationRunner`, `MariaDbMigrationRunner` and `MariaDbSchema.run` use `mysql_dart` 4, so pass a `MySQLConnection` of `mysql_dart` 4. With TLS (`secure: true`, its default), it verifies the server's certificate, and `connect()` fails with a `HandshakeException` for the self-signed certificate that MySQL and MariaDB generate, as in Docker. Pass `verifyServerCertificate: false` for such a server, or trust your own CA with `securityContext`. See the README
+* **Breaking:** The MySQL and MariaDB runners use `mysql_dart` 4: pass them its `MySQLConnection`. With TLS, its default, it verifies the server's certificate, so `connect()` fails for the self-signed ones that MySQL and MariaDB generate, as in Docker. Pass `verifyServerCertificate: false`, or trust your own CA with `securityContext`. See the README
 
 ## 10.0.0
 
 ### Breaking changes in 10.0.0
 
-* **Breaking:** The runners no longer use `dart:mirrors`, so they run in programs compiled with `dart compile exe`. A migration is recorded by its `Migration.name` (default: its class name), where it was its absolute source path and class name, which changed when the project moved. Paths recorded by earlier versions are renamed on start (by `legacyPath`, or the only migration of the class name); an ambiguous path throws a `StateError` rather than guess. See the README
+* **Breaking:** The runners no longer use `dart:mirrors`, so they work with `dart compile exe`. A migration is recorded by its `Migration.name` (default: its class name), not its source path. Paths recorded by earlier versions are renamed on start; an ambiguous one throws a `StateError`. See the README
 * **Breaking:** `MySqlMigrationRunner` uses [`mysql_dart`](https://pub.dev/packages/mysql_dart) 3 instead of `mysql_client`, and `MariaDbMigrationRunner` and `MariaDbSchema.run` use it instead of `mysql1`: pass its `MySQLConnection`, and import `package:mysql_dart/mysql_dart.dart`
 * **Breaking:** `up` of every runner throws when a migration fails, and runs none after it, where the PostgreSQL and MariaDB runners only logged it. `MySqlSchema.run` throws when its SQL fails
 * **Breaking:** Two migrations of the same name throw a `StateError`, including two of a class that takes arguments without their own `name`
-* **Breaking:** For security, string defaults are quoted and escaped alike on every database, where some were unquoted or badly escaped (an SQL injection with a crafted default). A `String` default is always a literal: give SQL as `RawSql` (`defaultsTo(RawSql('CURRENT_TIMESTAMP'))`), and give `defaultsTo('active')`, not `"'active'"`. Other defaults are literals of their `toString()`; a `DateTime` is a date literal, with its offset on PostgreSQL when UTC
-* **Breaking:** `numeric` and `decimal` columns are created with their precision and scale, where MySQL and MariaDB rounded values to whole numbers; without them, `numeric(17, 3)` on MySQL and MariaDB, unbounded on PostgreSQL. A precision without a scale has a scale of 3. Values above a database's limits throw an `ArgumentError`
+* **Breaking:** For security, string defaults are quoted and escaped on every database, where a crafted default could inject SQL. A `String` default is always a literal: write `defaultsTo('active')`, not `"'active'"`, and give SQL as `RawSql`, as `defaultsTo(RawSql('CURRENT_TIMESTAMP'))`
+* **Breaking:** `numeric` and `decimal` columns are created with their precision and scale, where MySQL and MariaDB rounded values to whole numbers. Without them, they are `numeric(17, 3)` on MySQL and MariaDB, and unbounded on PostgreSQL. Values above a database's limits throw an `ArgumentError`
 * **Breaking:** `changeColumnType` takes the `precision`, `scale` and `length` of the new type (default length 255), the constraints after the change, and `using` (PostgreSQL)
 * **Breaking:** Table names are quoted per part: MySQL and MariaDB in backticks (`` `shop`.`orders` ``), PostgreSQL by schema (`"audit"."events"`); a name already quoted is quoted once. A PostgreSQL table with a `.` in its own name is given in double quotes. `rename` keeps a table in its schema
 
@@ -50,7 +50,7 @@
 
 ### Fixes in 10.0.0
 
-* **`changeColumnType` on MySQL and MariaDB:** The column's `NOT NULL`, default, `AUTO_INCREMENT`, `ON UPDATE`, `UNSIGNED`, `COMMENT`, character set, collation, generation expression and (MariaDB) `CHECK` constraints are kept, read from `information_schema` when the schema runs, where `MODIFY` dropped them. It reads servers without `GENERATION_EXPRESSION` and Aurora's versions, drops defaults a type cannot have, and makes a serial column `AUTO_INCREMENT` only when it is a key
+* **`changeColumnType` on MySQL and MariaDB:** The column's other properties, such as `NOT NULL`, its default, `AUTO_INCREMENT`, comment and character set, are kept, where they were dropped
 * **`changeColumnType` on PostgreSQL:** Keeps the column's constraints, changes to a serial type's integer with a sequence of its own (resized as needed), and handles identity columns
 * **Alter tables:** Clauses on a column added, renamed or changed earlier in the same alter table run in separate statements; added columns keep their order and indexes; `setNotNull` and `dropNotNull` work on MySQL and MariaDB; `renameColumn` of MariaDB works
 * **Statements:** Schemas of several statements run on every database (one by one on MySQL and MariaDB, by the simple protocol on PostgreSQL), and an alter table is no longer ended twice

@@ -4,8 +4,8 @@
 
 ### Fixes in 10.1.1
 
-* **Detached responses:** `ShelfResponseContext.isDetached` tells that the response is detached, so that the `AngelShelf` driver leaves the request of a detached response open, as `angel3_framework` 10.5.0 does for its own drivers, for the handler to close. It closed it once the handlers had run, while the handler, as of a hijack, still used it
-* **Hijacking:** The request of a hijacked shelf request is closed once the handler closes the connection, or once the hijack fails, so that its `shutdownHooks` run, as `angel3_framework` 10.5.0 no longer closes the request of a detached response, where it was never closed, and stayed in memory
+* **Detached responses:** The request of a detached response stays open for the handler to close, as with the drivers of `angel3_framework` 10.5.0. It was closed while the handler could still be using it
+* **Hijacking:** A hijacked request is closed once its connection closes, or the hijack fails, so that its `shutdownHooks` run, and it no longer stays in memory
 
 ## 10.1.0
 
@@ -19,7 +19,7 @@
 
 * **Security:** A request with malformed or conflicting `Content-Length` or `Transfer-Encoding` headers is a 400 (RFC 9112, against request smuggling), where it was a 500. The new `checkRequestFraming` does the check, and `ShelfRequestContext.framingError` holds its error
 * **Hijacking:** An embedded shelf handler can hijack the request, with the socket, as with `shelf_io`; the client used to wait until it timed out
-* **Hijacking:** `embedShelf` waits for a handler's hijack to be done before it returns. `shelf.Request.hijack` runs the hijack in a microtask, so the hijack worked only while the framework took long enough to send the response; a framework that took less sent it first, and the hijack failed with `Headers already sent`
+* **Hijacking:** `embedShelf` waits for a handler's hijack to be done, where a fast response could be sent first, and the hijack failed with `Headers already sent`
 * **`app`:** `ShelfRequestContext` and `ShelfResponseContext` set `app`, so `ioc` works and `app.maxBodySize` applies to shelf bodies
 * **Deprecated:** `throwOnNullResponse` of `embedShelf`, which turned every response into a 500, has no effect
 * **Tests:** The tests and example no longer use `MirrorsReflector`
