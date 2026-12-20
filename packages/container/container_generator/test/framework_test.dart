@@ -88,6 +88,34 @@ void main() {
     expect(hookCalls, 2);
   });
 
+  group('@Hooks of a service given to app.use', () {
+    for (var (where, service) in <(String, Service Function())>[
+      ('its class', HookedClassService.new),
+      ('a method', HookedMethodService.new),
+      ('a method inherited from a mixin', HookedMixinService.new),
+      ('a method inherited from a described class', HookedChildService.new),
+      (
+        'a method, mapped,',
+        () => HookedMethodService().map((data) => data, (data) => data),
+      ),
+    ]) {
+      test('on $where run', () async {
+        app.use('/service', service());
+        var (status, body) = await send('GET', '/service');
+        expect(status, 403);
+        expect(body, contains('hook'));
+      });
+    }
+
+    test('on a method do not run for another', () async {
+      app
+        ..use('/method', HookedMethodService())
+        ..use('/mixin', HookedMixinService());
+      expect((await send('GET', '/method/5')).$1, 200);
+      expect((await send('GET', '/mixin/5')).$1, 200);
+    });
+  });
+
   test('@Middleware on a top-level handler', () async {
     app.get('/meta', annotatedHandler);
     expect((await send('GET', '/meta')).$2, 'Middleware');

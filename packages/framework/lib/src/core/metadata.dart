@@ -78,7 +78,12 @@ abstract class HandlerAnnotation {
   RequestHandler get handler;
 }
 
-/// Attaches hooks to a [HookedService].
+/// Adds hooks to a service given to `app.use`, or to one of its methods, if
+/// the app's reflector describes it. The [before] hooks run before those
+/// added to the [HookedService] that `app.use` returns, and those on the class before those on the method.
+///
+/// Those on a service do not apply to the services that extend it, nor
+/// those on a method to its overrides.
 class Hooks {
   final List<HookedServiceEventListener> before;
   final List<HookedServiceEventListener> after;

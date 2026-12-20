@@ -137,6 +137,9 @@ class Routable extends Router<RequestHandler> {
     _serviceLookups.clear();
     _services[path.toString().trim().replaceAll(RegExp(r'(^/+)|(/+$)'), '')] =
         hooked;
+    // Those of its annotations first, as one that checks the user must run
+    // before one that cancels the call.
+    if (hooked.isAppActive) hooked.addHooks(hooked.app);
     hooked.addRoutes();
     mount(path.toString(), hooked);
     service.onHooked(hooked);

@@ -228,6 +228,23 @@ On a controller:
 
 [`angel3_auth`](https://pub.dev/packages/angel3_auth) has annotations that require roles and permissions, such as `@RequireRole('admin')`.
 
+## Hooks from annotations
+
+`@Hooks` adds hooks to a service, or to one of its methods, when the service is given to `app.use`:
+
+```dart
+void checkTenant(HookedServiceEvent e) {
+  if (e.request?.headers?.value('x-tenant') == null) {
+    throw AngelHttpException.forbidden();
+  }
+}
+
+@Hooks(before: [checkTenant])
+class ReportService extends MapService {}
+```
+
+They run before the hooks that you add to the service that `app.use` returns, those on the class before those on the method. Hooks on a class do not apply to the services that extend it, nor those on a method to its overrides. They need a reflector that describes the service.
+
 ## Filtering the results of a service
 
 `mapResult`, called in a `before` hook, changes the result of a service method before the `after` hooks run:
@@ -504,6 +521,7 @@ Angel3 is a collection of packages: pick the ones a project needs. Each is descr
 * **Restarting:** a closed app cannot be started, and a driver serves one server: see [Starting and stopping](#starting-and-stopping).
 * **Controllers:** the controller's middleware runs on the routes of `configureRoutes` too. Remove it from that method if you add it there, or it runs twice. It also runs before a wildcard middleware added there, such as `routable.all('*', loadUser)`, which used to run first: if a guard of the controller needs it, put it first in `Controller.middleware`, or in the `middleware` of the class's `@Expose`.
 * **Annotations:** `@Middleware` now also guards controllers, `ioc` functions, and handlers added through `chain`, `group`, a mounted `Routable` or `configureRoutes`, where it was ignored: see [Middleware from annotations](#middleware-from-annotations). Check that its handlers return `true` to continue.
+* **`@Hooks`:** those on a service, or on its methods, run, where they were ignored unless you called `addHooks`: see [Hooks from annotations](#hooks-from-annotations).
 * **Canceled `index`:** the `after` hooks get a list, empty if there is no result, where they got `null`.
 
 The [CHANGELOG](CHANGELOG.md) has the full list.

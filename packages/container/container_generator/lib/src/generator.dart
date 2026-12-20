@@ -41,6 +41,12 @@ class StaticReflectionGenerator extends Generator {
     inPackage: 'angel3_framework',
   );
 
+  /// `@Hooks`, of a service.
+  static const _hooks = TypeChecker.typeNamedLiterally(
+    'Hooks',
+    inPackage: 'angel3_framework',
+  );
+
   /// A service, whose methods the framework routes to, also those it inherits.
   static const _service = TypeChecker.typeNamedLiterally(
     'Service',
@@ -515,7 +521,7 @@ class StaticReflectionGenerator extends Generator {
             .where((m) => m.name == name && !m.isStatic)
             .firstOrNull;
         if (method == null) continue;
-        // The one that runs, whose `@Middleware`s apply too.
+        // The one that runs, whose `@Middleware`s and `@Hooks` apply too.
         var runs = own == null && !method.isAbstract;
         var expressions = await _handlerExpressions(
           method,
@@ -524,7 +530,9 @@ class StaticReflectionGenerator extends Generator {
           buildStep,
           (type) =>
               _handlerAnnotation.isAssignableFromType(type) ||
-              (runs && _middleware.isAssignableFromType(type)),
+              (runs &&
+                  (_middleware.isAssignableFromType(type) ||
+                      _hooks.isAssignableFromType(type))),
           described: described,
           of: '${base.name}.$name, which ${clazz.name} inherits',
           routes: 'the route of ${clazz.name}.$name',

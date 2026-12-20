@@ -242,7 +242,8 @@ class Service<Id, Data> extends Routable {
   /// Handy utility for handling data in a type-safe manner.
   ///
   /// The handlers of this service's annotations, as a `@RequireRole`, guard
-  /// the routes of the new one too: see [annotationHandlers].
+  /// the routes of the new one too: see [annotationHandlers]. Its [Hooks]
+  /// run too, once the new one is given to `app.use`.
   ///
   /// Without [readData], a request's body is read as this service reads it,
   /// and given to [encoder]. A [FormatException] that it fails with then, as
@@ -259,28 +260,31 @@ class Service<Id, Data> extends Routable {
       return readClientInput('request body', () => encoder(inner));
     };
 
+    var source = MappedSource<Id, Data>(this);
     var mapped = AnonymousService<Id, U>(
       readData: readData,
       index: ([params]) {
-        return index(params).then((it) => it.map(encoder).toList());
+        return source.service
+            .index(params)
+            .then((it) => it.map(encoder).toList());
       },
       read: (id, [params]) {
-        return read(id, params).then(encoder);
+        return source.service.read(id, params).then(encoder);
       },
       create: (data, [params]) {
-        return create(decoder(data), params).then(encoder);
+        return source.service.create(decoder(data), params).then(encoder);
       },
       modify: (id, data, [params]) {
-        return modify(id, decoder(data), params).then(encoder);
+        return source.service.modify(id, decoder(data), params).then(encoder);
       },
       update: (id, data, [params]) {
-        return update(id, decoder(data), params).then(encoder);
+        return source.service.update(id, decoder(data), params).then(encoder);
       },
       remove: (id, [params]) {
-        return remove(id, params).then(encoder);
+        return source.service.remove(id, params).then(encoder);
       },
     );
-    mappedServices[mapped] = this;
+    mappedServices[mapped] = source;
     return mapped;
   }
 
@@ -361,8 +365,9 @@ class Service<Id, Data> extends Routable {
 
   void _addRoutesInner(Service service, Iterable<RequestHandler> handlerss) {
     for (var layer in layersOf(service)) {
-      // One made by `map` has no annotations but those of the one it maps.
-      if (mappedServices[layer] != null) continue;
+      // One made by `map`, or a HookedService, has no annotations but those
+      // of the one it wraps.
+      if (layer is HookedService || mappedServices[layer] != null) continue;
       warnIfUndescribed(
         app.container.reflector,
         layer.runtimeType,

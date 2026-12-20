@@ -116,6 +116,19 @@ mixin GuardedIndexMixin on Service {
   Future read(id, [params]) async => {'id': id};
 }
 
+/// A hook that refuses the call.
+void refuseCall(HookedServiceEvent e) =>
+    throw AngelHttpException.forbidden(message: 'hook');
+
+mixin HookedIndexMixin on Service {
+  @override
+  @Hooks(before: [refuseCall])
+  Future<List> index([params]) async => [];
+
+  @override
+  Future read(id, [params]) async => {'id': id};
+}
+
 /// An unguarded override of a guarded method, inherited in its turn.
 abstract class OverridingIndexBase<T> extends GuardedIndexBase<T> {
   @override

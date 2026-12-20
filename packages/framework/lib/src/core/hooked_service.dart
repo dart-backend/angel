@@ -3,6 +3,7 @@ library;
 import 'dart:async';
 
 import '../util.dart';
+import 'annotation_handlers.dart';
 import 'metadata.dart';
 import 'request_context.dart';
 import 'response_context.dart';
@@ -82,6 +83,21 @@ class HookedService<Id, Data, T extends Service<Id, Data>>
     }
   }
 
+  /// The params to call [inner] with: [stripped] ones, with the request of
+  /// [params] only if [inner] wraps a [HookedService], whose hooks see it, as
+  /// one that checks the user, and which strips it in its turn.
+  Map<String, dynamic> _innerParams(
+    Map<String, dynamic>? params,
+    Map<String, dynamic> stripped,
+  ) {
+    if (params == null || !reachesHooks(inner)) return stripped;
+    return {
+      ...stripped,
+      for (var key in ['__requestctx', '__responsectx'])
+        if (params.containsKey(key)) key: params[key],
+    };
+  }
+
   /// Closes the streams of the hooks, then [inner], and completes once it
   /// is closed, or fails as it does. In `Angel.close`, [inner] is closed
   /// once, though several `HookedService`s wrap it; a subclass that
@@ -108,52 +124,40 @@ class HookedService<Id, Data, T extends Service<Id, Data>>
     return closeInner != null ? closeInner(inner) : Future.sync(inner.close);
   }
 
-  /// Adds hooks to this instance.
+  bool _addedHooks = false;
+
+  /// Adds the [Hooks] on the class of [inner], and on its methods, as the
+  /// reflector of [app] describes them, and those of a service that [inner]
+  /// wraps, as another [HookedService] or one of `Service.map`.
+  ///
+  /// `app.use` calls this, before any other hooks are added. They are added
+  /// once, so that calling it again does not run them twice.
   void addHooks(Angel app) {
-    var hooks = getAnnotation<Hooks>(inner, app.container.reflector);
-    var before = <HookedServiceEventListener<Id, Data, T>>[];
-    var after = <HookedServiceEventListener<Id, Data, T>>[];
-
-    if (hooks != null) {
-      before.addAll(hooks.before.cast());
-      after.addAll(hooks.after.cast());
-    }
-
-    void applyListeners(
-      String name,
-      Function fn,
-      HookedServiceEventDispatcher<Id, Data, T> dispatcher, [
-      bool? isAfter,
+    addHooksOf(inner, app);
+    if (_addedHooks) return;
+    var reflector = app.container.reflector;
+    var ofClass = hooksOf(inner, reflector);
+    for (var (name, before, after) in [
+      ('index', beforeIndexed, afterIndexed),
+      ('read', beforeRead, afterRead),
+      ('create', beforeCreated, afterCreated),
+      ('modify', beforeModified, afterModified),
+      ('update', beforeUpdated, afterUpdated),
+      ('remove', beforeRemoved, afterRemoved),
     ]) {
-      var hooks = getMethodAnnotation<Hooks>(
-        inner,
-        name,
-        fn,
-        app.container.reflector,
-      );
-      final listeners = <HookedServiceEventListener<Id, Data, T>>[
-        ...isAfter == true ? after : before,
-      ];
-
-      if (hooks != null) {
-        listeners.addAll((isAfter == true ? hooks.after : hooks.before).cast());
+      for (var hooks in [
+        ...ofClass,
+        ...hooksOf(inner, reflector, method: name),
+      ]) {
+        _addedHooks = true;
+        hooks.before.cast<HookedServiceEventListener<Id, Data, T>>().forEach(
+          before.listen,
+        );
+        hooks.after.cast<HookedServiceEventListener<Id, Data, T>>().forEach(
+          after.listen,
+        );
       }
-
-      listeners.forEach(dispatcher.listen);
     }
-
-    applyListeners('index', inner.index, beforeIndexed);
-    applyListeners('read', inner.read, beforeRead);
-    applyListeners('create', inner.create, beforeCreated);
-    applyListeners('modify', inner.modify, beforeModified);
-    applyListeners('update', inner.update, beforeUpdated);
-    applyListeners('remove', inner.remove, beforeRemoved);
-    applyListeners('index', inner.index, afterIndexed, true);
-    applyListeners('read', inner.read, afterRead, true);
-    applyListeners('create', inner.create, afterCreated, true);
-    applyListeners('modify', inner.modify, afterModified, true);
-    applyListeners('update', inner.update, afterUpdated, true);
-    applyListeners('remove', inner.remove, afterRemoved, true);
   }
 
   @override
@@ -357,7 +361,7 @@ class HookedService<Id, Data, T extends Service<Id, Data>>
 
           // A list of Data, before the after hooks see it, as of a cancel.
           return inner
-              .index(localParams)
+              .index(_innerParams(params, localParams))
               .then(before._mapResult)
               .then(_resultList)
               .then((result) {
@@ -411,24 +415,25 @@ class HookedService<Id, Data, T extends Service<Id, Data>>
                 .then((after) => _canceledResult(before, after));
           }
 
-          return inner.read(id, localParams).then(before._mapRecord).then((
-            result,
-          ) {
-            return afterRead
-                ._emit(
-                  HookedServiceEvent(
-                    true,
-                    _getRequest(params),
-                    _getResponse(params),
-                    inner,
-                    HookedServiceEvent.read,
-                    id: id,
-                    params: localParams,
-                    result: result,
-                  ),
-                )
-                .then((after) => after.result as Data);
-          });
+          return inner
+              .read(id, _innerParams(params, localParams))
+              .then(before._mapRecord)
+              .then((result) {
+                return afterRead
+                    ._emit(
+                      HookedServiceEvent(
+                        true,
+                        _getRequest(params),
+                        _getResponse(params),
+                        inner,
+                        HookedServiceEvent.read,
+                        id: id,
+                        params: localParams,
+                        result: result,
+                      ),
+                    )
+                    .then((after) => after.result as Data);
+              });
         });
   }
 
@@ -466,7 +471,7 @@ class HookedService<Id, Data, T extends Service<Id, Data>>
           }
 
           return inner
-              .create(before.data as Data, localParams)
+              .create(before.data as Data, _innerParams(params, localParams))
               .then(before._mapRecord)
               .then((result) {
                 return afterCreated
@@ -523,7 +528,11 @@ class HookedService<Id, Data, T extends Service<Id, Data>>
           }
 
           return inner
-              .modify(id, before.data as Data, localParams)
+              .modify(
+                id,
+                before.data as Data,
+                _innerParams(params, localParams),
+              )
               .then(before._mapRecord)
               .then((result) {
                 return afterModified
@@ -581,7 +590,11 @@ class HookedService<Id, Data, T extends Service<Id, Data>>
           }
 
           return inner
-              .update(id, before.data as Data, localParams)
+              .update(
+                id,
+                before.data as Data,
+                _innerParams(params, localParams),
+              )
               .then(before._mapRecord)
               .then((result) {
                 return afterUpdated
@@ -636,24 +649,25 @@ class HookedService<Id, Data, T extends Service<Id, Data>>
                 .then((after) => _canceledResult(before, after));
           }
 
-          return inner.remove(id, localParams).then(before._mapRecord).then((
-            result,
-          ) {
-            return afterRemoved
-                ._emit(
-                  HookedServiceEvent(
-                    true,
-                    _getRequest(params),
-                    _getResponse(params),
-                    inner,
-                    HookedServiceEvent.removed,
-                    id: id,
-                    params: localParams,
-                    result: result,
-                  ),
-                )
-                .then((after) => after.result as Data);
-          });
+          return inner
+              .remove(id, _innerParams(params, localParams))
+              .then(before._mapRecord)
+              .then((result) {
+                return afterRemoved
+                    ._emit(
+                      HookedServiceEvent(
+                        true,
+                        _getRequest(params),
+                        _getResponse(params),
+                        inner,
+                        HookedServiceEvent.removed,
+                        id: id,
+                        params: localParams,
+                        result: result,
+                      ),
+                    )
+                    .then((after) => after.result as Data);
+              });
         });
   }
 

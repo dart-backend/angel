@@ -272,3 +272,28 @@ class UndescribedIndexService extends UndescribedIndexBase {}
 /// Inherits from [MixinIndexService], which the reflector describes.
 @injectable
 class DescribedIndexService extends MixinIndexService {}
+
+/// Services with `@Hooks` that check access: on the class, on a method, and
+/// on one inherited, also through a class that the reflector describes.
+@injectable
+@Hooks(before: [guards.refuseCall])
+class HookedClassService extends Service {
+  @override
+  Future<List> index([params]) async => [];
+}
+
+@injectable
+class HookedMethodService extends Service {
+  @override
+  @Hooks(before: [guards.refuseCall])
+  Future<List> index([params]) async => [];
+
+  @override
+  Future read(id, [params]) async => {'id': id};
+}
+
+@injectable
+class HookedMixinService extends Service with guards.HookedIndexMixin {}
+
+@injectable
+class HookedChildService extends HookedMethodService {}

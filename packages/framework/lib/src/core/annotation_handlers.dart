@@ -199,8 +199,110 @@ List<RequestHandler> withAnnotationHandlers(
   return [...handlers.take(handlers.length - 1), ...guards, handlers.last];
 }
 
-/// The service that each one made by [Service.map] maps.
-final Expando<Service> mappedServices = Expando('map');
+/// What each service made by [Service.map] maps.
+final Expando<MappedSource> mappedServices = Expando('map');
+
+/// The [service] that one made by [Service.map] calls.
+class MappedSource<Id, Data> {
+  /// The service mapped, wrapped in a [HookedService] once [addHooks] has
+  /// found [Hooks] on it.
+  Service<Id, Data> service;
+
+  MappedSource(this.service);
+
+  /// Adds the [Hooks] of the service mapped, which see its own data, not that
+  /// it is mapped to: see [HookedService.addHooks].
+  void addHooks(Angel app) {
+    if (service is! HookedService &&
+        _hasHooks(service, app.container.reflector)) {
+      service = HookedService<Id, Data, Service<Id, Data>>(service);
+    }
+    addHooksOf(service, app);
+  }
+}
+
+/// Adds the [Hooks] of the services that [service] wraps (see [layersOf]).
+void addHooksOf(Service service, Angel app) {
+  if (service is HookedService) {
+    service.addHooks(app);
+  } else {
+    mappedServices[service]?.addHooks(app);
+  }
+}
+
+/// Whether [service] is, or maps, a [HookedService], whose hooks see the
+/// request of a call if it is passed on to them.
+bool reachesHooks(Service service) {
+  Service? layer = service;
+  while (layer != null) {
+    if (layer is HookedService) return true;
+    layer = mappedServices[layer]?.service;
+  }
+  return false;
+}
+
+/// The [Hooks] on the class of [service], or on its [method], in their order.
+List<Hooks> hooksOf(Service service, Reflector reflector, {String? method}) {
+  if (!canReflect(reflector)) return const [];
+  var clazz = tryReflect(() => reflector.reflectClass(service.runtimeType));
+  var annotations = method == null
+      ? clazz?.annotations
+      : _serviceMethod(service, reflector, method, [
+          ?clazz,
+          if (clazz != null) ...superclassesOf(reflector, clazz).reversed,
+        ])?.annotations;
+  return [
+    for (var annotation in annotations ?? const <ReflectedInstance>[])
+      if (annotation.reflectee case Hooks hooks) hooks,
+  ];
+}
+
+bool _hasHooks(Service service, Reflector reflector) =>
+    hooksOf(service, reflector).isNotEmpty ||
+    serviceMethods.any(
+      (method) => hooksOf(service, reflector, method: method).isNotEmpty,
+    );
+
+/// The methods of a service, which are routed to.
+const serviceMethods = [
+  'index',
+  'read',
+  'create',
+  'modify',
+  'update',
+  'remove',
+];
+
+/// The method [name] of [service], as [reflector] describes it, whose class
+/// and superclasses are [classes], nearest first.
+ReflectedFunction? _serviceMethod(
+  Service service,
+  Reflector reflector,
+  String name,
+  List<ReflectedClass> classes,
+) {
+  Function tearOff = switch (name) {
+    'index' => service.index,
+    'read' => service.read,
+    'create' => service.create,
+    'modify' => service.modify,
+    'update' => service.update,
+    'remove' => service.remove,
+    _ => throw ArgumentError.value(name, 'method', 'not of a service'),
+  };
+  // Of the tear-off, or else, as with generated reflection data, which
+  // cannot describe one, of the nearest class that declares the method.
+  var function = tryReflect(() => reflector.reflectFunction(tearOff));
+  if (function != null) return function;
+  for (var c in classes) {
+    for (var declaration in c.declarations) {
+      if (declaration.name == name && !declaration.isStatic) {
+        if (declaration.function case var function?) return function;
+      }
+    }
+  }
+  return null;
+}
 
 /// [service], and the services it wraps, as a [HookedService] or one made by
 /// [Service.map] does, outermost first.
@@ -208,7 +310,9 @@ Iterable<Service> layersOf(Service service) sync* {
   Service? layer = service;
   while (layer != null) {
     yield layer;
-    layer = layer is HookedService ? layer.inner : mappedServices[layer];
+    layer = layer is HookedService
+        ? layer.inner
+        : mappedServices[layer]?.service;
   }
 }
 
@@ -243,26 +347,10 @@ Iterable<ReflectedInstance> _serviceAnnotations(
     var supers = clazz == null
         ? const <ReflectedClass>[]
         : superclassesOf(reflector, clazz);
-    Function tearOff = switch (method) {
-      'index' => service.index,
-      'read' => service.read,
-      'create' => service.create,
-      'modify' => service.modify,
-      'update' => service.update,
-      'remove' => service.remove,
-      _ => throw ArgumentError.value(method, 'method', 'not of a service'),
-    };
-    // Of the tear-off, or else, as with generated reflection data, which
-    // cannot describe one, of the nearest class that declares the method.
-    var function = tryReflect(() => reflector.reflectFunction(tearOff));
-    for (var c in [?clazz, ...supers.reversed]) {
-      if (function != null) break;
-      for (var declaration in c.declarations) {
-        if (declaration.name == method && !declaration.isStatic) {
-          function ??= declaration.function;
-        }
-      }
-    }
+    var function = _serviceMethod(service, reflector, method, [
+      ?clazz,
+      ...supers.reversed,
+    ]);
     if (function == null) return const [];
     own = function.annotations;
     all = methodAnnotations(method, function, supers);

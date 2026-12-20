@@ -11,63 +11,12 @@ final RegExp straySlashes = RegExp(r'(^/+)|(/+$)');
 /// returns it costs no more microtasks.
 Future<void> completed() => (Completer<void>.sync()..complete()).future;
 
-T? matchingAnnotation<T>(List<ReflectedInstance> metadata) {
-  for (var metaDatum in metadata) {
-    if (metaDatum.type.reflectedType == T) {
-      return metaDatum.reflectee as T?;
-    }
-  }
-
-  return null;
-}
-
 /// Returns `true` if [reflector] can perform reflection.
 ///
 /// [ThrowingReflector] (the default for `Angel()`) means reflection is
 /// disabled, e.g. in AOT-compiled apps where `dart:mirrors` is unavailable.
 bool canReflect(Reflector? reflector) =>
     reflector != null && reflector is! ThrowingReflector;
-
-/// Reads the [T] annotation on [obj], or returns `null` when reflection is
-/// disabled (see [canReflect]), so annotations are simply ignored.
-///
-/// Also `null` when [reflector] has no information about [obj], as a
-/// [StaticReflector] or a generated reflector may not for every handler.
-T? getAnnotation<T>(Object obj, Reflector? reflector) {
-  if (reflector == null || !canReflect(reflector)) {
-    return null;
-  }
-  var annotations = tryReflect(
-    () => obj is Function
-        ? reflector.reflectFunction(obj)?.annotations
-        : reflector.reflectClass(obj.runtimeType)?.annotations,
-  );
-  return annotations == null ? null : matchingAnnotation<T>(annotations);
-}
-
-/// Reads the [T] annotation on the method [name] of [obj], whose tear-off is
-/// [method]: from the tear-off (with `dart:mirrors`), or else from the
-/// declaration of [name] in the class of [obj] (e.g. with generated reflection
-/// data, which cannot describe tear-offs).
-T? getMethodAnnotation<T>(
-  Object obj,
-  String name,
-  Function method,
-  Reflector? reflector,
-) {
-  if (reflector == null || !canReflect(reflector)) return null;
-  var function = tryReflect(() => reflector.reflectFunction(method));
-  if (function != null) return matchingAnnotation<T>(function.annotations);
-  var declarations = tryReflect(() => reflector.reflectClass(obj.runtimeType))
-      ?.declarations;
-  for (var declaration in declarations ?? const <ReflectedDeclaration>[]) {
-    var function = declaration.function;
-    if (declaration.name == name && function != null) {
-      return matchingAnnotation<T>(function.annotations);
-    }
-  }
-  return null;
-}
 
 /// The zone value, of a call of `Angel.close`, of the function with which a
 /// `HookedService` closes the service it wraps, so that the call closes that
