@@ -443,6 +443,7 @@ Angel3 is a collection of packages: pick the ones a project needs. Each is descr
 | **Authentication and security** | |
 | [angel3_auth](https://pub.dev/packages/angel3_auth) | Authentication with JWTs, local and Basic strategies |
 | [angel3_auth_client](https://pub.dev/packages/angel3_auth_client) | Sign in users with OAuth2 providers, such as Google or GitHub |
+| [angel3_auth_saml2](https://pub.dev/packages/angel3_auth_saml2) | SAML 2.0 single sign-on, as a service provider, with Okta, Microsoft Entra ID, Keycloak and others |
 | [angel3_auth_twitter](https://github.com/dart-backend/angel/tree/master/packages/security/auth_twitter) | Sign in users with Twitter OAuth 1.0a (not published) |
 | [angel3_auth_server](https://pub.dev/packages/angel3_auth_server) | Building blocks of an OAuth 2.0 / 2.1 authorization server, with PKCE, introspection, client registration and mutual TLS |
 | [angel3_oidc_server](https://pub.dev/packages/angel3_oidc_server) | An OpenID Provider (OpenID Connect) on top of `angel3_auth_server` |
@@ -466,7 +467,7 @@ Angel3 is a collection of packages: pick the ones a project needs. Each is descr
 | [angel3_static](https://pub.dev/packages/angel3_static) | Serves static files, with caching and `Range` requests |
 | [angel3_cache](https://pub.dev/packages/angel3_cache) | Response caching middleware, and a caching service |
 | [angel3_proxy](https://pub.dev/packages/angel3_proxy) | Forwards requests to another server |
-| [angel3_shelf](https://github.com/dart-backend/angel/tree/master/packages/shelf) | Runs `shelf` handlers in Angel3, and Angel3 in `shelf` (not published) |
+| [angel3_shelf](https://pub.dev/packages/angel3_shelf) | Runs `shelf` handlers in Angel3, and Angel3 in `shelf` |
 | [angel3_user_agent](https://pub.dev/packages/angel3_user_agent) | Parses the user agent of requests |
 | [angel3_validate](https://pub.dev/packages/angel3_validate) | Validates request bodies and queries, on the server and the client |
 | [angel3_hot](https://pub.dev/packages/angel3_hot) | Hot reloading of the server during development |
