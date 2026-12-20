@@ -441,6 +441,38 @@ final appReflection = ReflectionData(
         _ => noStaticMember,
       },
     ),
+    HelpersController: StaticReflectedClass(
+      'HelpersController',
+      HelpersController,
+      parameters: [],
+      create: (p, n) => HelpersController(),
+      annotations: [injectable, const Expose('/helpers')],
+      methods: [
+        StaticReflectedFunction('helper', [], inheritedAnnotations: [noExpose]),
+        StaticReflectedFunction(
+          'published',
+          [],
+          annotations: [const Expose('/published')],
+        ),
+      ],
+      supertypes: [UndescribedHelpers, Controller],
+      getMember: (o, name) => switch (name) {
+        'helper' => (o as HelpersController).helper,
+        'published' => (o as HelpersController).published,
+        'app' => (o as HelpersController).app,
+        'injectSingleton' => (o as HelpersController).injectSingleton,
+        'middleware' => (o as HelpersController).middleware,
+        'routeMappings' => (o as HelpersController).routeMappings,
+        'mountPoint' => (o as HelpersController).mountPoint,
+        'expose' => (o as HelpersController).expose,
+        'configureServer' => (o as HelpersController).configureServer,
+        'applyRoutes' => (o as HelpersController).applyRoutes,
+        'routesMethod' => (o as HelpersController).routesMethod,
+        'configureRoutes' => (o as HelpersController).configureRoutes,
+        'findExpose' => (o as HelpersController).findExpose,
+        _ => noStaticMember,
+      },
+    ),
   },
   functions: {
     annotatedHandler: StaticReflectedFunction(

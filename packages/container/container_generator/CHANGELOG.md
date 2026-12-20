@@ -1,5 +1,11 @@
 # Change Log
 
+## 10.1.1
+
+### Fixes in 10.1.1
+
+* **`@noExpose`:** The `@noExpose` of a method that a controller overrides is part of the generated data, so that `angel3_framework` 10.5.0 keeps the override off the routes, unless it has its own `@Expose`. Regenerate the data with `dart run build_runner build`
+
 ## 10.1.0
 
 ### New in 10.1.0

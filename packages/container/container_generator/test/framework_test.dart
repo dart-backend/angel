@@ -61,6 +61,16 @@ void main() {
     });
   });
 
+  test('skips an override of a @noExpose method of a base that is not '
+      'described, unless it has an @Expose', () async {
+    await app.configure(HelpersController().configureServer);
+    expect((await send('GET', '/helpers/helper')).$1, 404);
+    expect(await send('GET', '/helpers/published'), (
+      200,
+      json.encode('published'),
+    ));
+  });
+
   test('an @Expose that names a static member of its class', () async {
     await app.configure(LimitsController().configureServer);
     expect(await send('GET', '/limits/max'), (200, json.encode('max')));

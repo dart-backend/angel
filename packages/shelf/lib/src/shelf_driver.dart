@@ -145,6 +145,12 @@ class AngelShelf
   }
 
   @override
+  Future<void> endFailedDetachedResponse(
+    ShelfResponseContext? response,
+    Object error,
+  ) async => response!.failDetached();
+
+  @override
   Uri get uri => throw _unsupported();
 
   static final RegExp _straySlashes = RegExp(r'(^/+)|(/+$)');

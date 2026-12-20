@@ -15,6 +15,7 @@ class ShelfResponseContext extends ResponseContext<ShelfResponseContext> {
   bool _isDetached = false;
   final bool _wasClosedByHandler = false;
   bool _handlersAreDone = false;
+  bool _failed = false;
 
   ShelfResponseContext(this.angelApp) {
     app = angelApp;
@@ -37,7 +38,31 @@ class ShelfResponseContext extends ResponseContext<ShelfResponseContext> {
     }
   }
 
+  /// Answers with a `500`, for a handler that detached this response, then
+  /// failed, instead of what it set and wrote of it: none of that is sent
+  /// yet, as shelf gets its response once the handlers are done. One that it
+  /// closed is complete, and is kept.
+  ///
+  /// What the handler left running may still write to this response, which is
+  /// discarded.
+  void failDetached() {
+    if (_ctrl.isClosed) return;
+    _failed = true;
+    _isOpen = false;
+    // Cancels a stream being added, which would otherwise wait for a listener.
+    _ctrl.stream.listen((_) {}, onError: (_) {}).cancel().ignore();
+  }
+
   shelf.Response get shelfResponse {
+    if (_failed) {
+      return shelf.Response.internalServerError(
+        body: '500 Internal Server Error',
+        headers: {
+          'content-type': 'text/plain; charset=utf-8',
+          'cache-control': 'no-store',
+        },
+      );
+    }
     return shelf.Response(statusCode, body: _ctrl.stream, headers: headers);
   }
 

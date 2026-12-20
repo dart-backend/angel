@@ -195,7 +195,8 @@ class Controller {
 
   /// Whether the public method [declaration], found through the reflector,
   /// is a route of this controller. All are, but those annotated
-  /// `@noExpose`; a subclass may keep others off its routes, such as those of
+  /// `@noExpose`, or that override one that is, without an `@Expose` of
+  /// their own; a subclass may keep others off its routes, such as those of
   /// another protocol.
   @protected
   bool routesMethod(ReflectedDeclaration declaration) => true;
@@ -251,6 +252,7 @@ class Controller {
           methodName != 'call' &&
           methodName != 'equals' &&
           methodName != '==') {
+        var annotations = _methodAnnotations(decl, supers);
         var exposeDecl =
             decl.function!.annotations
                     .map((m) => m.reflectee)
@@ -258,8 +260,8 @@ class Controller {
                 as Expose?;
 
         if (exposeDecl == null) {
-          // If this has a @noExpose, return null.
-          if (decl.function!.annotations.any((m) => m.reflectee is NoExpose)) {
+          // Not a route, if it, or a method it overrides, has a @noExpose.
+          if (annotations.any((m) => m.reflectee is NoExpose)) {
             return;
           } else {
             // Otherwise, create an @Expose.
@@ -272,7 +274,7 @@ class Controller {
         var middleware = <RequestHandler>[
           ...handlers,
           ...exposeDecl.middleware,
-          ..._annotationHandlers(_methodAnnotations(decl, supers)),
+          ..._annotationHandlers(annotations),
         ];
         var name = exposeDecl.as?.isNotEmpty == true
             ? exposeDecl.as

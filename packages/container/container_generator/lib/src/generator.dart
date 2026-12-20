@@ -33,6 +33,18 @@ class StaticReflectionGenerator extends Generator {
     inPackage: 'angel3_framework',
   );
 
+  /// Keeps a controller method, and those that override it, off the routes,
+  /// but an override with an [_expose] of its own.
+  static const _noExpose = TypeChecker.typeNamedLiterally(
+    'NoExpose',
+    inPackage: 'angel3_framework',
+  );
+
+  static const _expose = TypeChecker.typeNamedLiterally(
+    'Expose',
+    inPackage: 'angel3_framework',
+  );
+
   @override
   Future<String?> generate(LibraryReader library, BuildStep buildStep) async {
     var classes = <ClassElement>[];
@@ -326,13 +338,15 @@ class StaticReflectionGenerator extends Generator {
   ///
   /// With [method], of a method of [clazz], those of the methods of the
   /// superclasses that it overrides instead, which the framework applies to
-  /// its route.
+  /// its route, and their `@noExpose`, which keeps it from being one, unless
+  /// it has an `@Expose`.
   Future<List<String>> _inheritedAnnotations(
     ClassElement clazz,
     BuildStep buildStep, {
     MethodElement? method,
   }) async {
     var library = clazz.library;
+    var unexposable = method != null && !_expose.hasAnnotationOf(method);
     var perClass = <List<String>>[];
     for (
       var s = clazz.supertype;
@@ -364,7 +378,9 @@ class StaticReflectionGenerator extends Generator {
       var expressions = <String>[];
       for (var annotation in metadata) {
         var type = annotation.elementAnnotation?.computeConstantValue()?.type;
-        if (type == null || !_handlerAnnotation.isAssignableFromType(type)) {
+        if (type == null) continue;
+        if (!_handlerAnnotation.isAssignableFromType(type) &&
+            !(unexposable && _noExpose.isAssignableFromType(type))) {
           continue;
         }
         if (base.library == library) {

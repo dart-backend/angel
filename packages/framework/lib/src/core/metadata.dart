@@ -59,7 +59,8 @@ class Hooks {
   const Hooks({this.before = const [], this.after = const []});
 }
 
-/// Specifies to NOT expose a method to the Internet.
+/// Specifies to NOT expose a method to the Internet, nor the methods that
+/// override it, unless they have an [Expose] of their own.
 class NoExpose {
   const NoExpose();
 }

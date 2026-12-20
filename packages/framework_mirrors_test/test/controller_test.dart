@@ -58,6 +58,34 @@ class NoExposeController extends Controller {
   String hideThis() => 'Should not be exposed';
 }
 
+abstract class HelpersController extends Controller {
+  @noExpose
+  String helper() => 'base';
+
+  @noExpose
+  String published() => 'base';
+
+  String open() => 'base';
+}
+
+abstract class MiddleController extends HelpersController {
+  @override
+  String helper() => 'middle';
+}
+
+@Expose('/overriding')
+class OverridingController extends MiddleController {
+  @override
+  String helper() => 'secret';
+
+  @override
+  @Expose('/published')
+  String published() => 'published';
+
+  @override
+  String open() => 'open';
+}
+
 @Expose('/named', as: 'foo')
 class NamedController extends Controller {
   @Expose('/optional/:arg?', allowNull: ['arg'])
@@ -141,6 +169,14 @@ void main() {
     var app = Angel(reflector: MirrorsReflector());
     await app.configure(NamedController().configureServer);
     expect(app.controllers['foo'], const IsInstanceOf<NamedController>());
+  });
+
+  test('an override of a @noExpose method is no route, unless it has an '
+      '@Expose', () async {
+    var app = Angel(reflector: MirrorsReflector());
+    var controller = OverridingController();
+    await app.configure(controller.configureServer);
+    expect(controller.routeMappings.keys, ['published', 'open']);
   });
 
   test('middleware', () async {

@@ -126,3 +126,23 @@ class GenericMethodsController extends guards.GuardedMethods<int> {
   @guards.Tag('own')
   String tagged() => 'own';
 }
+
+/// A base that is not described, with methods that are no routes.
+abstract class UndescribedHelpers extends Controller {
+  @noExpose
+  String helper() => 'base';
+
+  @noExpose
+  String published() => 'base';
+}
+
+@injectable
+@Expose('/helpers')
+class HelpersController extends UndescribedHelpers {
+  @override
+  String helper() => 'secret';
+
+  @override
+  @Expose('/published')
+  String published() => 'published';
+}
