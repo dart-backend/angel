@@ -250,6 +250,20 @@ app.get('/reports/:year', (req, res) {
 });
 ```
 
+Services read JSON: a form, or a body of another type, is a `400` too. To take forms, give the service a `readData`, or wrap one that does not have it with `map`:
+
+```dart
+Map<String, dynamic> same(Map<String, dynamic> data) => data;
+
+app.use('/api/messages', MapService().map(
+  same,
+  same,
+  readData: (req, res) => req.bodyAsMap,
+));
+```
+
+The values of a form are all strings. A page of another site can send a form with the user's cookies, so protect such a service against CSRF, as with the `CsrfFilter` of [`angel3_security`](https://pub.dev/packages/angel3_security).
+
 ## Request limits
 
 `req.parseBody()` (also used by services) reads at most `app.maxBodySize` bytes, 10 MB by default, and answers larger requests with `413 Payload Too Large`:

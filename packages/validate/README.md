@@ -278,6 +278,8 @@ main() {
 - `filterBody(only)`: Filters unwanted data out of `req.bodyAsMap`.
 - `filterQuery(only)`: Same as `filterBody`, but operates on `req.queryParameters`.
 
+Before a service, `validate`, `filterBody` and `autoParseBody` need `angel3_framework` 10.5.0: with an earlier one, the service stores the JSON body as it was sent, with the fields they removed. Use `validateEvent` in a `before` hook there.
+
 ```dart
 import 'package:angel3_framework/angel3_framework.dart';
 import 'package:angel3_framework/http.dart';

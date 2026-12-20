@@ -166,6 +166,10 @@ abstract class RequestContext<RawRequest> {
 
   /// Returns a *mutable* [Map] of the fields parsed from the request [body].
   ///
+  /// Of a JSON object, it is the same map as [bodyAsObject], which a service
+  /// reads: a change that a middleware makes to it, as to remove a field that
+  /// a client may not set, applies to both.
+  ///
   /// Note that [parseBody] must be called first.
   Map<String, dynamic> get bodyAsMap {
     if (!_bodyReadable) {
@@ -222,6 +226,9 @@ abstract class RequestContext<RawRequest> {
   set bodyAsList(List? value) => bodyAsObject = value;
 
   /// Returns the parsed request body, whatever it may be (typically a [Map] or [List]).
+  ///
+  /// It is `null` for a body that is not JSON, unless it was set: the fields
+  /// of a form are in [bodyAsMap] alone.
   ///
   /// Note that [parseBody] must be called first.
   Object? get bodyAsObject {
@@ -424,7 +431,11 @@ abstract class RequestContext<RawRequest> {
           .then(json.decode));
 
       if (parsed is Map) {
-        _bodyFields = Map<String, dynamic>.from(parsed);
+        // The same map as [bodyAsObject], not a copy: a service reads that
+        // one, so a middleware that filters [bodyAsMap] filters both.
+        _bodyFields = parsed is Map<String, dynamic>
+            ? parsed
+            : (_bodyObject = Map<String, dynamic>.from(parsed));
       } else if (parsed is List) {
         _bodyList = parsed;
       }

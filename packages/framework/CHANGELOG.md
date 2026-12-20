@@ -29,6 +29,8 @@
 ### Fixes in 10.5.0
 
 * **Errors:** In production, an unexpected error is answered with `500 Internal Server Error`. Its text, which could hold a connection string or a file path, was sent to the client; it is now only logged
+* **Filtered bodies:** A middleware that changes `req.bodyAsMap` of a JSON body, as `validate` and `filterBody` of `angel3_validate` do, also changes what a service stores. The service read its own copy, so fields that the middleware removed were stored
+* **Forms sent to services:** The `400` of a service that is sent a form, or another body that is not JSON, says that JSON is expected, instead of "found null". It was a `500` from a service of `dynamic` data
 * **Route cache:** In production, a request with a crafted `X-HTTP-Method-Override` could make other requests get the wrong route, or a `404`, from the cache
 * **Detached responses:** The framework no longer writes to a detached response, nor runs the `responseFinalizers` on it
 * **Failed detached responses:** If a handler fails after detaching, the client no longer waits for a response that never comes. Over HTTP/1 it gets a `500`, or the connection is closed if part of the response was sent; over HTTP/2 the stream is reset. A response the handler had already ended still finishes sending

@@ -120,20 +120,36 @@ class Service<Id, Data> extends Routable {
   void close() {}
 
   /// An optional [readData] function can be passed to handle non-map/non-json bodies.
+  ///
+  /// Without one, a service reads JSON only, or a body that a middleware set
+  /// with [RequestContext.bodyAsObject]; any other, as a form, is a 400. To
+  /// take forms, give a [readData] that reads [RequestContext.bodyAsMap],
+  /// whose values are then all strings. A form can be sent by a page of
+  /// another site without a CORS preflight, with the user's cookies, so
+  /// protect such a service against CSRF.
   Service({
     FutureOr<Data> Function(RequestContext, ResponseContext)? readData,
   }) {
     _readData = readData;
 
     _readData ??= (req, res) {
-      if (req.bodyAsObject is! Data) {
+      var body = req.bodyAsObject;
+      // No data, even if [Data] is nullable or `dynamic`.
+      if (body == null) {
+        var type = req.contentType;
         throw AngelHttpException.badRequest(
-          message:
-              'Invalid request body. Expected $Data; found ${req.bodyAsObject} instead.',
+          message: type.mimeType == 'application/json'
+              ? 'Invalid request body. Expected $Data; found null instead.'
+              : 'Invalid request body. Expected JSON, with the Content-Type '
+                    'application/json; found ${type.mimeType} instead.',
         );
-      } else {
-        return req.bodyAsObject as Data;
       }
+      if (body is! Data) {
+        throw AngelHttpException.badRequest(
+          message: 'Invalid request body. Expected $Data; found $body instead.',
+        );
+      }
+      return body as Data;
     };
   }
 
