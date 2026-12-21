@@ -1279,6 +1279,47 @@ void main() {
         }
       });
 
+      test('filter of a call applies also when the service has one: a socket '
+          'is sent the event only if both allow it', () async {
+        var a = await server.client();
+        var b = await server.client();
+        try {
+          var recipient = server.sockets.clients.first;
+          var other = server.sockets.clients.last;
+          todos.configuration['ws:filter'] = (
+            HookedServiceEvent e,
+            WebSocketContext socket,
+          ) => !identical(socket, other) || e.params['to'] == 'all';
+          Future<List<bool>> sent(Map<String, dynamic> params) async {
+            var toA = next(
+              a,
+              'api/todos::created',
+              timeout: const Duration(milliseconds: 500),
+            );
+            var toB = next(
+              b,
+              'api/todos::created',
+              timeout: const Duration(milliseconds: 500),
+            );
+            await todos.create({'text': 'x'}, params);
+            return [await toA != null, await toB != null];
+          }
+
+          bool onlyRecipient(HookedServiceEvent e, WebSocketContext socket) =>
+              identical(socket, recipient);
+          expect(await sent({'to': 'all', 'ws:filter': onlyRecipient}), [
+            true,
+            false,
+          ]);
+          // Of the service's filter, which refuses the other.
+          expect(await sent({}), [true, false]);
+          expect(await sent({'to': 'all'}), [true, true]);
+        } finally {
+          await a.close();
+          await b.close();
+        }
+      });
+
       test('filter of the service app.use returns applies', () async {
         var client = await server.client();
         try {

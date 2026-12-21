@@ -8,11 +8,13 @@
 * **Breaking:** The same annotations on a service, or on one of its methods, guard its actions, as `api/todos::create`, as they do its routes, also of a service of `Service.map` or a method it inherits. A guard, also one of `chain([...])`, `ioc` or `around`, must return `true` to let an action run
 * **Breaking:** Once its JWT expires, a socket's actions are refused with a `401` until it signs in again. It stayed signed in for as long as it was connected
 * **Breaking:** An expired JWT, or one of another IP address, is refused with a `401`, not a `403`, as over HTTP
+* **Breaking:** The browser client signs in with an `authenticate` action once it connects, not with `?token=` in the URL, which servers and proxies log. For a server that checks the JWT as the socket is upgraded, as `requireAuthentication` before `handleRequest`, pass `tokenInUrl: true`
+* **Breaking:** Annotations run against the socket's upgrade request, not the action. Middleware that reads the body or the query, as `validate(schema)`, refuses the actions of a service it is on: move it to a hook, which is given the action's data. See the README
 
 ### New in 10.2.0
 
-* **Signing in on connect:** The browser client sends `authToken` in an `authenticate` action once it connects, not in the URL, which servers and proxies log. Other clients can do the same by overriding `jwtOnConnect`. A token refused with a `401` or a `403` is not sent again
-* **Containers of actions:** The guards and the handler of each action run in a scope of the socket's container: what they register in it, as a guard of a request does, is of that action only. It was kept for the socket, so the next action failed with a `500`
+* **Signing in on connect:** `jwtOnConnect` gives the JWT that a client sends in an `authenticate` action once it connects, as the browser client does with `authToken`. A token refused with a `401` or a `403` is not sent again
+* **Guards of actions:** The guards of each action run in a scope of the socket's container, which has the `WebSocketAction`: what they register in it is of that action only, so they can for each. What the handler registers stays for the socket's later actions
 * **Client address:** `WebSocketContext.ip` is the address of the client, which `AngelAuth.enforceIp` checks the JWT against
 * **Closing sockets:** `closeClients` closes the sockets of an app, and `closeTimeout`, 5 seconds by default, limits the wait for each client. `WebSocketContext.close` takes a code and a reason
 * **Dependencies:** Requires `angel3_auth` 10.3.0, `angel3_container` 10.2.0 and `angel3_framework` 10.5.0
@@ -31,6 +33,7 @@
 * **Logging:** A socket that closes while it signs in is no longer logged as a failed authentication
 * **Shutdown:** The sockets of an app are closed, with code `1000`, when it shuts down. They were left open, and kept the process running
 * **Event filters:** A `ws:filter` set on the service that `app.use` returns, as in the README, now works. It was ignored, and every socket was sent the events
+* **Event filters:** A `ws:filter` in the `params` of a call applies also when the service has one: a socket is sent the event only if both allow it. The call's was ignored, so the event went to every socket the service's filter allowed
 * **Event filters:** Events with a filter are not passed to other nodes through `synchronizationChannel`, as those sent them to all of their sockets
 * **Event errors:** A filter that throws, or an event that cannot be encoded, is logged, and the event is not sent. It no longer fails the service call, whose change was already made
 * **README:** It shows a filter that works, and explains who is sent events by default and what `allowedOrigins` protects against

@@ -205,22 +205,46 @@ class Tenant {
   const Tenant(this.name);
 }
 
+/// What a handler registers in the container of its socket, for the later
+/// actions of the socket.
+class Room {
+  final String name;
+
+  const Room(this.name);
+}
+
 /// Registers a [Tenant] of the `tenant` query of the socket, which throws if
-/// one is registered already.
+/// one is registered already, and notes its name in [names].
 class Registers extends HandlerAnnotation {
+  static final names = <String>[];
+
   const Registers();
 
   @override
   RequestHandler get handler => (req, res) {
-    req.container!.registerSingleton(
+    var tenant = req.container!.registerSingleton(
       Tenant('${req.uri?.queryParameters['tenant']}'),
     );
+    names.add(tenant.name);
     return true;
   };
 }
 
-/// Of an action that a [Registers] guards, whose handler is given the
-/// [Tenant].
+/// Lets an action run only if its data has `ok`, of the [WebSocketAction]
+/// that it injects.
+class ChecksAction extends HandlerAnnotation {
+  const ChecksAction();
+
+  @override
+  RequestHandler get handler => ioc(
+    (WebSocketAction action) =>
+        action.data is Map && (action.data as Map)['ok'] == true,
+    injection: const InjectionRequest.constant(required: [WebSocketAction]),
+  );
+}
+
+/// Of actions that a [Registers] or a [ChecksAction] guards, and of a
+/// [Room] that one registers, which a later one reads.
 @injectable
 @Expose('/tenant')
 class TenantController extends WebSocketController {
@@ -228,16 +252,39 @@ class TenantController extends WebSocketController {
 
   @ExposeWs('tenant')
   @Registers()
-  void tenant(WebSocketContext socket, Tenant tenant) =>
-      socket.send('tenant', {'name': tenant.name});
+  void tenant(WebSocketContext socket) => socket.send('tenant', {});
+
+  @ExposeWs('join')
+  void join(WebSocketContext socket) {
+    socket.request.container!.registerSingleton(const Room('lobby'));
+    socket.send('joined', {});
+  }
+
+  @ExposeWs('say')
+  @Registers()
+  void say(WebSocketContext socket) {
+    var container = socket.request.container!;
+    socket.send('said', {
+      'room': container.make<Room>().name,
+      'tenant': container.has<Tenant>(),
+    });
+  }
+
+  @ExposeWs('checked')
+  @ChecksAction()
+  void checked(WebSocketContext socket) => socket.send('checked', {});
 }
 
-/// As [TenantController], of a service, whose hooks read the [Tenant].
+/// As [TenantController], of a service.
 @injectable
 @Registers()
 class TenantService extends Service {
   @override
   Future<List> index([params]) async => [];
+
+  @override
+  @ChecksAction()
+  Future<Map> create(data, [params]) async => {'ok': true};
 }
 
 bool refuse(RequestContext req, ResponseContext res) =>

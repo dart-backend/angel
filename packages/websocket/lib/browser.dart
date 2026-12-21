@@ -17,8 +17,19 @@ final RegExp _straySlashes = RegExp(r'(^/)|(/+$)');
 
 /// Queries an Angel server via WebSockets.
 class WebSockets extends BaseWebSocketClient {
-  WebSockets(String baseUrl, {super.reconnectOnClose, super.reconnectInterval})
-    : super(http.BrowserClient(), baseUrl);
+  /// Whether [authToken] goes in the URL of the socket, as `?token=`, as it
+  /// did before 10.2.0: for a server that checks it as the socket is
+  /// upgraded, as `requireAuthentication` before `handleRequest` does, with
+  /// `AngelAuth.allowTokenInQuery`. Servers and proxies may log the URL.
+  /// It is then not sent in an `authenticate` action too.
+  final bool tokenInUrl;
+
+  WebSockets(
+    String baseUrl, {
+    super.reconnectOnClose,
+    super.reconnectInterval,
+    this.tokenInUrl = false,
+  }) : super(http.BrowserClient(), baseUrl);
 
   @override
   Stream<String> authenticateViaPopup(
@@ -61,13 +72,22 @@ class WebSockets extends BaseWebSocketClient {
   }
 
   /// The JWT of the last sign-in over the socket, or else [authToken]: a
-  /// browser cannot send it in a header, and in the URL it would be logged.
+  /// browser cannot send it in a header, and in the URL it would be logged,
+  /// unless [tokenInUrl].
   @override
-  String? get jwtOnConnect => super.jwtOnConnect ?? authToken;
+  String? get jwtOnConnect =>
+      tokenInUrl ? super.jwtOnConnect : super.jwtOnConnect ?? authToken;
 
   @override
   Future<WebSocketChannel> getConnectedWebSocket() {
-    var socket = WebSocket(websocketUri.toString());
+    var url = websocketUri;
+    var token = authToken;
+    if (tokenInUrl && token != null && token.isNotEmpty) {
+      url = url.replace(
+        queryParameters: {...url.queryParameters, 'token': token},
+      );
+    }
+    var socket = WebSocket(url.toString());
     var completer = Completer<WebSocketChannel>();
 
     socket

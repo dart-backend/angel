@@ -125,10 +125,10 @@ class AngelWebSocket {
   /// The hook of [hookupService], that broadcasts the events of the
   /// service at [path].
   ///
-  /// Its filter is the `ws:filter` of the `configuration` of [service], the
-  /// [HookedService] it is wired to, as `app.use` returns it; or else of the
-  /// inner service, which the events name; or else of the `params` of the
-  /// call.
+  /// Its filters are the `ws:filter` of the `configuration` of [service], the
+  /// [HookedService] it is wired to, as `app.use` returns it, or else of the
+  /// inner service, which the events name; and that of the `params` of the
+  /// call. A socket is sent the event only if each allows it.
   FutureOr<dynamic> Function(HookedServiceEvent<dynamic, dynamic, Service> e)
   serviceHook(String path, [HookedService? service]) {
     return (HookedServiceEvent e) async {
@@ -137,20 +137,28 @@ class AngelWebSocket {
       var event = await transformEvent(e);
       event.eventName = '$path::${event.eventName}';
 
-      // None if there is none, so that the event is given to the other
-      // nodes, which [batchEvent] does not do of a filtered one.
-      var configured =
-          service != null && service.configuration.containsKey('ws:filter')
-          ? service.configuration['ws:filter']
-          : e.service.configuration.containsKey('ws:filter')
-          ? e.service.configuration['ws:filter']
-          : e.params['ws:filter'];
+      // That of the service, and that of the call: a socket is sent the
+      // event only if each allows it. None if there is none, so that the
+      // event is given to the other nodes, which [batchEvent] does not do of
+      // a filtered one.
+      var filters = [
+        if (service != null && service.configuration.containsKey('ws:filter'))
+          service.configuration['ws:filter']
+        else if (e.service.configuration.containsKey('ws:filter'))
+          e.service.configuration['ws:filter'],
+        ?e.params['ws:filter'],
+      ];
 
       await batchEvent(
         event,
-        filter: configured == null
+        filter: filters.isEmpty
             ? null
-            : (WebSocketContext socket) => configured(e, socket),
+            : (WebSocketContext socket) async {
+                for (var filter in filters) {
+                  if (await filter(e, socket) != true) return false;
+                }
+                return true;
+              },
       );
     };
   }
@@ -228,17 +236,7 @@ class AngelWebSocket {
   /// Returns the event of a `create`, `modify`, `update` or `remove`, which
   /// [handleData] sends to the socket, unless the service broadcasts it, as
   /// a [HookedService] wired by [hookupService] does.
-  ///
-  /// Its guards and the service run in a scope of the socket's container
-  /// (see `Container.runScoped`), as each HTTP request has a container of its
-  /// own: what they register in it is of this action only.
-  Future handleAction(WebSocketAction action, WebSocketContext socket) {
-    var container = socket.request.container;
-    if (container == null) return _handleAction(action, socket);
-    return container.runScoped(() => _handleAction(action, socket));
-  }
-
-  Future _handleAction(WebSocketAction action, WebSocketContext socket) async {
+  Future handleAction(WebSocketAction action, WebSocketContext socket) async {
     var split = action.eventName!.split('::');
 
     if (split.length < 2) {
@@ -287,7 +285,9 @@ class AngelWebSocket {
         removeAction => 'remove',
         _ => null,
       };
-      if (method != null) await _guard(_guardsOf(service, method), socket);
+      if (method != null) {
+        await _guard(_guardsOf(service, method), socket, action);
+      }
 
       if (actionName == indexAction) {
         socket.send('${split[0]}::$indexedEvent', await service.index(params));
@@ -347,22 +347,38 @@ class AngelWebSocket {
     ];
   }
 
-  /// Runs [guards], in turn, for an action of [socket], and throws if one
+  /// Runs [guards], in turn, for [action] of [socket], and throws if one
   /// refuses it: what it throws, or a `403` if it does not return `true`, as
   /// the request of a route would stop there.
+  ///
+  /// They run in a scope of the socket's container (see
+  /// `Container.runScoped`), which has [action] as its [WebSocketAction]:
+  /// what they register in it is of this action only, so that they can do
+  /// so for each, and the handler of the action, which runs outside it, does
+  /// not see it. What the handler registers stays, for the socket's later
+  /// actions.
   Future<void> _guard(
     List<RequestHandler> guards,
     WebSocketContext socket,
+    WebSocketAction action,
   ) async {
-    for (var guard in guards) {
-      // The socket's response is detached already, so a result is not sent.
-      var result = await app.getHandlerResult(
-        guard,
-        socket.request,
-        socket.response,
-      );
-      if (result != true) throw AngelHttpException.forbidden();
+    if (guards.isEmpty) return;
+    var container = socket.request.container;
+    Future<void> run() async {
+      container?.registerSingleton<WebSocketAction>(action);
+      for (var guard in guards) {
+        // The socket's response is detached already, so a result is not
+        // sent.
+        var result = await app.getHandlerResult(
+          guard,
+          socket.request,
+          socket.response,
+        );
+        if (result != true) throw AngelHttpException.forbidden();
+      }
     }
+
+    await (container == null ? run() : container.runScoped(run));
   }
 
   /// Authenticates a [WebSocketContext].

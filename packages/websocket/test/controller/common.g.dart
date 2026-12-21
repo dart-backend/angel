@@ -536,20 +536,64 @@ final commonReflection = ReflectionData(
               isNamed: false,
               hasDefaultValue: false,
             ),
+          ],
+          annotations: [const ExposeWs('tenant'), const Registers()],
+        ),
+        StaticReflectedFunction(
+          'join',
+          [
             StaticReflectedParameter(
-              'tenant',
-              StaticReflectedType('Tenant', _$typeOf<Tenant>()),
+              'socket',
+              StaticReflectedType(
+                'WebSocketContext',
+                _$typeOf<WebSocketContext>(),
+              ),
               isRequired: true,
               isNamed: false,
               hasDefaultValue: false,
             ),
           ],
-          annotations: [const ExposeWs('tenant'), const Registers()],
+          annotations: [const ExposeWs('join')],
+        ),
+        StaticReflectedFunction(
+          'say',
+          [
+            StaticReflectedParameter(
+              'socket',
+              StaticReflectedType(
+                'WebSocketContext',
+                _$typeOf<WebSocketContext>(),
+              ),
+              isRequired: true,
+              isNamed: false,
+              hasDefaultValue: false,
+            ),
+          ],
+          annotations: [const ExposeWs('say'), const Registers()],
+        ),
+        StaticReflectedFunction(
+          'checked',
+          [
+            StaticReflectedParameter(
+              'socket',
+              StaticReflectedType(
+                'WebSocketContext',
+                _$typeOf<WebSocketContext>(),
+              ),
+              isRequired: true,
+              isNamed: false,
+              hasDefaultValue: false,
+            ),
+          ],
+          annotations: [const ExposeWs('checked'), const ChecksAction()],
         ),
       ],
       supertypes: [WebSocketController, Controller],
       getMember: (o, name) => switch (name) {
         'tenant' => (o as TenantController).tenant,
+        'join' => (o as TenantController).join,
+        'say' => (o as TenantController).say,
+        'checked' => (o as TenantController).checked,
         'ws' => (o as TenantController).ws,
         'broadcast' => (o as TenantController).broadcast,
         'exposeWs' => (o as TenantController).exposeWs,
@@ -591,10 +635,34 @@ final commonReflection = ReflectionData(
             hasDefaultValue: false,
           ),
         ]),
+        StaticReflectedFunction(
+          'create',
+          [
+            StaticReflectedParameter(
+              'data',
+              StaticReflectedType('dynamic', _$typeOf<dynamic>()),
+              isRequired: true,
+              isNamed: false,
+              hasDefaultValue: false,
+            ),
+            StaticReflectedParameter(
+              'params',
+              StaticReflectedType(
+                'Map<String, dynamic>',
+                _$typeOf<Map<String, dynamic>>(),
+              ),
+              isRequired: false,
+              isNamed: false,
+              hasDefaultValue: false,
+            ),
+          ],
+          annotations: [const ChecksAction()],
+        ),
       ],
       supertypes: [Routable],
       getMember: (o, name) => switch (name) {
         'index' => (o as TenantService).index,
+        'create' => (o as TenantService).create,
         'dataType' => (o as TenantService).dataType,
         'bootstrappers' => (o as TenantService).bootstrappers,
         'app' => (o as TenantService).app,
@@ -604,7 +672,6 @@ final commonReflection = ReflectionData(
         'findOne' => (o as TenantService).findOne,
         'read' => (o as TenantService).read,
         'readMany' => (o as TenantService).readMany,
-        'create' => (o as TenantService).create,
         'modify' => (o as TenantService).modify,
         'update' => (o as TenantService).update,
         'remove' => (o as TenantService).remove,

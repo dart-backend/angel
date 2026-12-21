@@ -177,6 +177,7 @@ void main() {
     late AngelWebSocket ws;
 
     setUp(() async {
+      Registers.names.clear();
       var app = Angel(reflector: StaticReflector.combine([commonReflection]));
       http = AngelHttp(app);
       ws = AngelWebSocket(app);
@@ -184,14 +185,34 @@ void main() {
       app
         ..get('/ws', ws.handleRequest)
         ..use('/tenants', TenantService());
-      (app.findService('tenants') as HookedService).beforeIndexed.listen(
-        (e) => e.cancel([e.request!.container!.make<Tenant>().name]),
-      );
       await app.configure(TenantController(ws).configureServer);
       await http.startServer('127.0.0.1', 0);
     });
 
     tearDown(() => http.close());
+
+    /// A socket of the tenant `acme`, and a function that sends it an action
+    /// and gives the name of the event that answers it, and its data.
+    Future<Future<(String, Object?)> Function(Map<String, Object?>)>
+    connect() async {
+      var socket = await WebSocket.connect(
+        'ws://127.0.0.1:${http.uri.port}/ws?tenant=acme',
+      );
+      addTearDown(socket.close);
+      var events = StreamIterator(socket.timeout(const Duration(seconds: 5)));
+      return (action) async {
+        socket.add(json.encode(action));
+        await events.moveNext();
+        var event = json.decode(events.current as String) as Map;
+        var data = event['data'];
+        return (
+          event['eventName'] as String,
+          event['eventName'] == errorEvent
+              ? (data as Map)['status_code']
+              : data,
+        );
+      };
+    }
 
     for (var (action, reply) in [
       ('tenant', 'tenant'),
@@ -199,28 +220,45 @@ void main() {
     ]) {
       test('registers it again for each action $action of a socket, as of '
           'each request', () async {
-        var socket = await WebSocket.connect(
-          'ws://127.0.0.1:${http.uri.port}/ws?tenant=acme',
-        );
-        addTearDown(socket.close);
-        var events = StreamIterator(socket.timeout(const Duration(seconds: 5)));
-        Future<Object?> answer() async {
-          await events.moveNext();
-          var event = json.decode(events.current as String) as Map;
-          expect(event['eventName'], reply, reason: '$event');
-          var data = event['data'];
-          return data is Map ? data['name'] : (data as List).single;
+        var send = await connect();
+        for (var i = 0; i < 3; i++) {
+          expect((await send({'eventName': action})).$1, reply);
         }
-
-        // One after another, and two at once.
-        var encoded = json.encode({'eventName': action});
-        socket.add(encoded);
-        expect(await answer(), 'acme');
-        socket
-          ..add(encoded)
-          ..add(encoded);
-        expect([await answer(), await answer()], ['acme', 'acme']);
+        expect(Registers.names, ['acme', 'acme', 'acme']);
         expect(ws.clients.single.request.container!.has<Tenant>(), isFalse);
+      });
+    }
+
+    test('does not take what the handler of an action registers, which its '
+        'later actions see', () async {
+      var send = await connect();
+      expect((await send({'eventName': 'join'})).$1, 'joined');
+      var (event, data) = await send({'eventName': 'say'});
+      expect(event, 'said');
+      expect(data, {'room': 'lobby', 'tenant': false});
+      expect(Registers.names, ['acme']);
+    });
+
+    for (var (action, reply) in [
+      ('checked', 'checked'),
+      ('tenants::create', 'tenants::created'),
+    ]) {
+      test('can inject the WebSocketAction of $action', () async {
+        var send = await connect();
+        expect(
+          (await send({
+            'eventName': action,
+            'data': {'ok': true},
+          })).$1,
+          reply,
+        );
+        expect(
+          await send({
+            'eventName': action,
+            'data': {'ok': false},
+          }),
+          (errorEvent, 403),
+        );
       });
     }
   });
