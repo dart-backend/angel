@@ -47,6 +47,9 @@ class WebSocketContext {
   /// or of its upgrade request.
   AuthToken? _token;
 
+  /// Closes the socket once the JWT it is signed in with expires.
+  Timer? _expiry;
+
   /// The IP address of the upgrade request, of [AngelWebSocket.handleRequest].
   final String? _ip;
 
@@ -96,6 +99,7 @@ class WebSocketContext {
   void _markClosed() {
     if (_closed) return;
     _closed = true;
+    _expiry?.cancel();
     _onClose.add(null);
     _onAction.close();
     _onAuthenticated.close();

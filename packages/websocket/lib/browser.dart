@@ -28,6 +28,7 @@ class WebSockets extends BaseWebSocketClient {
     String baseUrl, {
     super.reconnectOnClose,
     super.reconnectInterval,
+    super.reconnectTimeout,
     this.tokenInUrl = false,
   }) : super(http.BrowserClient(), baseUrl);
 
@@ -71,9 +72,9 @@ class WebSockets extends BaseWebSocketClient {
     return ctrl.stream;
   }
 
-  /// The JWT of the last sign-in over the socket, or else [authToken]: a
-  /// browser cannot send it in a header, and in the URL it would be logged,
-  /// unless [tokenInUrl].
+  /// The JWT of the last sign-in over the socket, unless [authToken] has
+  /// changed since, or else [authToken]: a browser cannot send it in a
+  /// header, and in the URL it would be logged, unless [tokenInUrl].
   @override
   String? get jwtOnConnect =>
       tokenInUrl ? super.jwtOnConnect : super.jwtOnConnect ?? authToken;

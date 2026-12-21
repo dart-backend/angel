@@ -108,6 +108,12 @@ class AngelAuth<User> {
   /// a user may differ, as of a `Map` or a subclass of [User].
   Type get userType => User;
 
+  /// The ID of [user], as [serializer] gives it, for code that holds this
+  /// instance as an `AngelAuth<dynamic>`, as of `container.make<AngelAuth>()`:
+  /// reading [serializer] so throws a `TypeError` once [User] is a type of
+  /// its own. Throws a `TypeError` if [user] is not a [User].
+  FutureOr<String> serializeUser(Object? user) => serializer(user as User);
+
   /// Fires the result of [deserializer] whenever a user signs in to the
   /// application, to those listening then.
   ///

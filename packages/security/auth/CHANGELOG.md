@@ -17,7 +17,7 @@
 * **Empty lists:** The checks, hooks and annotations that take a list of roles or permissions throw an `ArgumentError` for an empty one
 * **Identity providers:** `RoleMapping` maps the groups of an identity provider to roles, and drops the groups it does not name
 * **Ignored JWTs:** `AngelAuth.ignoreRequestJwt` makes the JWT of a request not count, for one that should not be trusted
-* **`userType`:** `AngelAuth.userType` is its `User` type, for code that signs a user in itself
+* **`userType` and `serializeUser`:** `AngelAuth.userType` is its `User` type, for code that signs a user in itself, and `serializeUser` gives a user's ID through an `AngelAuth<dynamic>`, as of `container.make<AngelAuth>()`, where reading `serializer` throws a `TypeError`
 * **Dependencies:** Requires `angel3_framework` 10.5.0
 
 ### Fixes in 10.3.0

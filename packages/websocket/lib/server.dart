@@ -126,7 +126,7 @@ class AngelWebSocket {
   /// service at [path].
   ///
   /// Its filters are the `ws:filter` of the `configuration` of [service], the
-  /// [HookedService] it is wired to, as `app.use` returns it, or else of the
+  /// [HookedService] it is wired to, as `app.use` returns it; that of the
   /// inner service, which the events name; and that of the `params` of the
   /// call. A socket is sent the event only if each allows it.
   FutureOr<dynamic> Function(HookedServiceEvent<dynamic, dynamic, Service> e)
@@ -137,15 +137,15 @@ class AngelWebSocket {
       var event = await transformEvent(e);
       event.eventName = '$path::${event.eventName}';
 
-      // That of the service, and that of the call: a socket is sent the
-      // event only if each allows it. None if there is none, so that the
-      // event is given to the other nodes, which [batchEvent] does not do of
-      // a filtered one.
+      // Those of both services, as either may hold an owner check, and
+      // that of the call: a socket is sent the event only if each allows
+      // it. None if there is none, so that the event is given to the other
+      // nodes, which [batchEvent] does not do of a filtered one.
+      var outer = service?.configuration['ws:filter'];
+      var inner = e.service.configuration['ws:filter'];
       var filters = [
-        if (service != null && service.configuration.containsKey('ws:filter'))
-          service.configuration['ws:filter']
-        else if (e.service.configuration.containsKey('ws:filter'))
-          e.service.configuration['ws:filter'],
+        ?outer,
+        if (!identical(inner, outer)) ?inner,
         ?e.params['ws:filter'],
       ];
 
@@ -451,8 +451,9 @@ class AngelWebSocket {
             ..token = token
             ..user = user;
           _registerType(container, signIn, user.runtimeType);
-          // Of which the actions after it are refused once it expires.
+          // Of which the socket is closed once it expires.
           socket._token = token;
+          _closeOnExpiry(socket);
           socket._onAuthenticated.add(null);
           socket.send(authenticatedEvent, {
             'token': token.serialize(auth.hmac),
@@ -463,6 +464,7 @@ class AngelWebSocket {
 
         _register(container, auth, token, user);
         socket._token = token;
+        _closeOnExpiry(socket);
         socket._onAuthenticated.add(null);
         socket.send(authenticatedEvent, {
           'token': token.serialize(auth.hmac),
@@ -603,38 +605,60 @@ class AngelWebSocket {
   }
 
   /// The ID of the user that [socket] is signed in as already, if any: of
-  /// its [AuthToken], or else of its user, as [AngelAuth.serializer] gives
-  /// it.
+  /// its [AuthToken], or else of its user, as [AngelAuth.serializeUser]
+  /// gives it.
   Future<String?> _userIdOf(WebSocketContext socket, AngelAuth auth) async {
     var container = socket.request.container!;
     if (container.has<AuthToken>()) return container.make<AuthToken>().userId;
     if (container.has(auth.userType)) {
-      return await auth.serializer(container.make(auth.userType));
+      return await auth.serializeUser(container.make(auth.userType));
     }
     return null;
   }
 
-  /// Whether the JWT that [socket] is signed in with has expired: the last
-  /// one it signed in with, or else that of its upgrade request, if a
-  /// handler read it.
-  bool _signInExpired(WebSocketContext socket) {
+  /// The JWT that [socket] is signed in with: the last one it signed in
+  /// with, or else that of its upgrade request, if a handler read it.
+  static AuthToken? _tokenOf(WebSocketContext socket) {
     var token = socket._token;
-    if (token == null) {
-      var container = socket.request.container;
-      if (container == null || !container.has<AuthToken>()) return false;
-      token = container.make<AuthToken>();
-    }
-    return token.isExpired();
+    if (token != null) return token;
+    var container = socket.request.container;
+    if (container == null || !container.has<AuthToken>()) return null;
+    return container.make<AuthToken>();
   }
 
-  /// Whether [data] is an `authenticate` action.
-  static bool _isAuthenticate(Object? data) {
-    try {
-      var fromJson = json.decode(data.toString());
-      return fromJson is Map && fromJson['eventName'] == authenticateAction;
-    } on FormatException {
-      return false;
-    }
+  /// Whether the JWT that [socket] is signed in with has expired.
+  static bool _signInExpired(WebSocketContext socket) =>
+      _tokenOf(socket)?.isExpired() ?? false;
+
+  /// Closes [socket] once the JWT it is signed in with expires, as of
+  /// [_closeExpired], unless it signs in again with another before then.
+  void _closeOnExpiry(WebSocketContext socket) {
+    socket._expiry?.cancel();
+    socket._expiry = null;
+    if (socket._closed) return;
+    var expiresAt = _tokenOf(socket)?.expiresAt;
+    if (expiresAt == null) return;
+    socket._expiry = Timer(expiresAt.difference(DateTime.now()), () {
+      if (_signInExpired(socket)) {
+        _closeExpired(socket);
+      } else {
+        _closeOnExpiry(socket);
+      }
+    });
+  }
+
+  /// Closes [socket], whose JWT has expired, with [jwtExpiredCloseCode]:
+  /// its user stays in its container, which cannot remove it. The client
+  /// connects again, signed out, or signed in with a new JWT.
+  void _closeExpired(WebSocketContext socket) {
+    if (socket._closed) return;
+    socket._expiry?.cancel();
+    socket.close(jwtExpiredCloseCode, 'The JWT has expired.').catchError((
+      Object e,
+      StackTrace st,
+    ) {
+      _log.warning('Failed to close a WebSocket whose JWT expired', e, st);
+    });
   }
 
   /// Hooks a service up to have its events broadcasted.
@@ -678,17 +702,11 @@ class AngelWebSocket {
       if (socket._closed) return;
     }
     try {
-      // As over HTTP, where each request checks the JWT: the user stays in
-      // the socket's container, which cannot remove it. Refused before the
-      // action reaches anyone, as the handlers of a [WebSocketController].
-      if (_signInExpired(socket) && !_isAuthenticate(data)) {
-        socket.sendError(
-          AngelHttpException.notAuthenticated(
-            message:
-                'The JWT of this WebSocket has expired. Sign in again as the '
-                'same user, or reconnect.',
-          ),
-        );
+      // As over HTTP, where each request checks the JWT: closed before the
+      // action reaches anyone, as the handlers of a [WebSocketController],
+      // if it comes before the timer of [_closeOnExpiry] fires.
+      if (_signInExpired(socket)) {
+        _closeExpired(socket);
         return;
       }
       socket._onData.add(data);
@@ -846,6 +864,7 @@ class AngelWebSocket {
     _onConnection.add(socket);
 
     socket.request.container?.registerSingleton<WebSocketContext>(socket);
+    _closeOnExpiry(socket);
 
     socket.channel.stream.listen(
       (data) {

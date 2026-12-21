@@ -34,3 +34,9 @@ const List<String> events = <String>[
   updatedEvent,
   removedEvent,
 ];
+
+/// The close code of a socket that the server closes once the JWT it is
+/// signed in with expires, after which the client connects again: of the
+/// codes `4000` to `4999` that applications define, as `web_socket_channel`
+/// does not send `1008` (policy violation).
+const int jwtExpiredCloseCode = 4001;

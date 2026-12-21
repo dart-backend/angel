@@ -6,6 +6,7 @@ import 'package:angel3_auth/angel3_auth.dart';
 import 'package:angel3_container/angel3_container.dart';
 import 'package:angel3_framework/angel3_framework.dart';
 import 'package:angel3_framework/http.dart';
+import 'package:angel3_websocket/constants.dart';
 import 'package:angel3_websocket/hooks.dart';
 import 'package:angel3_websocket/io.dart' as c;
 import 'package:angel3_websocket/server.dart';
@@ -307,27 +308,64 @@ void main() {
         }
       });
 
-      test('an action after the JWT has expired is a 401', () async {
-        var client = await other.client();
+      test('once the JWT expires, the socket is closed with '
+          'jwtExpiredCloseCode, and the client reconnects', () async {
+        var connections = Connections(other.sockets);
+        var client = await other.client(
+          reconnectInterval: const Duration(milliseconds: 20),
+        );
         try {
           var errors = errorsOf(client);
           var authenticated = client.onAuthenticated.first;
           client.authenticateViaJwt(expiring('foo', 1000));
           await authenticated.timeout(const Duration(seconds: 3));
-          await Future.delayed(const Duration(milliseconds: 1200));
+          var first = other.sockets.clients.single;
+          var channel = client.socket!;
+          var closed = other.sockets.onDisconnection.first;
+          // Of the expired JWT, which it sends again once, as it connects.
+          var refused = client.onError.first;
+          // Without any action.
+          expect(await closed.timeout(const Duration(seconds: 3)), first);
+          await channel.sink.done;
+          expect(channel.closeCode, jwtExpiredCloseCode);
+          await connections.reach(2);
+          expect(
+            (await refused.timeout(const Duration(seconds: 3))).statusCode,
+            401,
+          );
+          // Signed out.
           var listed = next(client, 'api/secrets::indexed');
           await client.service('api/secrets').index();
           expect(await listed, isNull);
-          expect(errors, [401]);
+          expect(errors, [401, 401]);
 
-          // Until it signs in again as the same user.
           authenticated = client.onAuthenticated.first;
           client.authenticateViaJwt(jwt('foo'));
           await authenticated.timeout(const Duration(seconds: 3));
           listed = next(client, 'api/secrets::indexed');
           await client.service('api/secrets').index();
           expect((await listed)?.data, [containsPair('text', 'hidden')]);
-          expect(errors, [401]);
+        } finally {
+          await client.close();
+        }
+      });
+
+      test('signing in again before the JWT expires keeps the socket '
+          'open', () async {
+        var client = await other.client();
+        try {
+          var authenticated = client.onAuthenticated.first;
+          client.authenticateViaJwt(expiring('foo', 1000));
+          await authenticated.timeout(const Duration(seconds: 3));
+          var socket = other.sockets.clients.single;
+          authenticated = client.onAuthenticated.first;
+          client.authenticateViaJwt(expiring('foo', 60000));
+          await authenticated.timeout(const Duration(seconds: 3));
+          await Future.delayed(const Duration(milliseconds: 1200));
+          expect(other.sockets.clients, [socket]);
+          var listed = next(client, 'api/secrets::indexed');
+          await client.service('api/secrets').index();
+          expect((await listed)?.data, [containsPair('text', 'hidden')]);
         } finally {
           await client.close();
         }
@@ -392,11 +430,10 @@ void main() {
           var authenticated = client.onAuthenticated.first;
           client.authenticateViaJwt(expiring('foo', 1000));
           await authenticated.timeout(const Duration(seconds: 3));
-          await Future.delayed(const Duration(milliseconds: 1200));
 
-          // Sent once, and refused.
+          // Sent once, as the socket closed at its expiry reconnects, and
+          // refused.
           var refused = client.onError.first;
-          await other.sockets.clients.single.close();
           await connections.reach(2);
           await refused.timeout(const Duration(seconds: 3));
           // Not again.
@@ -441,42 +478,30 @@ void main() {
         expect(severe, isEmpty);
       });
 
-      test(
-        'an expired JWT is refused before the handlers of actions',
-        () async {
-          var whoami = <String>[];
-          other.sockets.onConnection.listen(
-            (s) => s.on['whoami'].listen((_) {
-              var container = s.request.container!;
-              whoami.add(container.make<Map<String, String>?>()?['name'] ?? '');
-            }),
-          );
-          var client = await other.client();
-          try {
-            var errors = errorsOf(client);
-            var authenticated = client.onAuthenticated.first;
-            client.authenticateViaJwt(expiring('foo', 1000));
-            await authenticated.timeout(const Duration(seconds: 3));
-            await Future.delayed(const Duration(milliseconds: 1200));
-            var refused = client.onError.first;
-            client.sendAction(WebSocketAction(eventName: 'whoami'));
-            await refused.timeout(const Duration(seconds: 3));
-            expect(errors, [401]);
-            expect(whoami, isEmpty);
-
-            // Until it signs in again as the same user.
-            authenticated = client.onAuthenticated.first;
-            client.authenticateViaJwt(jwt('foo'));
-            await authenticated.timeout(const Duration(seconds: 3));
-            client.sendAction(WebSocketAction(eventName: 'whoami'));
-            await Future.delayed(const Duration(milliseconds: 200));
-            expect(whoami, ['foo']);
-            expect(errors, [401]);
-          } finally {
-            await client.close();
-          }
-        },
-      );
+      test('a socket that a handler signed in before its upgrade is closed '
+          'once that JWT expires', () async {
+        var server = await Server.start(
+          create: (app) {
+            app.fallback(requireAuthentication<Map<String, String>?>());
+            return AngelWebSocket(app);
+          },
+          configure: (app, _) => app.configure(admin.configureServer),
+        );
+        var client = c.WebSockets(server.ws, reconnectOnClose: false)
+          ..authToken = expiring('foo', 1000);
+        await client.connect(timeout: const Duration(seconds: 5));
+        try {
+          var socket = server.sockets.clients.single;
+          var channel = client.socket!;
+          var closed = server.sockets.onDisconnection.first;
+          expect(await closed.timeout(const Duration(seconds: 3)), socket);
+          await channel.sink.done;
+          expect(channel.closeCode, jwtExpiredCloseCode);
+        } finally {
+          await client.close();
+          await server.close();
+        }
+      });
 
       test('an error before the answer of a sign-in keeps the JWT', () async {
         var connections = Connections(other.sockets);
@@ -563,7 +588,7 @@ void main() {
       });
 
       test('an expired JWT of the upgrade request leaves it signed out, '
-          'and one that expires later is refused then', () async {
+          'and one that expires later closes the socket then', () async {
         var stale = c.WebSockets(other.ws)
           ..authToken = AuthToken(
             userId: 'foo',
@@ -583,10 +608,10 @@ void main() {
           var listed = next(later, 'api/secrets::indexed');
           await later.service('api/secrets').index();
           expect(await listed, isNotNull);
-          await Future.delayed(const Duration(milliseconds: 1200));
-          await later.service('api/secrets').index();
-          await later.onError.first.timeout(const Duration(seconds: 3));
-          expect(errors, [401]);
+          var channel = later.socket!;
+          await channel.sink.done.timeout(const Duration(seconds: 3));
+          expect(channel.closeCode, jwtExpiredCloseCode);
+          expect(errors, isEmpty);
         } finally {
           await stale.close();
           await later.close();
@@ -812,6 +837,40 @@ void main() {
         }
       });
 
+      test('a socket whose user a handler registered without a token is a '
+          '409, not a 500', () async {
+        var server = await Server.start(
+          create: (app) {
+            // Of a handler that signs the request in itself, as with a
+            // session: the user, but no AuthToken.
+            app.fallback((req, res) {
+              req.container!.registerSingleton<Map<String, String>?>({
+                'name': 'foo',
+              });
+              return true;
+            });
+            return AngelWebSocket(app);
+          },
+          configure: (app, _) => app.configure(admin.configureServer),
+        );
+        var client = await server.client();
+        try {
+          for (var (user, message) in [
+            ('bar', 'another user'),
+            ('foo', 'before it was upgraded'),
+          ]) {
+            var error = client.onError.first;
+            client.authenticateViaJwt(jwt(user));
+            var refused = await error.timeout(const Duration(seconds: 3));
+            expect(refused.statusCode, 409, reason: user);
+            expect(refused.message, contains(message));
+          }
+        } finally {
+          await client.close();
+          await server.close();
+        }
+      });
+
       test('a JWT of another user is a 409, not a 500', () async {
         var client = await other.client();
         try {
@@ -826,6 +885,89 @@ void main() {
           );
         } finally {
           await client.close();
+        }
+      });
+
+      test('once authToken changes, the client reconnects with it, not with '
+          'the JWT of its earlier sign-in', () async {
+        var connections = Connections(other.sockets);
+        // Shorter than the lookup of the user of the upgrade request, which
+        // reconnectTimeout waits for.
+        var client = await other.client(
+          reconnectInterval: const Duration(milliseconds: 20),
+        );
+        try {
+          var errors = <int?>[];
+          client.onError.listen((e) => errors.add(e.statusCode));
+          var authenticated = client.onAuthenticated.first;
+          client.authenticateViaJwt(jwt('foo'));
+          await authenticated.timeout(const Duration(seconds: 3));
+          // As when the app signs in over HTTP as another user.
+          client.authToken = jwt('bar');
+          await other.sockets.clients.single.close();
+          await connections.reach(2);
+          var listed = next(client, 'api/secrets::indexed');
+          await client.service('api/secrets').index();
+          expect(await listed, isNotNull);
+          var container = other.sockets.clients.single.request.container!;
+          expect(container.make<AuthToken>().userId, 'bar');
+          expect(errors, isEmpty);
+        } finally {
+          await client.close();
+        }
+      });
+
+      test('a JWT refused with a 409 as the client reconnects is not sent '
+          'again', () async {
+        // Of requests signed in by a handler, as with a session, once set.
+        var asBar = false;
+        var server = await Server.start(
+          create: (app) {
+            app.fallback((req, res) {
+              if (asBar) {
+                req.container!.registerSingleton<Map<String, String>?>({
+                  'name': 'bar',
+                });
+              }
+              return true;
+            });
+            return AngelWebSocket(app);
+          },
+          configure: (app, _) async {
+            await app.configure(admin.configureServer);
+            app.use('/api/secrets', MapService());
+          },
+        );
+        var connections = Connections(server.sockets);
+        var signIns = 0;
+        server.sockets.onAction
+            .where((a) => a.eventName == 'authenticate')
+            .listen((_) => signIns++);
+        var client = await server.client(
+          reconnectInterval: const Duration(milliseconds: 20),
+        );
+        try {
+          var authenticated = client.onAuthenticated.first;
+          client.authenticateViaJwt(jwt('foo'));
+          await authenticated.timeout(const Duration(seconds: 3));
+          asBar = true;
+          var refused = client.onError.first;
+          await server.sockets.clients.single.close();
+          await connections.reach(2);
+          expect(
+            (await refused.timeout(const Duration(seconds: 3))).statusCode,
+            409,
+          );
+          await server.sockets.clients.single.close();
+          await connections.reach(3);
+          // An action, answered after any sign-in sent before it.
+          var listed = next(client, 'api/secrets::indexed');
+          await client.service('api/secrets').index();
+          await listed;
+          expect(signIns, 2);
+        } finally {
+          await client.close();
+          await server.close();
         }
       });
 
@@ -1320,6 +1462,45 @@ void main() {
         }
       });
 
+      test('filters of the service app.use returns and of the inner one both '
+          'apply', () async {
+        var a = await server.client();
+        var b = await server.client();
+        try {
+          var last = server.sockets.clients.last;
+          // An owner check on the inner service, and another filter added
+          // by the app: neither replaces the other.
+          todos.inner.configuration['ws:filter'] = (
+            HookedServiceEvent e,
+            WebSocketContext socket,
+          ) => !identical(socket, last);
+          todos.configuration['ws:filter'] = (
+            HookedServiceEvent e,
+            WebSocketContext socket,
+          ) => e.params['hidden'] != true;
+          Future<List<bool>> sent(Map<String, dynamic> params) async {
+            var toA = next(
+              a,
+              'api/todos::created',
+              timeout: const Duration(milliseconds: 500),
+            );
+            var toB = next(
+              b,
+              'api/todos::created',
+              timeout: const Duration(milliseconds: 500),
+            );
+            await todos.create({'text': 'x'}, params);
+            return [await toA != null, await toB != null];
+          }
+
+          expect(await sent({}), [true, false]);
+          expect(await sent({'hidden': true}), [false, false]);
+        } finally {
+          await a.close();
+          await b.close();
+        }
+      });
+
       test('filter of the service app.use returns applies', () async {
         var client = await server.client();
         try {
@@ -1373,6 +1554,36 @@ void main() {
           }
         },
       );
+    });
+
+    test('a client with a short reconnectInterval reconnects to a server that '
+        'takes longer to accept its socket', () async {
+      var slow = false;
+      server = await Server.start(
+        create: (app) {
+          app.fallback((req, res) async {
+            if (slow) await Future.delayed(const Duration(milliseconds: 200));
+            return true;
+          });
+          return AngelWebSocket(app);
+        },
+      );
+      var connections = Connections(server.sockets);
+      var client = await server.client(
+        reconnectInterval: const Duration(milliseconds: 20),
+      );
+      try {
+        slow = true;
+        await server.sockets.clients.single.close();
+        await connections.reach(2).timeout(const Duration(seconds: 3));
+        await Future.delayed(const Duration(milliseconds: 300));
+        // Not given up on, and so not connected again and again.
+        expect(connections.count, 2);
+        expect(server.sockets.clients, hasLength(1));
+        expect(client.socket, isNotNull);
+      } finally {
+        await client.close();
+      }
     });
 
     test('forgets a socket that does not answer its close', () async {

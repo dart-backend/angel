@@ -34,12 +34,17 @@ abstract class BaseWebSocketClient extends BaseAngelClient {
   /// sign-in was of the old one. [logout] forgets it.
   String? _jwt;
 
+  /// The [authToken] of when [_jwt] was accepted. Once [authToken] changes,
+  /// as when the app signs in over HTTP as another user, [_jwt] is of the
+  /// earlier sign-in, and is not sent again.
+  String? _authTokenOfJwt;
+
   /// The JWT a new socket was signed in with, of [jwtOnConnect], until the
   /// server answers: forgotten, with [_jwt], if it refuses it.
   String? _signingInWith;
 
-  /// The last JWT of [jwtOnConnect] that the server refused with a 401 or a
-  /// 403, which is not sent again until a sign-in is accepted.
+  /// The last JWT of [jwtOnConnect] that the server refused with a 401, a
+  /// 403 or a 409, which is not sent again until a sign-in is accepted.
   String? _refusedJwt;
 
   final StreamController _onData = StreamController.broadcast();
@@ -91,6 +96,21 @@ abstract class BaseWebSocketClient extends BaseAngelClient {
   /// The amount of time to wait between reconnect attempts. Default: 10 seconds.
   Duration? get reconnectInterval => _reconnectInterval;
 
+  /// The least time that an attempt to reconnect waits for its socket,
+  /// which is closed if it connects later: it waits for [reconnectInterval]
+  /// if that is longer. Default: 5 seconds. So that a short interval does not
+  /// give up on each socket of a server that takes longer to accept it, as
+  /// one that looks up the user of its upgrade request.
+  final Duration reconnectTimeout;
+
+  /// The time an attempt to reconnect waits for its socket.
+  Duration get _attemptTimeout {
+    var interval = reconnectInterval;
+    return interval != null && interval > reconnectTimeout
+        ? interval
+        : reconnectTimeout;
+  }
+
   Uri? _wsUri;
 
   /// The [Uri] to which a websocket should point.
@@ -115,6 +135,7 @@ abstract class BaseWebSocketClient extends BaseAngelClient {
     super.baseUrl, {
     this.reconnectOnClose = true,
     Duration? reconnectInterval,
+    this.reconnectTimeout = const Duration(seconds: 5),
   }) {
     _reconnectInterval = reconnectInterval ?? Duration(seconds: 10);
   }
@@ -193,9 +214,9 @@ abstract class BaseWebSocketClient extends BaseAngelClient {
 
   /// The JWT that a new socket is signed in with, before the actions queued
   /// meanwhile: by default, that of the last sign-in the server accepted, if
-  /// any.
+  /// any, unless [authToken] has changed since.
   @protected
-  String? get jwtOnConnect => _jwt;
+  String? get jwtOnConnect => authToken == _authTokenOfJwt ? _jwt : null;
 
   /// Forgets the JWT of the socket, and closes it, as the server cannot sign
   /// it out: the client then connects again, signed out, unless
@@ -213,7 +234,7 @@ abstract class BaseWebSocketClient extends BaseAngelClient {
     await socket.sink.close(status.normalClosure);
     if (reconnectOnClose && !_closed) {
       try {
-        await connect(timeout: reconnectInterval);
+        await connect(timeout: _attemptTimeout);
       } catch (_) {
         unawaited(_reconnect());
       }
@@ -221,7 +242,8 @@ abstract class BaseWebSocketClient extends BaseAngelClient {
   }
 
   /// Tries to connect again, one attempt at a time, every
-  /// [reconnectInterval], until it connects or the client is closed.
+  /// [reconnectInterval], each waiting for its socket as [reconnectTimeout]
+  /// says, until it connects or the client is closed.
   Future<void> _reconnect() async {
     if (_reconnecting) return;
     _reconnecting = true;
@@ -230,7 +252,7 @@ abstract class BaseWebSocketClient extends BaseAngelClient {
         await Future.delayed(reconnectInterval!);
         if (_closed) return;
         try {
-          await connect(timeout: reconnectInterval);
+          await connect(timeout: _attemptTimeout);
         } catch (_) {
           // Again, after the interval.
         }
@@ -319,13 +341,15 @@ abstract class BaseWebSocketClient extends BaseAngelClient {
               // The first error after the sign-in of a new socket, which is
               // its answer, unless one came before it, as of the app's
               // onConnect. A 401 is of a JWT that is no longer valid, as one
-              // that has expired, and a 403 of a server that does not sign
-              // sockets in: not sent again. Of another, as a 500 of a user
-              // that could not be found, it is kept.
+              // that has expired, a 403 of a server that does not sign
+              // sockets in, and a 409 of a socket that the server signed in
+              // otherwise, as of its upgrade request: not sent again. Of
+              // another, as a 500 of a user that could not be found, it is
+              // kept.
               var jwt = _signingInWith;
               if (current && jwt != null) {
                 _signingInWith = null;
-                if (error.statusCode == 401 || error.statusCode == 403) {
+                if (error.statusCode case 401 || 403 || 409) {
                   _refusedJwt = jwt;
                   if (_jwt == jwt) _jwt = null;
                 }
@@ -337,7 +361,10 @@ abstract class BaseWebSocketClient extends BaseAngelClient {
                 _signingInWith = null;
                 _refusedJwt = null;
                 // Of the sign-in accepted, for a reconnection.
-                if (authResult.token case var token?) _jwt = token;
+                if (authResult.token case var token?) {
+                  _jwt = token;
+                  _authTokenOfJwt = authToken;
+                }
               }
               _onAuthenticated.add(authResult);
             } else if (name != null && name.isNotEmpty) {
