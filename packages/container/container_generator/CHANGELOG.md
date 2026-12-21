@@ -9,16 +9,20 @@
 * **Inherited service methods:** The `HandlerAnnotation`s, `@Middleware`s and `@Hooks` of a service method that a class inherits without overriding it, from a mixin, or from a generic, private or not `@injectable` base, are part of the generated data, so that `angel3_framework` applies them. They were left out, and the routes served without them. Regenerate the data. The build fails if one cannot be written, as for a superclass
 * **`@noExpose`:** The `@noExpose` of a method that a controller overrides is part of the generated data, so that `angel3_framework` 10.5.0 keeps the override off the routes, unless it has its own `@Expose`. Regenerate the data with `dart run build_runner build`
 
-## 10.1.0
-
-### New in 10.1.0
+### New in 10.1.1
 
 * **Handler annotations:** The `HandlerAnnotation`s of a class's superclasses, and of the methods it overrides, are part of the generated data, so that `angel3_framework` 10.5.0 applies them, as `@RequireRole` on a base controller. The build fails if one cannot be written, as when it uses a private declaration of another library, or one that the class's library does not import
+
+### Changes in 10.1.1
+
+* **Dependencies:** Requires `angel3_container` 10.2.0, whose `inheritedAnnotations` the generated data uses
+
+## 10.1.0
 
 ### Changes in 10.1.0
 
 * **SDK:** Requires Dart 3.14 or later, where it required 3.13
-* **Dependencies:** Requires `angel3_container` 10.1.0 and `build` 5.0.0
+* **Dependencies:** Depends on `build` 5.0.0 or later, where it depended on 4.0.0
 
 ## 10.0.0
 

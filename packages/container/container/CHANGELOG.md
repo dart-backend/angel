@@ -1,10 +1,12 @@
 # Change Log
 
+## 10.2.0
+
+### New in 10.2.0
+
+* **Inherited annotations:** `ReflectedClass.inheritedAnnotations` and `ReflectedFunction.inheritedAnnotations` list the annotations of superclasses, and of overridden methods, that the reflector does not describe itself. They are empty by default. `StaticReflectedClass` and `StaticReflectedFunction` take them as arguments. `angel3_framework` 10.5.0 and `angel3_container_generator` 10.1.1 need them
+
 ## 10.1.0
-
-### New in 10.1.0
-
-* **Inherited annotations:** `ReflectedClass.inheritedAnnotations` and `ReflectedFunction.inheritedAnnotations` list the annotations of superclasses, and of overridden methods, that the reflector does not describe itself. They are empty by default. `StaticReflectedClass` and `StaticReflectedFunction` take them as arguments
 
 ### Changes in 10.1.0
 

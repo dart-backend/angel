@@ -50,7 +50,16 @@ class Router<T> {
   void _add(Route<T> route) {
     _routes.add(route);
     _changes++;
+    _changeCount++;
   }
+
+  static int _changeCount = 0;
+
+  /// The number of routes, links to other routers included, added to any
+  /// router so far. It only grows, so what is worked out from the routers of
+  /// a tree, as which routers are mounted in one, holds while it is the same,
+  /// and need not be worked out again for each request.
+  static int get changeCount => _changeCount;
 
   List<T> get middleware => List<T>.unmodifiable(_middleware);
 

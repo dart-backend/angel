@@ -12,7 +12,7 @@ environment:
 false_secrets:
   - /test/fixtures/mtls/*.key
 dependencies:
-  angel3_container: ^10.1.0
+  angel3_container: ^10.2.0
   angel3_http_exception: ^10.0.0
   angel3_model: ^10.0.0
   angel3_route: ^10.4.0

@@ -5,6 +5,7 @@
 ### New in 10.4.0
 
 * **Router factories:** A subclass of `Router` can override `createChain` and `createGroup` to choose the routers that `chain`, `group` and `groupAsync` make
+* **Change count:** `Router.changeCount` counts the routes and routers added to any router, so that what is worked out from a tree of routers, as `angel3_framework` does for each request, can be kept until it changes
 
 ## 10.3.0
 

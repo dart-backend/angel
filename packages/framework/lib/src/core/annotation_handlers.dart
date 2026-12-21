@@ -1,4 +1,5 @@
 import 'package:angel3_container/angel3_container.dart';
+import 'package:angel3_route/angel3_route.dart' show Router;
 
 import '../util.dart';
 import 'hooked_service.dart' show HookedService;
@@ -112,19 +113,20 @@ List<RequestHandler> handlersOfFunction(
   return const [];
 }
 
-/// The reflectors of each app whose routes are optimized, and so fixed: see
-/// [reflectorsOf].
-final Expando<List<Reflector>> _reflectors = Expando('reflectors');
+/// The reflectors of each app, as [reflectorsOf] found them, with the
+/// [Router.changeCount] they hold for.
+final Expando<(int, List<Reflector>)> _reflectors = Expando('reflectors');
 
 /// The reflectors that may describe a handler of a route that [app] serves:
 /// its own, then those of the apps mounted on it, at any depth, whose routes
 /// it serves too, each once, without those that cannot reflect.
+///
+/// They are found again only once a route has been added to a router, as an
+/// app may be mounted on one of the user's own, which tells no app of it.
 List<Reflector> reflectorsOf(Angel app) {
-  // Until then, an app may still be mounted, also on a router of the user's
-  // own, which tells no app of it.
-  var fixed = !identical(app.optimizedRouter, app);
-  if (fixed) {
-    if (_reflectors[app] case var reflectors?) return reflectors;
+  var changes = Router.changeCount;
+  if (_reflectors[app] case (var at, var reflectors) when at == changes) {
+    return reflectors;
   }
   var reflectors = Set<Reflector>.identity();
   var seen = Set<Angel>.identity();
@@ -138,7 +140,7 @@ List<Reflector> reflectorsOf(Angel app) {
 
   visit(app);
   var result = List<Reflector>.unmodifiable(reflectors);
-  if (fixed) _reflectors[app] = result;
+  _reflectors[app] = (changes, result);
   return result;
 }
 

@@ -35,7 +35,7 @@
 * **Closing services:** `Angel.serviceCloseTimeout`, 10 seconds by default, limits how long closing an app waits for each service
 * **Filtering results:** `HookedServiceEvent.mapResult`, called in a `before` hook, changes or filters the result of a service method before the `after` hooks run, as `restrictToOwner` of `angel3_auth` does
 * **Detached responses:** `ResponseContext.isDetached` tells whether a response is detached. A custom driver can override `Driver.endFailedDetachedResponse` to end the response of a handler that fails after detaching it
-* **Dependencies:** Requires `angel3_route` 10.4.0 and `angel3_container` 10.1.0
+* **Dependencies:** Requires `angel3_route` 10.4.0 and `angel3_container` 10.2.0
 
 ### Fixes in 10.5.0
 
