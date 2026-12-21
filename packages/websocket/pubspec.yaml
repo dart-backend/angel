@@ -11,7 +11,7 @@ environment:
 dependencies:
   angel3_auth: ^10.3.0
   angel3_client: ^10.0.0
-  angel3_container: ^10.0.0
+  angel3_container: ^10.2.0
   angel3_framework: ^10.5.0
   angel3_http_exception: ^10.0.0
   belatuk_merge_map: ^6.0.0

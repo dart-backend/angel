@@ -118,23 +118,32 @@ class WebSocketController extends Controller {
           await connected;
           await onAction(action, socket);
 
-          var handler = _handlers[action.eventName];
-          if (handler != null) {
-            await ws._guard(_guards, socket);
-            return await handler(action, socket);
+          // In a scope of the socket's container, as each HTTP request has a
+          // container of its own: what the guards and the handler register in
+          // it is of this action only.
+          Future<Object?> run() async {
+            var handler = _handlers[action.eventName];
+            if (handler != null) {
+              await ws._guard(_guards, socket);
+              return await handler(action, socket);
+            }
+
+            var exposed = _exposed[action.eventName];
+            if (exposed != null) {
+              var (fn, injection, guards) = exposed;
+              await ws._guard([..._guards, ...guards], socket);
+              var container = socket.request.container!.createChild();
+              container.registerSingleton<WebSocketAction>(action);
+              return await handleContained(fn, injection, container)(
+                socket.request,
+                socket.response,
+              );
+            }
+            return null;
           }
 
-          var exposed = _exposed[action.eventName];
-          if (exposed != null) {
-            var (fn, injection, guards) = exposed;
-            await ws._guard([..._guards, ...guards], socket);
-            var container = socket.request.container!.createChild();
-            container.registerSingleton<WebSocketAction>(action);
-            return await handleContained(fn, injection, container)(
-              socket.request,
-              socket.response,
-            );
-          }
+          var container = socket.request.container;
+          return await (container == null ? run() : container.runScoped(run));
         } catch (e, st) {
           ws.catchError(e, st, socket);
         }

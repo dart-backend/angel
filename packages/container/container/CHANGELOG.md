@@ -4,7 +4,8 @@
 
 ### New in 10.2.0
 
-* **Inherited annotations:** `ReflectedClass.inheritedAnnotations` and `ReflectedFunction.inheritedAnnotations` list the annotations of superclasses, and of overridden methods, that the reflector does not describe itself. They are empty by default. `StaticReflectedClass` and `StaticReflectedFunction` take them as arguments. `angel3_framework` 10.5.0 and `angel3_container_generator` 10.1.1 need them
+* **Inherited annotations:** `ReflectedClass.inheritedAnnotations` and `ReflectedFunction.inheritedAnnotations`, empty by default, list the annotations of superclasses and overridden methods that the reflector does not describe itself, which `angel3_framework` 10.5.0 and `angel3_container_generator` 10.1.1 need
+* **Scopes:** `Container.runScoped` runs a function in a scope of a container: what it, and what it starts, registers in the container is of that scope only, and is gone once it is done. Scopes that run at the same time do not see each other's. `angel3_websocket` 10.2.0 runs each action in one
 
 ## 10.1.0
 

@@ -740,6 +740,78 @@ void main() {
         }
       });
 
+      test('a JWT of the same user replaces its user, as of roles that have '
+          'changed', () async {
+        var roles = {'admin'};
+        var versions = 0;
+        var changing = AngelAuth<Map<String, String>?>(
+          jwtKey: 'key',
+          serializer: (u) async => u!['name']!,
+          deserializer: (id) async => {'name': id, 'version': '${++versions}'},
+          enforceIp: false,
+          authoritiesOf: (user, token) => Authorities(roles: {...roles}),
+        );
+        var server = await Server.start(
+          configure: (app, _) async {
+            await app.configure(changing.configureServer);
+            var secrets =
+                app.use('/api/secrets', MapService()) as HookedService;
+            secrets.beforeAll(restrictToRoles(['admin']));
+          },
+        );
+        var client = await server.client();
+        try {
+          var token = AuthToken(userId: 'foo').serialize(changing.hmac);
+          var authenticated = client.onAuthenticated.first;
+          client.authenticateViaJwt(token);
+          await authenticated.timeout(const Duration(seconds: 3));
+          var listed = next(client, 'api/secrets::indexed');
+          await client.service('api/secrets').index();
+          expect(await listed, isNotNull);
+
+          roles = {};
+          authenticated = client.onAuthenticated.first;
+          client.authenticateViaJwt(token);
+          var again = await authenticated.timeout(const Duration(seconds: 3));
+          expect(again.data, {'name': 'foo', 'version': '2'});
+          var refused = client.onError.first;
+          await client.service('api/secrets').index();
+          expect(
+            (await refused.timeout(const Duration(seconds: 3))).statusCode,
+            403,
+          );
+          var container = server.sockets.clients.single.request.container!;
+          expect(container.make<Map<String, String>?>(), again.data);
+          expect(container.make<AuthToken>().userId, 'foo');
+        } finally {
+          await client.close();
+          await server.close();
+        }
+      });
+
+      test('a socket that a handler signed in before its upgrade cannot sign '
+          'in again: a 409, of which it reconnects', () async {
+        var server = await Server.start(
+          create: (app) {
+            app.fallback(requireAuthentication<Map<String, String>?>());
+            return AngelWebSocket(app);
+          },
+          configure: (app, _) => app.configure(admin.configureServer),
+        );
+        var client = c.WebSockets(server.ws)..authToken = jwt('foo');
+        await client.connect(timeout: const Duration(seconds: 5));
+        try {
+          var error = client.onError.first;
+          client.authenticateViaJwt(jwt('foo'));
+          var refused = await error.timeout(const Duration(seconds: 3));
+          expect(refused.statusCode, 409);
+          expect(refused.message, contains('before it was upgraded'));
+        } finally {
+          await client.close();
+          await server.close();
+        }
+      });
+
       test('a JWT of another user is a 409, not a 500', () async {
         var client = await other.client();
         try {
@@ -839,6 +911,43 @@ void main() {
         await other.close();
       }
     });
+
+    for (var (name, allowAuth, configured, message) in [
+      ('allowAuth is false', false, true, 'disabled'),
+      ('the app has no AngelAuth', true, false, 'not set up'),
+    ]) {
+      test('is a 403 when $name, which a client of jwtOnConnect does not '
+          'send again on each reconnection', () async {
+        var other = await Server.start(
+          allowAuth: allowAuth,
+          configure: (app, _) async {
+            if (configured) await app.configure(auth.configureServer);
+          },
+        );
+        var connections = Connections(other.sockets);
+        var client = _SignsInOnConnect(
+          other.ws,
+          reconnectInterval: const Duration(milliseconds: 20),
+        )..authToken = AuthToken(userId: 'foo').serialize(auth.hmac);
+        try {
+          var errors = <AngelHttpException>[];
+          client.onError.listen(errors.add);
+          await client.connect(timeout: const Duration(seconds: 5));
+          await connections.reach(1);
+          await Future.delayed(const Duration(milliseconds: 200));
+          for (var n in [2, 3]) {
+            await other.sockets.clients.single.close();
+            await connections.reach(n);
+          }
+          await Future.delayed(const Duration(milliseconds: 300));
+          expect(errors.map((e) => e.statusCode), [403]);
+          expect(errors.single.message, contains(message));
+        } finally {
+          await client.close();
+          await other.close();
+        }
+      });
+    }
 
     test('refuses a JWT of a user that does not exist', () async {
       expect(
@@ -1457,7 +1566,7 @@ class SlowController extends WebSocketController {
 /// A client that signs in with [authToken] as it connects, as the browser's
 /// does.
 class _SignsInOnConnect extends c.WebSockets {
-  _SignsInOnConnect(super.baseUrl);
+  _SignsInOnConnect(super.baseUrl, {super.reconnectInterval});
 
   @override
   String? get jwtOnConnect => super.jwtOnConnect ?? authToken;

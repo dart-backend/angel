@@ -11,16 +11,18 @@
 
 ### New in 10.2.0
 
-* **Signing in on connect:** The browser client sends `authToken` in an `authenticate` action once it connects, not in the URL, which servers and proxies log. Other clients can do the same by overriding `jwtOnConnect`
+* **Signing in on connect:** The browser client sends `authToken` in an `authenticate` action once it connects, not in the URL, which servers and proxies log. Other clients can do the same by overriding `jwtOnConnect`. A token refused with a `401` or a `403` is not sent again
+* **Containers of actions:** The guards and the handler of each action run in a scope of the socket's container: what they register in it, as a guard of a request does, is of that action only. It was kept for the socket, so the next action failed with a `500`
 * **Client address:** `WebSocketContext.ip` is the address of the client, which `AngelAuth.enforceIp` checks the JWT against
 * **Closing sockets:** `closeClients` closes the sockets of an app, and `closeTimeout`, 5 seconds by default, limits the wait for each client. `WebSocketContext.close` takes a code and a reason
-* **Dependencies:** Requires `angel3_auth` 10.3.0 and `angel3_framework` 10.5.0
+* **Dependencies:** Requires `angel3_auth` 10.3.0, `angel3_container` 10.2.0 and `angel3_framework` 10.5.0
 
 ### Fixes in 10.2.0
 
 * **Signing in:** A socket is signed in with the JWT of its upgrade request, from the `Authorization` header, or from the query with `allowTokenInQuery`. It was never read. The `token` cookie counts only if `allowedOrigins` is set, as a browser sends it to sockets that other sites open too
 * **Signing in:** Actions sent right after `authenticate` wait for it. They could run first, without a user
-* **Signing in:** A signed-in socket can sign in again as the same user, as with a refreshed JWT. Signing in as another user is a `409`. Both were a `500`
+* **Signing in:** A signed-in socket can sign in again as the same user, as with a refreshed JWT, which replaces its user and roles. Signing in as another user, or again on a socket that a handler signed in before its upgrade, is a `409`. Both were a `500`
+* **Signing in:** Signing in on an app without `AngelAuth` is a `403`, not a `500`
 * **Reconnecting:** A client that reconnects signs in again before it sends the actions queued meanwhile, which used to run without a user. `logout` forgets the JWT and closes the socket, so that the client connects again signed out
 * **IP addresses:** With `AngelAuth.enforceIp`, the JWT is checked against the address of the client. It was checked against `127.0.0.1`, which refused every client but local ones
 * **Roles:** The role checks and service hooks of `angel3_auth` find the user of a socket when the user is a `Map` or a subclass of `User`, where they answered `401`

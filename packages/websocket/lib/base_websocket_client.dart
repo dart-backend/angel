@@ -38,8 +38,8 @@ abstract class BaseWebSocketClient extends BaseAngelClient {
   /// server answers: forgotten, with [_jwt], if it refuses it.
   String? _signingInWith;
 
-  /// The last JWT of [jwtOnConnect] that the server refused with a 401,
-  /// which is not sent again until a sign-in is accepted.
+  /// The last JWT of [jwtOnConnect] that the server refused with a 401 or a
+  /// 403, which is not sent again until a sign-in is accepted.
   String? _refusedJwt;
 
   final StreamController _onData = StreamController.broadcast();
@@ -319,12 +319,13 @@ abstract class BaseWebSocketClient extends BaseAngelClient {
               // The first error after the sign-in of a new socket, which is
               // its answer, unless one came before it, as of the app's
               // onConnect. A 401 is of a JWT that is no longer valid, as one
-              // that has expired: not sent again. Of another, as a 500 of a
-              // user that could not be found, it is kept.
+              // that has expired, and a 403 of a server that does not sign
+              // sockets in: not sent again. Of another, as a 500 of a user
+              // that could not be found, it is kept.
               var jwt = _signingInWith;
               if (current && jwt != null) {
                 _signingInWith = null;
-                if (error.statusCode == 401) {
+                if (error.statusCode == 401 || error.statusCode == 403) {
                   _refusedJwt = jwt;
                   if (_jwt == jwt) _jwt = null;
                 }

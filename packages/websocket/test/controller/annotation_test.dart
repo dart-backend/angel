@@ -172,6 +172,59 @@ void main() {
     expect(answer['data'], containsPair('status_code', 403));
   });
 
+  group('a guard that registers in the container of an action', () {
+    late AngelHttp http;
+    late AngelWebSocket ws;
+
+    setUp(() async {
+      var app = Angel(reflector: StaticReflector.combine([commonReflection]));
+      http = AngelHttp(app);
+      ws = AngelWebSocket(app);
+      await app.configure(ws.configureServer);
+      app
+        ..get('/ws', ws.handleRequest)
+        ..use('/tenants', TenantService());
+      (app.findService('tenants') as HookedService).beforeIndexed.listen(
+        (e) => e.cancel([e.request!.container!.make<Tenant>().name]),
+      );
+      await app.configure(TenantController(ws).configureServer);
+      await http.startServer('127.0.0.1', 0);
+    });
+
+    tearDown(() => http.close());
+
+    for (var (action, reply) in [
+      ('tenant', 'tenant'),
+      ('tenants::index', 'tenants::indexed'),
+    ]) {
+      test('registers it again for each action $action of a socket, as of '
+          'each request', () async {
+        var socket = await WebSocket.connect(
+          'ws://127.0.0.1:${http.uri.port}/ws?tenant=acme',
+        );
+        addTearDown(socket.close);
+        var events = StreamIterator(socket.timeout(const Duration(seconds: 5)));
+        Future<Object?> answer() async {
+          await events.moveNext();
+          var event = json.decode(events.current as String) as Map;
+          expect(event['eventName'], reply, reason: '$event');
+          var data = event['data'];
+          return data is Map ? data['name'] : (data as List).single;
+        }
+
+        // One after another, and two at once.
+        var encoded = json.encode({'eventName': action});
+        socket.add(encoded);
+        expect(await answer(), 'acme');
+        socket
+          ..add(encoded)
+          ..add(encoded);
+        expect([await answer(), await answer()], ['acme', 'acme']);
+        expect(ws.clients.single.request.container!.has<Tenant>(), isFalse);
+      });
+    }
+  });
+
   group('a guard made by chain or ioc', () {
     late AngelHttp http;
 

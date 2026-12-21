@@ -197,6 +197,49 @@ class ComposedService extends Service {
   Future<Map> create(data, [params]) async => {'ran': true};
 }
 
+/// What [Registers] registers in the container of each action that it
+/// guards, as a guard of a request does.
+class Tenant {
+  final String name;
+
+  const Tenant(this.name);
+}
+
+/// Registers a [Tenant] of the `tenant` query of the socket, which throws if
+/// one is registered already.
+class Registers extends HandlerAnnotation {
+  const Registers();
+
+  @override
+  RequestHandler get handler => (req, res) {
+    req.container!.registerSingleton(
+      Tenant('${req.uri?.queryParameters['tenant']}'),
+    );
+    return true;
+  };
+}
+
+/// Of an action that a [Registers] guards, whose handler is given the
+/// [Tenant].
+@injectable
+@Expose('/tenant')
+class TenantController extends WebSocketController {
+  TenantController(super.ws);
+
+  @ExposeWs('tenant')
+  @Registers()
+  void tenant(WebSocketContext socket, Tenant tenant) =>
+      socket.send('tenant', {'name': tenant.name});
+}
+
+/// As [TenantController], of a service, whose hooks read the [Tenant].
+@injectable
+@Registers()
+class TenantService extends Service {
+  @override
+  Future<List> index([params]) async => [];
+}
+
 bool refuse(RequestContext req, ResponseContext res) =>
     throw AngelHttpException.forbidden();
 

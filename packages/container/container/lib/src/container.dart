@@ -18,15 +18,52 @@ class Container {
 
   bool get isRoot => _parent == null;
 
+  /// The zone value of the scopes of [runScoped]: the child that stands for
+  /// each container scoped.
+  static final Object _scopesKey = Object();
+
+  /// Whether [runScoped] has run, so that, until then, no container looks
+  /// for a scope.
+  static bool _anyScope = false;
+
+  /// This container, or the child that stands for it in the scope of
+  /// [runScoped] that the code runs in.
+  Container get _current {
+    if (!_anyScope) return this;
+    var scopes = Zone.current[_scopesKey] as Map<Container, Container>?;
+    return scopes?[this] ?? this;
+  }
+
+  /// Runs [body] in a scope of this container: in it, and in what it starts,
+  /// as callbacks and futures, what is registered in this container goes to
+  /// a new child of it, and what is made of it, or looked for, is of that
+  /// child first. Once [body] is done, it is gone, and the scope of another
+  /// call, as one that runs at the same time, never sees it.
+  ///
+  /// For what lasts longer than a unit of work, as the container of a
+  /// WebSocket's request, of which each action is one: a handler can register
+  /// a singleton for its action, as it does for an HTTP request, and again
+  /// for the next action.
+  R runScoped<R>(R Function() body) {
+    _anyScope = true;
+    var outer = Zone.current[_scopesKey] as Map<Container, Container>?;
+    var scopes = Map<Container, Container>.identity();
+    if (outer != null) scopes.addAll(outer);
+    scopes[this] = Container._child(_current);
+    return runZoned(body, zoneValues: {_scopesKey: scopes});
+  }
+
   /// Creates a child [Container] that can define its own singletons and factories.
   ///
   /// Use this to create children of a global "scope."
   Container createChild() {
-    return Container._child(this);
+    return Container._child(_current);
   }
 
   /// Determines if the container has an injection of the given type.
   bool has<T>([Type? t]) {
+    var current = _current;
+    if (!identical(current, this)) return current.has<T>(t);
     var t2 = T;
     if (t != null) {
       t2 = t;
@@ -50,6 +87,8 @@ class Container {
 
   /// Determines if the container has a named singleton with the given [name].
   bool hasNamed(String name) {
+    var current = _current;
+    if (!identical(current, this)) return current.hasNamed(name);
     Container? search = this;
 
     while (search != null) {
@@ -100,7 +139,7 @@ class Container {
   ///
   /// In contexts where a static generic type cannot be used, use
   /// the [type] argument, instead of [T].
-  T make<T>([Type? type]) => _make(type ?? T, {}) as T;
+  T make<T>([Type? type]) => _current._make(type ?? T, {}) as T;
 
   /// [resolving] holds the types whose constructors are being resolved in
   /// this call, to detect circular dependencies.
@@ -234,6 +273,10 @@ class Container {
     T Function(Container) f, {
     Type? as,
   }) {
+    var current = _current;
+    if (!identical(current, this)) {
+      return current.registerLazySingleton<T>(f, as: as);
+    }
     registerFactory<T>((container) {
       var r = f(container);
       container.registerSingleton<T>(r, as: as);
@@ -251,6 +294,8 @@ class Container {
     T Function(Container) f, {
     Type? as,
   }) {
+    var current = _current;
+    if (!identical(current, this)) return current.registerFactory<T>(f, as: as);
     Type t2 = T;
     if (as != null) {
       t2 = as;
@@ -269,6 +314,10 @@ class Container {
   ///
   /// Returns [object].
   T registerSingleton<T>(T object, {Type? as}) {
+    var current = _current;
+    if (!identical(current, this)) {
+      return current.registerSingleton<T>(object, as: as);
+    }
     Type t2 = T;
     if (as != null) {
       t2 = as;
@@ -292,6 +341,8 @@ class Container {
   /// [findByName] is best reserved for internal logic that end users of code should
   /// not see.
   T findByName<T>(String name) {
+    var current = _current;
+    if (!identical(current, this)) return current.findByName<T>(name);
     if (_namedSingletons.containsKey(name)) {
       return _namedSingletons[name] as T;
     } else if (_parent != null) {
@@ -308,6 +359,10 @@ class Container {
   /// Note that this is not related to type-based injections, and exists as a mechanism
   /// to enable injecting multiple instances of a type within the same container hierarchy.
   T registerNamedSingleton<T>(String name, T object) {
+    var current = _current;
+    if (!identical(current, this)) {
+      return current.registerNamedSingleton<T>(name, object);
+    }
     if (_namedSingletons.containsKey(name)) {
       throw StateError('This container already has a singleton named "$name".');
     }
