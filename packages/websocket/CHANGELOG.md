@@ -1,29 +1,37 @@
 # Change Log
 
-## 10.1.1
+## 10.2.0
 
-### Fixes in 10.1.1
+### Breaking changes in 10.2.0
+
+* **Breaking:** Annotations such as `@RequireRole('admin')`, and `@Middleware([...])`, guard the actions of a `WebSocketController`: one on the class all its actions, one on an `@ExposeWs` method that action. They were ignored. A refused action does not run, and its socket is sent the error
+* **Breaking:** The same annotations on a service, or on one of its methods, guard its actions, as `api/todos::create`, as they do its routes, also of a service of `Service.map` or a method it inherits. A guard, also one of `chain([...])`, `ioc` or `around`, must return `true` to let an action run
+* **Breaking:** Once its JWT expires, a socket's actions are refused with a `401` until it signs in again. It stayed signed in for as long as it was connected
+* **Breaking:** An expired JWT, or one of another IP address, is refused with a `401`, not a `403`, as over HTTP
+
+### New in 10.2.0
+
+* **Signing in on connect:** The browser client sends `authToken` in an `authenticate` action once it connects, not in the URL, which servers and proxies log. Other clients can do the same by overriding `jwtOnConnect`
+* **Client address:** `WebSocketContext.ip` is the address of the client, which `AngelAuth.enforceIp` checks the JWT against
+* **Closing sockets:** `closeClients` closes the sockets of an app, and `closeTimeout`, 5 seconds by default, limits the wait for each client. `WebSocketContext.close` takes a code and a reason
+* **Dependencies:** Requires `angel3_auth` 10.3.0 and `angel3_framework` 10.5.0
+
+### Fixes in 10.2.0
 
 * **Signing in:** A socket is signed in with the JWT of its upgrade request, from the `Authorization` header, or from the query with `allowTokenInQuery`. It was never read. The `token` cookie counts only if `allowedOrigins` is set, as a browser sends it to sockets that other sites open too
-* **Signing in:** The browser client sends `authToken` in an `authenticate` action once it connects, not in the URL, which servers and proxies log. Other clients can do the same by overriding `jwtOnConnect`
 * **Signing in:** Actions sent right after `authenticate` wait for it. They could run first, without a user
 * **Signing in:** A signed-in socket can sign in again as the same user, as with a refreshed JWT. Signing in as another user is a `409`. Both were a `500`
 * **Reconnecting:** A client that reconnects signs in again before it sends the actions queued meanwhile, which used to run without a user. `logout` forgets the JWT and closes the socket, so that the client connects again signed out
-* **Expired JWTs:** Once its JWT expires, a socket's actions are refused with a `401` until it signs in again. It used to stay signed in for as long as it was connected
-* **Expired JWTs:** An expired JWT, or one of another IP address, is refused with a `401`, not a `403`, as over HTTP
-* **IP addresses:** With `AngelAuth.enforceIp`, the JWT is checked against the client's address, now `WebSocketContext.ip`. It was checked against `127.0.0.1`, which refused every client but local ones
+* **IP addresses:** With `AngelAuth.enforceIp`, the JWT is checked against the address of the client. It was checked against `127.0.0.1`, which refused every client but local ones
 * **Roles:** The role checks and service hooks of `angel3_auth` find the user of a socket when the user is a `Map` or a subclass of `User`, where they answered `401`
-* **Annotations:** Annotations such as `@RequireRole('admin')`, and `@Middleware([...])`, guard the actions of a `WebSocketController`: one on an `@ExposeWs` method that method, and one on the class all its actions. They were ignored, so any client could run the actions. A refused action does not run, and its socket is sent the error
-* **Annotations of services:** `@Middleware([...])`, and annotations such as `@RequireRole('admin')`, on a service or one of its methods guard its actions, as `api/todos::create`, as they do its routes, also if it is wrapped with `Service.map`, or inherits the method. They were ignored, so a client refused over HTTP could use the service over a WebSocket. A handler must return `true` to let an action run, also one made by `chain([...])`, `ioc` or `around`
 * **Queries:** Connecting with a query string that cannot be decoded is a `400`
 * **Requests:** The request of a socket is closed once the socket closes, so that its `shutdownHooks` run
 * **Logging:** A socket that closes while it signs in is no longer logged as a failed authentication
-* **Shutdown:** The sockets of an app are closed, with code `1000`, when it shuts down. They were left open, and kept the process running. `closeTimeout`, 5 seconds by default, limits the wait for each client. `closeClients` closes them too, and `WebSocketContext.close` takes a code and a reason
+* **Shutdown:** The sockets of an app are closed, with code `1000`, when it shuts down. They were left open, and kept the process running
 * **Event filters:** A `ws:filter` set on the service that `app.use` returns, as in the README, now works. It was ignored, and every socket was sent the events
 * **Event filters:** Events with a filter are not passed to other nodes through `synchronizationChannel`, as those sent them to all of their sockets
 * **Event errors:** A filter that throws, or an event that cannot be encoded, is logged, and the event is not sent. It no longer fails the service call, whose change was already made
 * **README:** It shows a filter that works, and explains who is sent events by default and what `allowedOrigins` protects against
-* **Dependencies:** Requires `angel3_auth` 10.3.0 and `angel3_framework` 10.5.0
 
 ## 10.1.0
 

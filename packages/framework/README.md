@@ -515,7 +515,7 @@ Angel3 is a collection of packages: pick the ones a project needs. Each is descr
 
 10.5.0 has breaking changes. Those that may need changes in an app:
 
-* **Detached responses:** a handler that `detach`es a response must call `req.close()`: see [Detached responses](#detached-responses). Upgrade `angel3_websocket`, `angel3_proxy` and `angel3_shelf` to 10.1.1 with the framework.
+* **Detached responses:** a handler that `detach`es a response must call `req.close()`: see [Detached responses](#detached-responses). Upgrade `angel3_websocket` to 10.2.0, and `angel3_proxy` and `angel3_shelf` to 10.1.1, with the framework.
 * **`FormatException`:** one thrown by a handler is a `500`, where it was a `400`: see [Invalid input](#invalid-input).
 * **Mounted apps:** their startup and shutdown hooks run with those of the app they are mounted on. Remove code that runs them.
 * **Restarting:** a closed app cannot be started, and a driver serves one server: see [Starting and stopping](#starting-and-stopping).

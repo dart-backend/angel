@@ -15,7 +15,7 @@ In your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  angel3_websocket: ^10.1.1
+  angel3_websocket: ^10.2.0
 ```
 
 ## Usage

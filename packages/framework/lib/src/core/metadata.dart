@@ -55,7 +55,7 @@ class Middleware {
 ///
 /// It guards routes: of a controller that serves methods otherwise too, only
 /// if that runs the handlers itself, with [Controller.annotationHandlers], as
-/// the `WebSocketController` of `angel3_websocket` does since 10.1.1, for the
+/// the `WebSocketController` of `angel3_websocket` does since 10.2.0, for the
 /// methods of `@ExposeWs`.
 ///
 /// Annotations are read through the reflector: without reflection, or with a
