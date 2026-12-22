@@ -60,8 +60,13 @@ class Server {
 
   Future<c.WebSockets> client({
     Duration reconnectInterval = const Duration(seconds: 10),
+    bool reconnectOnClose = true,
   }) async {
-    var client = c.WebSockets(ws, reconnectInterval: reconnectInterval);
+    var client = c.WebSockets(
+      ws,
+      reconnectInterval: reconnectInterval,
+      reconnectOnClose: reconnectOnClose,
+    );
     await client.connect(timeout: const Duration(seconds: 5));
     return client;
   }
@@ -276,6 +281,14 @@ void main() {
       String expiring(String id, int ms) =>
           AuthToken(userId: id, lifeSpan: ms).serialize(admin.hmac);
 
+      /// Waits until [before] the JWT of [socket] expires.
+      Future<void> untilExpiry(WebSocketContext socket, Duration before) {
+        var token = socket.request.container!.make<AuthToken>();
+        return Future.delayed(
+          token.expiresAt!.difference(DateTime.now()) - before,
+        );
+      }
+
       /// The status codes of the errors of [client].
       List<int?> errorsOf(c.WebSockets client) {
         var errors = <int?>[];
@@ -345,6 +358,52 @@ void main() {
           listed = next(client, 'api/secrets::indexed');
           await client.service('api/secrets').index();
           expect((await listed)?.data, [containsPair('text', 'hidden')]);
+        } finally {
+          await client.close();
+        }
+      });
+
+      test('a renewal still being handled as the JWT expires keeps the '
+          'socket open', () async {
+        var client = await other.client();
+        try {
+          var authenticated = client.onAuthenticated.first;
+          client.authenticateViaJwt(expiring('foo', 1000));
+          await authenticated.timeout(const Duration(seconds: 3));
+          var socket = other.sockets.clients.single;
+          // 50 ms before it expires: its user is found in 100 ms, after.
+          await untilExpiry(socket, const Duration(milliseconds: 50));
+          var errors = errorsOf(client);
+          authenticated = client.onAuthenticated.first;
+          client.authenticateViaJwt(expiring('foo', 60000));
+          await authenticated.timeout(const Duration(seconds: 3));
+          await Future.delayed(const Duration(milliseconds: 200));
+          expect(other.sockets.clients, [socket]);
+          expect(errors, isEmpty);
+        } finally {
+          await client.close();
+        }
+      });
+
+      test('a renewal refused as the JWT expires closes the socket', () async {
+        var client = await other.client(reconnectOnClose: false);
+        try {
+          var authenticated = client.onAuthenticated.first;
+          client.authenticateViaJwt(expiring('foo', 1000));
+          await authenticated.timeout(const Duration(seconds: 3));
+          var channel = client.socket!;
+          await untilExpiry(
+            other.sockets.clients.single,
+            const Duration(milliseconds: 50),
+          );
+          var refused = client.onError.first;
+          client.authenticateViaJwt(jwt('nobody'));
+          expect(
+            (await refused.timeout(const Duration(seconds: 3))).statusCode,
+            401,
+          );
+          await channel.sink.done.timeout(const Duration(seconds: 3));
+          expect(channel.closeCode, jwtExpiredCloseCode);
         } finally {
           await client.close();
         }
@@ -1402,47 +1461,53 @@ void main() {
       }
     });
 
-    test('a connect that times out while another is connecting gives up on '
-        'it, and the next connects anew', () async {
-      // The first upgrade request is held until released.
-      var release = Completer<void>();
-      var requests = 0;
-      var held = await Server.start(
-        create: (app) {
-          app.fallback((req, res) async {
-            if (++requests == 1) await release.future;
-            return true;
-          });
-          return AngelWebSocket(app);
-        },
-      );
-      var client = c.WebSockets(held.ws, reconnectOnClose: false);
-      try {
-        // Without a timeout, as an app may call it.
-        var first = client.connect();
-        var stopwatch = Stopwatch()..start();
-        await expectLater(
-          client.connect(timeout: const Duration(milliseconds: 100)),
-          throwsA(isA<TimeoutException>()),
+    test(
+      'a connect that times out while another is connecting gives up on '
+      'it, and a call without a timeout still waiting connects anew',
+      () async {
+        // The first upgrade request is held until released.
+        var release = Completer<void>();
+        var requests = 0;
+        var held = await Server.start(
+          create: (app) {
+            app.fallback((req, res) async {
+              if (++requests == 1) await release.future;
+              return true;
+            });
+            return AngelWebSocket(app);
+          },
         );
-        expect(stopwatch.elapsed, lessThan(const Duration(seconds: 1)));
+        var client = c.WebSockets(held.ws, reconnectOnClose: false);
+        try {
+          // Without a timeout, as an app may call it.
+          var first = client.connect();
+          var stopwatch = Stopwatch()..start();
+          await expectLater(
+            client.connect(timeout: const Duration(milliseconds: 100)),
+            throwsA(isA<TimeoutException>()),
+          );
+          expect(stopwatch.elapsed, lessThan(const Duration(seconds: 1)));
 
-        var socket = await client.connect(timeout: const Duration(seconds: 3));
-        expect(socket, isNotNull);
-        expect(requests, 2);
+          // The call without a timeout, as the next, gets a new connection.
+          var socket = await client.connect(
+            timeout: const Duration(seconds: 3),
+          );
+          expect(socket, isNotNull);
+          expect(await first.timeout(const Duration(seconds: 3)), same(socket));
+          expect(requests, 2);
 
-        // The held one, once it opens, is closed, and its caller told.
-        release.complete();
-        await expectLater(first, throwsA(isA<TimeoutException>()));
-        await Future.delayed(const Duration(milliseconds: 100));
-        expect(held.sockets.clients, hasLength(1));
-        expect(client.socket, same(socket));
-      } finally {
-        if (!release.isCompleted) release.complete();
-        await client.close();
-        await held.close();
-      }
-    });
+          // The held one, once it opens, is closed.
+          release.complete();
+          await Future.delayed(const Duration(milliseconds: 100));
+          expect(held.sockets.clients, hasLength(1));
+          expect(client.socket, same(socket));
+        } finally {
+          if (!release.isCompleted) release.complete();
+          await client.close();
+          await held.close();
+        }
+      },
+    );
 
     test('sends the actions given before it connects', () async {
       var actions = server.sockets.onAction.first;

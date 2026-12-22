@@ -56,7 +56,7 @@ myService.create(data, {
 });
 ```
 
-**Several servers:** an app that runs on several nodes can pass `AngelWebSocket` a `synchronizationChannel`, of `WebSocketEvent`s, which gives each event to the other nodes, to send to their sockets. An event with a filter is not given to them, as the filter cannot go with it, and they would send it to all of their sockets: only the sockets of the node where the change was made are sent it.
+**Several servers:** an app that runs on several nodes can pass `AngelWebSocket` a `synchronizationChannel`, of `WebSocketEvent`s, which gives each event to the other nodes, to send to their sockets. An event with a filter is not given to them, as the filter cannot go with it, and they would send it to all of their sockets: only the sockets of the node where the change was made are sent it. For the other nodes to send it too, leave out the filter, or call `batchEvent` with an event that every socket may receive, without a filter: the other nodes are given that.
 
 **Signing in as it connects:** a socket is signed in with the JWT of its upgrade request, if `AngelAuth` is configured: of the `Authorization` header, as the `io` and `flutter` clients send `authToken`, or of the query, if `allowTokenInQuery`. A JWT that is refused, as one that has expired, leaves the socket signed out. With `angel3_framework` 10.5.0 or later, the socket's `request` stays open until the socket closes, when it is closed and its `shutdownHooks` run. Earlier versions close it once the socket is upgraded, after which it has no headers, cookies or IP address: use `socket.ip` for the client's address, which works with both. If you build a `WebSocketContext` yourself, in an override of `handleRequest`, read `req.ip` before the upgrade and pass it as `ip`.
 

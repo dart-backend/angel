@@ -6,7 +6,8 @@
 
 * **Breaking:** Annotations such as `@RequireRole('admin')` and `@Middleware([...])` now guard WebSocket actions, on a `WebSocketController`, a service, or their methods. They were ignored. A guard must return `true` for the action to run; otherwise the socket is sent the error
 * **Breaking:** Annotations run against the socket's upgrade request, not the action. Middleware that reads the body or the query, such as `validate(schema)`, refuses every action: move it to a service hook, which gets the action's data. See the README
-* **Breaking:** When a socket's JWT expires, the server closes it with `jwtExpiredCloseCode` (`4001`), and the client reconnects. Sockets used to stay signed in for as long as they were connected. To keep a socket open, sign in again before the JWT expires
+* **Breaking:** When a socket's JWT expires, the server closes it with `jwtExpiredCloseCode` (`4001`), and the client reconnects. Sockets used to stay signed in while connected. To keep a socket open, sign in again before the JWT expires; a renewal still being handled then is waited for
+* **Breaking:** Events with a filter are no longer passed to other nodes through `synchronizationChannel`, which sent them to all of their sockets, ignoring the filter. For other nodes, leave out the filter, or call `batchEvent` with an event that every socket may receive
 * **Breaking:** An expired JWT, or one issued to another IP address, is refused with a `401` instead of a `403`, as over HTTP
 * **Breaking:** The browser client signs in with an `authenticate` action after it connects, instead of putting the token in the URL, which servers and proxies log. Pass `tokenInUrl: true` for a server that checks the JWT during the upgrade, such as with `requireAuthentication`
 
@@ -35,7 +36,6 @@
 * **Logging:** A socket that closes while it signs in is no longer logged as a failed authentication
 * **Shutdown:** An app's sockets are closed, with code `1000`, when it shuts down. They were left open, and kept the process running
 * **Event filters:** A `ws:filter` on the service that `app.use` returns, one on the service inside it, and one in a call's `params` all apply: a socket is sent the event only if each allows it. The first was ignored, and so was a call's if the service had one
-* **Event filters:** Events with a filter are not passed to other nodes through `synchronizationChannel`, which sent them to all of their sockets
 * **Event errors:** A filter that throws, or an event that cannot be encoded, is logged, and the event is not sent. It no longer fails the service call, whose change was already made
 * **README:** It shows a filter that works, and explains who is sent events by default and what `allowedOrigins` protects against
 

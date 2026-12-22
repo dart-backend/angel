@@ -681,12 +681,29 @@ class AngelWebSocket {
     var expiresAt = _tokenOf(socket)?.expiresAt;
     if (expiresAt == null) return;
     socket._expiry = Timer(expiresAt.difference(DateTime.now()), () {
+      // Of a renewal under way, as one sent just before it expires: once
+      // it is handled, which sets the timer again if it succeeds.
+      var authenticating = socket._authenticating;
+      if (authenticating != null) {
+        authenticating.then((_) => _closeOnExpiry(socket));
+        return;
+      }
       if (_signInExpired(socket)) {
         _closeExpired(socket);
       } else {
         _closeOnExpiry(socket);
       }
     });
+  }
+
+  /// Whether [data] is an `authenticate` action.
+  static bool _isAuthenticate(Object? data) {
+    try {
+      var fromJson = json.decode(data.toString());
+      return fromJson is Map && fromJson['eventName'] == authenticateAction;
+    } on FormatException {
+      return false;
+    }
   }
 
   /// Closes [socket], whose JWT has expired, with [jwtExpiredCloseCode]:
@@ -746,8 +763,9 @@ class AngelWebSocket {
     try {
       // As over HTTP, where each request checks the JWT: closed before the
       // action reaches anyone, as the handlers of a [WebSocketController],
-      // if it comes before the timer of [_closeOnExpiry] fires.
-      if (_signInExpired(socket)) {
+      // if it comes before the timer of [_closeOnExpiry] fires. Not of an
+      // `authenticate`, which may renew it.
+      if (_signInExpired(socket) && !_isAuthenticate(data)) {
         _closeExpired(socket);
         return;
       }
@@ -788,6 +806,11 @@ class AngelWebSocket {
           if (identical(socket._authenticating, running)) {
             socket._authenticating = null;
           }
+        }
+        // Of a renewal of an expired JWT that was refused.
+        if (_signInExpired(socket)) {
+          _closeExpired(socket);
+          return;
         }
       }
 

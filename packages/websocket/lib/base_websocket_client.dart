@@ -170,25 +170,41 @@ abstract class BaseWebSocketClient extends BaseAngelClient {
   /// The actions sent before it is connected are sent once it is. Throws the
   /// error of the connection, or a [TimeoutException] after [timeout]. A
   /// call while another is connecting waits for that connection, up to its
-  /// own [timeout]; once one times out, that connection is given up on, and
-  /// closed if it opens, and the next call makes a new one.
+  /// own [timeout]. Once a call times out, that connection is given up on,
+  /// and closed if it opens; the calls still waiting make a new one.
   Future<WebSocketChannel?> connect({Duration? timeout}) async {
-    if (_closed) throw StateError('The client has been closed.');
-    // Not a second socket, whose events would come twice.
-    if (_socket != null) return _socket;
-    var attempt = _attempt ??= _startAttempt();
-    if (timeout == null) return attempt.future;
-    return attempt.future.timeout(
-      timeout,
-      onTimeout: () {
-        attempt.abandoned = true;
-        if (identical(_attempt, attempt)) _attempt = null;
-        throw TimeoutException(
-          'WebSocket connection exceeded timeout of ${timeout.inMilliseconds} ms',
-          timeout,
+    var stopwatch = Stopwatch()..start();
+    while (true) {
+      if (_closed) throw StateError('The client has been closed.');
+      // Not a second socket, whose events would come twice.
+      var current = _socket;
+      if (current != null) return current;
+      var attempt = _attempt ??= _startAttempt();
+      // Its socket, or [_gaveUp] once a call has timed out waiting for it.
+      var outcome = Future.any<Object?>([
+        attempt.future,
+        attempt.givenUp.then((_) => _gaveUp),
+      ]);
+      Object? result;
+      if (timeout == null) {
+        result = await outcome;
+      } else {
+        var left = timeout - stopwatch.elapsed;
+        result = await outcome.timeout(
+          left.isNegative ? Duration.zero : left,
+          onTimeout: () {
+            attempt.giveUp();
+            if (identical(_attempt, attempt)) _attempt = null;
+            throw TimeoutException(
+              'WebSocket connection exceeded timeout of '
+              '${timeout.inMilliseconds} ms',
+              timeout,
+            );
+          },
         );
-      },
-    );
+      }
+      if (!identical(result, _gaveUp)) return result as WebSocketChannel?;
+    }
   }
 
   /// The connection that [connect] is making, if any.
@@ -199,6 +215,8 @@ abstract class BaseWebSocketClient extends BaseAngelClient {
     attempt.future = _connect(attempt).whenComplete(() {
       if (identical(_attempt, attempt)) _attempt = null;
     });
+    // Of one given up on, which no call may wait for any more.
+    attempt.future.ignore();
     return attempt;
   }
 
@@ -206,7 +224,7 @@ abstract class BaseWebSocketClient extends BaseAngelClient {
     var logouts = _logouts;
     var socket = await getConnectedWebSocket();
 
-    if (attempt.abandoned) {
+    if (attempt.isGivenUp) {
       // Of a call that timed out: the next makes a new one.
       await socket.sink.close(status.normalClosure);
       throw TimeoutException('The WebSocket connection was given up on.');
@@ -692,11 +710,25 @@ class WebSocketExtraneousEventHandler {
   }
 }
 
+/// What [BaseWebSocketClient.connect] gives a call waiting for a
+/// connection that another call has given up on.
+final Object _gaveUp = Object();
+
 /// A connection that [BaseWebSocketClient.connect] is making.
 class _Attempt {
-  /// Whether a call waiting for it timed out, after which its socket is
-  /// closed once it opens.
-  bool abandoned = false;
+  final Completer<void> _givenUp = Completer<void>();
 
   late final Future<WebSocketChannel?> future;
+
+  /// Completes once a call waiting for it times out, after which its socket
+  /// is closed once it opens.
+  Future<void> get givenUp => _givenUp.future;
+
+  /// Whether a call has given up on it.
+  bool get isGivenUp => _givenUp.isCompleted;
+
+  /// Gives up on this connection.
+  void giveUp() {
+    if (!_givenUp.isCompleted) _givenUp.complete();
+  }
 }
