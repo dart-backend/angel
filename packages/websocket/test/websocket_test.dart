@@ -431,6 +431,27 @@ void main() {
         }
       });
 
+      test('logout connects again also with reconnectOnClose false', () async {
+        var connections = Connections(other.sockets);
+        var client = await other.client(reconnectOnClose: false);
+        try {
+          var authenticated = client.onAuthenticated.first;
+          client.authenticateViaJwt(jwt('foo'));
+          await authenticated.timeout(const Duration(seconds: 3));
+          await client.logout();
+          await connections.reach(2).timeout(const Duration(seconds: 3));
+          // Its actions are sent, and answered: signed out.
+          var refused = client.onError.first;
+          await client.service('api/secrets').index();
+          expect(
+            (await refused.timeout(const Duration(seconds: 3))).statusCode,
+            401,
+          );
+        } finally {
+          await client.close();
+        }
+      });
+
       test('logout signs the client out, of a new socket', () async {
         var connections = Connections(other.sockets);
         var client = await other.client(
@@ -1895,6 +1916,27 @@ void main() {
           expect(warnings, contains(contains('not sent to the socket')));
         } finally {
           await client.close();
+        }
+      });
+
+      test('an event while a socket is closing goes to the others, and the '
+          'call succeeds', () async {
+        // Of the socket, marked closed as soon as it starts to close, as
+        // WebSocketContext.close says: its sink throws until the client
+        // answers.
+        var a = await server.client();
+        var b = await server.client();
+        try {
+          var closing = server.sockets.clients.first;
+          var toB = next(b, 'api/todos::created');
+          var closed = closing.close(4000, 'Going.');
+          closing.send('custom', {'n': 1});
+          await todos.create({'text': 'x'});
+          expect(await toB, isNotNull);
+          await closed;
+        } finally {
+          await a.close();
+          await b.close();
         }
       });
 

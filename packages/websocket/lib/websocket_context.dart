@@ -87,6 +87,11 @@ class WebSocketContext {
   /// `4999`, as others are refused.
   Future close([int? closeCode, String? closeReason]) async {
     var sink = channel.sink;
+    // Closing the sink ends the channel's stream at once, without waiting
+    // for the client to answer: once the socket is handled, of
+    // AngelWebSocket.handleClient, its listener marks it closed then, before
+    // the `await` returns, so that nothing is sent to it meanwhile, whose
+    // sink would throw. [_markClosed] below is of a socket not handled.
     if (sink is WebSocketSink) {
       await sink.close(closeCode, closeReason);
     } else {

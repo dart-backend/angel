@@ -266,8 +266,10 @@ abstract class BaseWebSocketClient extends BaseAngelClient {
   String? get jwtOnConnect => authToken == _authTokenOfJwt ? _jwt : null;
 
   /// Forgets the JWT of the socket, and closes it, as the server cannot sign
-  /// it out: the client then connects again, signed out, unless
-  /// [reconnectOnClose] is `false`, without waiting for it. A connection
+  /// it out: the client then connects again, signed out, without waiting for
+  /// it, also if [reconnectOnClose] is `false`, as it closed the socket
+  /// itself. If that fails, it tries again every [reconnectInterval] if
+  /// [reconnectOnClose], or else at the next [connect]. A connection
   /// under way, as of a reconnection, whose upgrade request had the earlier
   /// [authToken], is closed once it opens, and made again.
   @override
@@ -284,10 +286,14 @@ abstract class BaseWebSocketClient extends BaseAngelClient {
     // or unreachable.
     _socket = null;
     unawaited(socket.sink.close(status.normalClosure).catchError((_) {}));
-    if (reconnectOnClose && !_closed) {
+    if (!_closed) {
       unawaited(
-        connect(timeout: _attemptTimeout)
-            .then<void>((_) {}, onError: (_) => _reconnect()),
+        connect(timeout: _attemptTimeout).then<void>(
+          (_) {},
+          onError: (_) {
+            if (reconnectOnClose) _reconnect();
+          },
+        ),
       );
     }
   }
