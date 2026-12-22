@@ -109,8 +109,12 @@ class WebSocketController extends Controller {
           });
 
       socket.onData.listen((data) async {
-        await connected;
-        return onData(data, socket);
+        try {
+          await connected;
+          await onData(data, socket);
+        } catch (e, st) {
+          ws.catchError(e, st, socket);
+        }
       });
 
       socket.onAction.listen((WebSocketAction action) async {
@@ -141,7 +145,15 @@ class WebSocketController extends Controller {
       });
     });
 
-    ws.onDisconnection.listen(onDisconnect);
+    // Logged, and not sent, as the socket has closed: uncaught, it would
+    // stop the server.
+    ws.onDisconnection.listen((socket) async {
+      try {
+        await onDisconnect(socket);
+      } catch (e, st) {
+        ws.catchError(e, st, socket);
+      }
+    });
   }
 
   /// The methods of [WebSocketController] that a subclass overrides, which

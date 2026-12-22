@@ -27,8 +27,6 @@ part 'websocket_controller.dart';
 
 typedef WebSocketResponseSerializer = String Function(dynamic data);
 
-final RegExp _straySlashes = RegExp(r'(^/+)|(/+$)');
-
 /// Broadcasts events from [HookedService]s, and handles incoming [WebSocketAction]s.
 class AngelWebSocket {
   final List<WebSocketContext> _clients = <WebSocketContext>[];
@@ -153,6 +151,9 @@ class AngelWebSocket {
         ?e.params['ws:filter'],
       ];
 
+      // Sent to every socket, as to the one that made the call, if any,
+      // whatever [batchEvent] does, as of a subclass that batches events.
+      if (filters.isEmpty) _Call.current?.sent = true;
       await batchEvent(
         event,
         filter: filters.isEmpty
@@ -217,6 +218,7 @@ class AngelWebSocket {
       }
       if (result == true && !client._closed) {
         client.channel.sink.add(encoded);
+        _Call.current?.sentTo(client);
       }
     }
 
@@ -733,14 +735,6 @@ class AngelWebSocket {
     _servicesAlreadyWired.add(localPath);
   }
 
-  /// Whether the service at [path] broadcasts its events, of [hookupService].
-  bool _broadcasts(String path) {
-    var key = path.replaceAll(_straySlashes, '');
-    return _servicesAlreadyWired.any(
-      (p) => p.replaceAll(_straySlashes, '') == key,
-    );
-  }
-
   /// Runs before firing [onConnection].
   Future handleConnect(WebSocketContext socket) async {}
 
@@ -816,9 +810,15 @@ class AngelWebSocket {
 
       var split = eventName.split('::');
       if (split.length >= 2 && actions.contains(split[1])) {
-        var event = await handleAction(action, socket);
-        // Sent to the socket, as no hook broadcasts it.
-        if (event is WebSocketEvent && !_broadcasts(split[0])) {
+        var call = _Call(socket);
+        var event = await runZoned(
+          () => handleAction(action, socket),
+          zoneValues: {_Call: call},
+        );
+        // Of a change, to the socket that made it, unless its broadcast
+        // did, as over HTTP: also of a service that does not broadcast, as
+        // with `doNotBroadcast`, or whose filter leaves the socket out.
+        if (event is WebSocketEvent && !call.sent) {
           socket.send(event.eventName!, event.data);
         }
       }
@@ -1071,4 +1071,24 @@ class _SignIn {
   Object user;
 
   _SignIn(this.token, this.user);
+}
+
+/// A call of a service by an action of [socket], of
+/// [AngelWebSocket.handleData], during which its broadcast is sent: whether
+/// it was sent to [socket], which is otherwise sent the result.
+class _Call {
+  final WebSocketContext socket;
+
+  /// Whether the result was sent to [socket].
+  bool sent = false;
+
+  _Call(this.socket);
+
+  /// That of the current zone, if any.
+  static _Call? get current => Zone.current[_Call] as _Call?;
+
+  /// Marks the result as sent to [client], if it is [socket].
+  void sentTo(WebSocketContext client) {
+    if (identical(client, socket)) sent = true;
+  }
 }

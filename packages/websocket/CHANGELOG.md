@@ -29,6 +29,9 @@
 * **Signing in:** A user that `serializer` cannot encode, such as one with a `DateTime`, is logged and sent as an empty map. The socket was signed in, but the client got a `500`
 * **Reconnecting:** A client that reconnects signs in again, with `authToken` if it has changed, before it sends the actions queued meanwhile, which used to run without a user. `logout` closes the socket, so the client reconnects signed out
 * **Connecting:** Calling `connect` while a connection is in progress waits for that connection, up to the call's own timeout. Each call used to open a socket, so events arrived twice
+* **Connection errors:** An error on a client's socket fires `onWebSocketChannelException`, which never fired, and the client reconnects. The error was uncaught, and the client kept the dead socket
+* **Results:** The socket that creates, modifies, updates or removes a record is sent the result, as over HTTP, also when the service does not broadcast it, with `doNotBroadcast`, or its filter leaves the socket out. It was sent nothing
+* **Controllers:** An error in a `WebSocketController`'s `onData` or `onDisconnect` is logged, and `onData`'s sent to the socket, as for `onAction`. It was uncaught, and could stop the server
 * **IP addresses:** With `AngelAuth.enforceIp`, the JWT is checked against the client's address. It was checked against `127.0.0.1`, which refused every client but local ones
 * **Roles:** The role checks and service hooks of `angel3_auth` find a socket's user when it is a `Map` or a subclass of `User`. They answered `401`
 * **Queries:** Connecting with a query string that cannot be decoded is a `400`

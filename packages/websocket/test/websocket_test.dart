@@ -14,6 +14,7 @@ import 'package:logging/logging.dart';
 import 'package:stream_channel/stream_channel.dart';
 import 'package:test/test.dart';
 import 'package:web_socket_channel/io.dart';
+import 'package:web_socket_channel/web_socket_channel.dart';
 
 import 'controller/common.dart';
 
@@ -1509,6 +1510,31 @@ void main() {
       },
     );
 
+    test('an error on its socket fires onWebSocketChannelException, and it '
+        'reconnects', () async {
+      var connections = Connections(server.sockets);
+      var client = _FlakyClient(
+        server.ws,
+        reconnectInterval: const Duration(milliseconds: 20),
+      );
+      try {
+        await client.connect(timeout: const Duration(seconds: 3));
+        var reported = client.onWebSocketChannelException.first;
+        client.channels.single.fail(WebSocketChannelException('Broken.'));
+        expect(
+          (await reported.timeout(const Duration(seconds: 3))).message,
+          'Broken.',
+        );
+        await connections.reach(2).timeout(const Duration(seconds: 3));
+        await Future.delayed(const Duration(milliseconds: 50));
+        expect(client.socket, same(client.channels.last));
+        expect(client.channels, hasLength(2));
+        expect(server.sockets.clients, hasLength(1));
+      } finally {
+        await client.close();
+      }
+    });
+
     test('sends the actions given before it connects', () async {
       var actions = server.sockets.onAction.first;
       var client = c.WebSockets(server.ws);
@@ -1749,6 +1775,53 @@ void main() {
         }
       });
 
+      test('the socket that makes a change is sent it once, also when it is '
+          'not broadcast', () async {
+        var caller = await server.client();
+        var other = await server.client();
+        try {
+          var callerSocket = server.sockets.clients.first;
+          Future<List<int>> received(
+            Map<String, dynamic> data,
+            void Function() setUp,
+          ) async {
+            setUp();
+            var toCaller = <Object?>[], toOther = <Object?>[];
+            var a = caller.on['api/todos::created'].listen(toCaller.add);
+            var b = other.on['api/todos::created'].listen(toOther.add);
+            await caller.service('api/todos').create(data);
+            await Future.delayed(const Duration(milliseconds: 300));
+            await a.cancel();
+            await b.cancel();
+            return [toCaller.length, toOther.length];
+          }
+
+          // Broadcast to all: the caller once.
+          expect(await received({'text': 'a'}, () {}), [1, 1]);
+          // A filter that leaves the caller out.
+          expect(
+            await received({'text': 'b'}, () {
+              todos.configuration['ws:filter'] = (
+                HookedServiceEvent e,
+                WebSocketContext s,
+              ) => !identical(s, callerSocket);
+            }),
+            [1, 1],
+          );
+          // Not broadcast.
+          expect(
+            await received({'text': 'c'}, () {
+              todos.configuration.remove('ws:filter');
+              todos.before([HookedServiceEvent.created], doNotBroadcast());
+            }),
+            [1, 0],
+          );
+        } finally {
+          await caller.close();
+          await other.close();
+        }
+      });
+
       test('filter of the service app.use returns applies', () async {
         var client = await server.client();
         try {
@@ -1832,6 +1905,27 @@ void main() {
       } finally {
         await client.close();
       }
+    });
+
+    test('an error of a controller\'s onData or onDisconnect is logged, and '
+        'not uncaught', () async {
+      server = await Server.start(
+        configure: (app, sockets) =>
+            app.configure(_ThrowingController(sockets).configureServer),
+      );
+      var severe = <String>[];
+      server.app.logger.onRecord
+          .where((r) => r.level >= Level.SEVERE)
+          .listen((r) => severe.add(r.error.toString()));
+      var client = await server.client(reconnectOnClose: false);
+      var error = client.onError.first;
+      client.sendAction(WebSocketAction(eventName: 'anything'));
+      expect((await error.timeout(const Duration(seconds: 3))).statusCode, 500);
+      var gone = server.sockets.onDisconnection.first;
+      await client.close();
+      await gone.timeout(const Duration(seconds: 3));
+      await Future.delayed(const Duration(milliseconds: 100));
+      expect(severe, [contains('Bad data.'), contains('Gone.')]);
     });
 
     test('closes the socket and its request if handleConnect throws', () async {
@@ -2115,6 +2209,65 @@ class _OwnSockets extends AngelWebSocket {
 }
 
 /// Sockets whose close is never answered, waited for at most 200 ms.
+/// A client whose sockets' streams can be made to fail.
+class _FlakyClient extends c.WebSockets {
+  _FlakyClient(super.baseUrl, {super.reconnectInterval});
+
+  final channels = <_FlakyChannel>[];
+
+  @override
+  Future<WebSocketChannel> getConnectedWebSocket() async {
+    var channel = _FlakyChannel(await super.getConnectedWebSocket());
+    channels.add(channel);
+    return channel;
+  }
+}
+
+/// A socket whose stream can be given an error, with [fail].
+class _FlakyChannel extends StreamChannelMixin<dynamic>
+    implements WebSocketChannel {
+  final WebSocketChannel _inner;
+  late final StreamController<dynamic> _stream = StreamController(
+    onListen: () => _inner.stream.listen(
+      _stream.add,
+      onError: _stream.addError,
+      onDone: _stream.close,
+    ),
+  );
+
+  _FlakyChannel(this._inner);
+
+  void fail(Object error) => _stream.addError(error);
+
+  @override
+  Stream get stream => _stream.stream;
+
+  @override
+  WebSocketSink get sink => _inner.sink;
+
+  @override
+  String? get protocol => _inner.protocol;
+
+  @override
+  int? get closeCode => _inner.closeCode;
+
+  @override
+  String? get closeReason => _inner.closeReason;
+
+  @override
+  Future<void> get ready => _inner.ready;
+}
+
+class _ThrowingController extends WebSocketController {
+  _ThrowingController(super.ws);
+
+  @override
+  void onData(data, WebSocketContext socket) => throw StateError('Bad data.');
+
+  @override
+  void onDisconnect(WebSocketContext socket) => throw StateError('Gone.');
+}
+
 class _FailsToConnect extends AngelWebSocket {
   _FailsToConnect(super.app);
 

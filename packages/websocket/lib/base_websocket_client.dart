@@ -355,14 +355,22 @@ abstract class BaseWebSocketClient extends BaseAngelClient {
   /// Starts listening for data.
   void listen() {
     var socket = _socket;
-    socket?.stream.listen(
+    if (socket == null) return;
+
+    // Forgets the socket, once it has closed, and connects again, unless
+    // the client has left it, as on logout.
+    void gone() {
+      if (!identical(_socket, socket)) return;
+      _socket = null;
+      if (reconnectOnClose == true && !_closed) _reconnect();
+    }
+
+    socket.stream.listen(
       (data) {
         if (_closed) return;
         _onData.add(data);
 
-        if (data is WebSocketChannelException) {
-          _onWebSocketChannelException.add(data);
-        } else if (data is String) {
+        if (data is String) {
           Object? jsons;
           try {
             jsons = json.decode(data);
@@ -437,12 +445,22 @@ abstract class BaseWebSocketClient extends BaseAngelClient {
           }
         }
       },
-      cancelOnError: true,
-      onDone: () {
-        if (!identical(_socket, socket)) return;
-        _socket = null;
-        if (reconnectOnClose == true && !_closed) _reconnect();
+      // An error ends the socket, as it cancels the subscription, without
+      // [onDone]: fired on [onWebSocketChannelException], and the socket
+      // is closed and left, as on its close.
+      onError: (Object e, StackTrace st) {
+        if (!_closed) {
+          _onWebSocketChannelException.add(
+            e is WebSocketChannelException
+                ? e
+                : WebSocketChannelException.from(e),
+          );
+        }
+        socket.sink.close().catchError((_) {});
+        gone();
       },
+      cancelOnError: true,
+      onDone: gone,
     );
   }
 
