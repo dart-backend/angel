@@ -397,14 +397,14 @@ abstract class BaseWebSocketClient extends BaseAngelClient {
               var error = AngelHttpException.fromMap(
                 data is Map ? data : const {},
               );
-              // The first error after the sign-in of a new socket, which is
-              // its answer, unless one came before it, as of the app's
-              // onConnect. A 401 is of a JWT that is no longer valid, as one
-              // that has expired, a 403 of a server that does not sign
-              // sockets in, and a 409 of a socket that the server signed in
-              // otherwise, as of its upgrade request: not sent again. Of
-              // another, as a 500 of a user that could not be found, it is
-              // kept.
+              // The first error after the sign-in of a new socket is taken
+              // as its answer, even one sent before it, as by the app's
+              // onConnect, as nothing tells them apart. A 401 is of a JWT
+              // that is no longer valid, as one that has expired, a 403 of a
+              // server that does not sign sockets in, and a 409 of a socket
+              // that the server signed in otherwise, as of its upgrade
+              // request: not sent again. Of another, as a 500 of a user that
+              // could not be found, it is kept.
               var jwt = _signingInWith;
               if (current && jwt != null) {
                 _signingInWith = null;

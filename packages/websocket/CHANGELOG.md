@@ -10,6 +10,7 @@
 * **Breaking:** Events with a filter are no longer passed to other nodes through `synchronizationChannel`, which sent them to all of their sockets, ignoring the filter. For other nodes, leave out the filter, or call `batchEvent` with an event that every socket may receive
 * **Breaking:** An expired JWT, or one issued to another IP address, is refused with a `401` instead of a `403`, as over HTTP
 * **Breaking:** The browser client signs in with an `authenticate` action after it connects, instead of putting the token in the URL, which servers and proxies log. Pass `tokenInUrl: true` for a server that checks the JWT during the upgrade, such as with `requireAuthentication`
+* **Breaking:** A server that does not sign sockets in, as with `allowAuth: false` or without `AngelAuth`, answers that sign-in with a `403`, which fires `onError` once per token. To stop the sign-in, override `jwtOnConnect` to return `null`
 
 ### New in 10.2.0
 
