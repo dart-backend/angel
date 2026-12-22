@@ -29,6 +29,11 @@ abstract class BaseWebSocketClient extends BaseAngelClient {
   /// Whether the client is trying to reconnect, of [_reconnect].
   bool _reconnecting = false;
 
+  /// How many times [logout] has been called, so that [connect] does not
+  /// keep a socket whose upgrade request began before one, with the
+  /// earlier [authToken], of which the server may have signed it in.
+  int _logouts = 0;
+
   /// The JWT the socket was signed in with, as the server sent it back: a
   /// socket connected again is signed in with it first, as the server's
   /// sign-in was of the old one. [logout] forgets it.
@@ -169,6 +174,7 @@ abstract class BaseWebSocketClient extends BaseAngelClient {
     // Not a second socket, whose events would come twice.
     if (_socket != null) return _socket;
 
+    var logouts = _logouts;
     var connecting = getConnectedWebSocket();
     WebSocketChannel socket;
     if (timeout == null) {
@@ -190,6 +196,11 @@ abstract class BaseWebSocketClient extends BaseAngelClient {
     if (_closed) {
       await socket.sink.close(status.normalClosure);
       throw StateError('The client has been closed.');
+    }
+    if (logouts != _logouts) {
+      // Again, signed out, unless another connection has been made since.
+      await socket.sink.close(status.normalClosure);
+      return connect(timeout: timeout);
     }
 
     _socket = socket;
@@ -220,9 +231,12 @@ abstract class BaseWebSocketClient extends BaseAngelClient {
 
   /// Forgets the JWT of the socket, and closes it, as the server cannot sign
   /// it out: the client then connects again, signed out, unless
-  /// [reconnectOnClose] is `false`.
+  /// [reconnectOnClose] is `false`. A connection under way, as of a
+  /// reconnection, whose upgrade request had the earlier [authToken], is
+  /// closed once it opens, and made again.
   @override
   Future<void> logout() async {
+    _logouts++;
     await super.logout();
     _jwt = null;
     _signingInWith = null;

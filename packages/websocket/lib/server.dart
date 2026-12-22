@@ -560,15 +560,27 @@ class AngelWebSocket {
   /// [allowedOrigins] is set, as a browser sends cookies to a socket that
   /// another site opens too. A cookie that does not count is ignored by
   /// `AngelAuth` too, with `AngelAuth.ignoreRequestJwt`, which would read it
-  /// later of the request, which stays open. Not if [allowAuth] is `false`, or if a handler
+  /// later of the request, which stays open. Not signed in if [allowAuth]
+  /// is `false`, though such a cookie is still ignored, or if a handler
   /// before this one has signed the request in already.
   Future<AuthToken?> _signInOfRequest(RequestContext req) async {
     var container = req.container;
-    if (!allowAuth || container == null || !container.has<AngelAuth>()) {
-      return null;
-    }
+    if (container == null || !container.has<AngelAuth>()) return null;
     var auth = container.make<AngelAuth>();
     if (container.has(auth.userType)) return null;
+    if (!allowAuth) {
+      // Read of the request by the checks and hooks of the socket's
+      // actions otherwise, as another site's socket is sent the cookie too:
+      // the JWT that AngelAuth would read, as it reads the cookie before
+      // the query.
+      if (allowedOrigins.isEmpty &&
+          auth.allowCookie &&
+          req.headers?.value('authorization') == null &&
+          req.cookies.any((c) => c.name == 'token')) {
+        auth.ignoreRequestJwt(req);
+      }
+      return null;
+    }
     var jwt = auth.getJwt(req);
     if (jwt == null) return null;
     var ofCookie =
@@ -857,9 +869,21 @@ class AngelWebSocket {
 
   /// Handles an incoming [WebSocketContext], whose origin and protocol
   /// [handleRequest] has checked.
+  ///
+  /// If [handleConnect] throws, the error is logged, and the socket is
+  /// closed and forgotten, without [onConnection] or [onDisconnection].
   Future<void> handleClient(WebSocketContext socket) async {
     _clients.add(socket);
-    await handleConnect(socket);
+    try {
+      await handleConnect(socket);
+    } catch (e, st) {
+      _log.severe('Failed to handle the connection of a WebSocket', e, st);
+      _clients.remove(socket);
+      socket._markClosed();
+      _closeRequest(socket.request);
+      await socket.channel.sink.close().catchError((_) {});
+      return;
+    }
 
     _onConnection.add(socket);
 
@@ -883,9 +907,14 @@ class AngelWebSocket {
     if (!_clients.remove(socket)) return;
     socket._markClosed();
     _onDisconnect.add(socket);
-    // Not closed by the framework, from 10.5.0, as its response is
-    // detached: closed with the socket, so that its shutdown hooks run.
-    Future.sync(socket.request.close).catchError((Object e, StackTrace st) {
+    _closeRequest(socket.request);
+  }
+
+  /// Closes [req], the request of a socket, so that its shutdown hooks run:
+  /// from `angel3_framework` 10.5.0 the framework does not, as its response
+  /// is detached.
+  void _closeRequest(RequestContext req) {
+    Future.sync(req.close).catchError((Object e, StackTrace st) {
       _log.warning('Failed to close the request of a WebSocket', e, st);
     });
   }
@@ -941,10 +970,17 @@ class AngelWebSocket {
       var token = await _signInOfRequest(req);
 
       res.detach();
-      var ws = await WebSocketTransformer.upgrade(
-        req.rawRequest!,
-        protocolSelector: protocol == null ? null : (_) => protocol,
-      );
+      WebSocket ws;
+      try {
+        ws = await WebSocketTransformer.upgrade(
+          req.rawRequest!,
+          protocolSelector: protocol == null ? null : (_) => protocol,
+        );
+      } catch (_) {
+        // Detached, so not closed by the framework, nor by a socket.
+        _closeRequest(req);
+        rethrow;
+      }
       var channel = IOWebSocketChannel(ws);
       var socket = WebSocketContext(
         channel,

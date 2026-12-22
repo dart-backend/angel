@@ -396,6 +396,44 @@ void main() {
         }
       });
 
+      test('logout while the client reconnects leaves the new socket signed '
+          'out', () async {
+        var slow = false;
+        var server = await Server.start(
+          create: (app) {
+            app.fallback((req, res) async {
+              if (slow) await Future.delayed(const Duration(milliseconds: 200));
+              return true;
+            });
+            return AngelWebSocket(app);
+          },
+          configure: (app, _) => app.configure(admin.configureServer),
+        );
+        var connections = Connections(server.sockets);
+        var client = c.WebSockets(
+          server.ws,
+          reconnectInterval: const Duration(milliseconds: 20),
+        )..authToken = jwt('foo');
+        await client.connect(timeout: const Duration(seconds: 5));
+        try {
+          slow = true;
+          await server.sockets.clients.single.close();
+          // Its upgrade request, with authToken, is waiting.
+          await Future.delayed(const Duration(milliseconds: 100));
+          expect(client.socket, isNull);
+          await client.logout();
+          // Made again, as slowly.
+          await Future.delayed(const Duration(milliseconds: 600));
+          var socket = server.sockets.clients.single;
+          expect(socket.request.container!.has<AuthToken>(), isFalse);
+          expect(client.socket, isNotNull);
+          expect(connections.count, 3);
+        } finally {
+          await client.close();
+          await server.close();
+        }
+      });
+
       test('a JWT the server refuses does not replace the last', () async {
         var connections = Connections(other.sockets);
         var client = await other.client(
@@ -643,6 +681,41 @@ void main() {
           await open.close();
           await restricted.close();
           await strict.close();
+        }
+      });
+
+      test('with allowAuth false, the token cookie is not read by the checks '
+          'of actions', () async {
+        var disabled = await Server.start(
+          allowAuth: false,
+          configure: (app, _) async {
+            await app.configure(admin.configureServer);
+            var secrets =
+                app.use('/api/secrets', MapService()) as HookedService;
+            secrets.beforeAll(restrictToRoles(['admin']));
+            await secrets.create({'text': 'hidden'});
+          },
+        );
+        // As another site's socket, which the browser sends the cookie.
+        var cookie = await WebSocket.connect(
+          disabled.ws,
+          headers: {
+            'cookie': 'token=${jwt('foo')}',
+            'origin': 'https://evil.example',
+          },
+        );
+        // The header, which another site cannot send, still counts.
+        var header = await WebSocket.connect(
+          disabled.ws,
+          headers: {'authorization': 'Bearer ${jwt('foo')}'},
+        );
+        try {
+          expect(await indexOver(cookie), 'error');
+          expect(await indexOver(header), 'api/secrets::indexed');
+        } finally {
+          await cookie.close();
+          await header.close();
+          await disabled.close();
         }
       });
 
@@ -1586,6 +1659,28 @@ void main() {
       }
     });
 
+    test('closes the socket and its request if handleConnect throws', () async {
+      var hooks = <String>[];
+      server = await Server.start(
+        create: (app) {
+          app.fallback((req, res) {
+            req.shutdownHooks.add(() => hooks.add('ran'));
+            return true;
+          });
+          return _FailsToConnect(app);
+        },
+      );
+      var events = <String>[];
+      server.sockets.onConnection.listen((_) => events.add('connected'));
+      server.sockets.onDisconnection.listen((_) => events.add('gone'));
+      var ws = await WebSocket.connect(server.ws);
+      await ws.drain<void>().timeout(const Duration(seconds: 3));
+      await Future.delayed(const Duration(milliseconds: 50));
+      expect(hooks, ['ran']);
+      expect(server.sockets.clients, isEmpty);
+      expect(events, isEmpty);
+    });
+
     test('forgets a socket that does not answer its close', () async {
       server = await Server.start(create: _Unanswered.new);
       var client = await server.client();
@@ -1845,6 +1940,14 @@ class _OwnSockets extends AngelWebSocket {
 }
 
 /// Sockets whose close is never answered, waited for at most 200 ms.
+class _FailsToConnect extends AngelWebSocket {
+  _FailsToConnect(super.app);
+
+  @override
+  Future handleConnect(WebSocketContext socket) async =>
+      throw StateError('No room.');
+}
+
 class _Unanswered extends AngelWebSocket {
   _Unanswered(super.app)
     : super(closeTimeout: const Duration(milliseconds: 200));

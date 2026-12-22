@@ -23,16 +23,17 @@
 ### Fixes in 10.2.0
 
 * **Signing in:** A socket is signed in with the JWT of its upgrade request, from the `Authorization` header, or from the query with `allowTokenInQuery`. It was never read. The `token` cookie counts only if `allowedOrigins` is set, as a browser sends it to sockets that other sites open too
+* **Signing in:** With `allowAuth: false`, a socket is not signed in, but such a cookie is still ignored, so that the checks and hooks of its actions, which read its upgrade request, do not let another site's socket act as the cookie's user
 * **Signing in:** Actions sent right after `authenticate` wait for it. They could run first, without a user
 * **Signing in:** A signed-in socket can sign in again as the same user, as with a refreshed JWT, which replaces its user and roles. Signing in as another user, or again on a socket that a handler signed in before its upgrade, is a `409`. Both were a `500`
 * **Signing in:** Signing in again on a socket whose user a handler registered without an `AuthToken`, as from a session, is a `409`, not a `500`
 * **Signing in:** Signing in on an app without `AngelAuth` is a `403`, not a `500`
-* **Reconnecting:** A client that reconnects signs in again before it sends the actions queued meanwhile, which used to run without a user. `logout` forgets the JWT and closes the socket, so that the client connects again signed out
+* **Reconnecting:** A client that reconnects signs in again before it sends the actions queued meanwhile, which used to run without a user. `logout` forgets the JWT and closes the socket, so that the client connects again signed out, as does a connection under way
 * **Reconnecting:** Once `authToken` changes, as when the app signs in over HTTP as another user, a client reconnects with it, not with the JWT of its last socket sign-in, which signed the socket in as the earlier user
 * **IP addresses:** With `AngelAuth.enforceIp`, the JWT is checked against the address of the client. It was checked against `127.0.0.1`, which refused every client but local ones
 * **Roles:** The role checks and service hooks of `angel3_auth` find the user of a socket when the user is a `Map` or a subclass of `User`, where they answered `401`
 * **Queries:** Connecting with a query string that cannot be decoded is a `400`
-* **Requests:** The request of a socket is closed once the socket closes, so that its `shutdownHooks` run
+* **Requests:** The request of a socket is closed once the socket closes, so that its `shutdownHooks` run, and if the upgrade or `handleConnect` fails. A `handleConnect` that throws is logged, and its socket closed
 * **Logging:** A socket that closes while it signs in is no longer logged as a failed authentication
 * **Shutdown:** The sockets of an app are closed, with code `1000`, when it shuts down. They were left open, and kept the process running
 * **Event filters:** A `ws:filter` set on the service that `app.use` returns, as in the README, now works, and applies along with one on the service inside it. It was ignored, and every socket was sent the events
