@@ -27,7 +27,7 @@
 * **Signing in:** A socket can sign in again as the same user, such as with a refreshed JWT, which updates its user and roles. Signing in as another user, or again on a socket that a handler signed in before the upgrade, is a `409`. Both were a `500`
 * **Signing in:** On an app without `AngelAuth`, signing in is a `403`, not a `500`
 * **Signing in:** A user that `serializer` cannot encode, such as one with a `DateTime`, is logged and sent as an empty map. The socket was signed in, but the client got a `500`
-* **Reconnecting:** A client that reconnects signs in again, with `authToken` if it has changed, before it sends the actions queued meanwhile, which used to run without a user. `logout` closes the socket, so the client reconnects signed out
+* **Reconnecting:** A client that reconnects signs in again, with `authToken` if it has changed, before it sends the actions queued meanwhile, which used to run without a user. `logout` closes the socket, so the client reconnects signed out, without waiting for it
 * **Connecting:** Calling `connect` while a connection is in progress waits for that connection, up to the call's own timeout. Each call used to open a socket, so events arrived twice
 * **Connection errors:** An error on a client's socket fires `onWebSocketChannelException`, which never fired, and the client reconnects. The error was uncaught, and the client kept the dead socket
 * **Results:** The socket that creates, modifies, updates or removes a record is sent the result, as over HTTP, also when the service does not broadcast it, with `doNotBroadcast`, or its filter leaves the socket out. It was sent nothing
@@ -39,7 +39,7 @@
 * **Logging:** A socket that closes while it signs in is no longer logged as a failed authentication
 * **Shutdown:** An app's sockets are closed, with code `1000`, when it shuts down. They were left open, and kept the process running
 * **Event filters:** A `ws:filter` on the service that `app.use` returns, one on the service inside it, and one in a call's `params` all apply: a socket is sent the event only if each allows it. The first was ignored, and so was a call's if the service had one
-* **Event errors:** A filter that throws, or an event that cannot be encoded, is logged, and the event is not sent. It no longer fails the service call, whose change was already made
+* **Event errors:** A filter that throws, or an event or result that cannot be encoded, is logged, and not sent. It no longer fails the service call, whose change was already made, nor sends its socket a `500`
 * **README:** It shows a filter that works, and explains who is sent events by default and what `allowedOrigins` protects against
 
 ## 10.1.0

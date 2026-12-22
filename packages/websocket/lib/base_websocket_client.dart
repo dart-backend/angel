@@ -267,9 +267,9 @@ abstract class BaseWebSocketClient extends BaseAngelClient {
 
   /// Forgets the JWT of the socket, and closes it, as the server cannot sign
   /// it out: the client then connects again, signed out, unless
-  /// [reconnectOnClose] is `false`. A connection under way, as of a
-  /// reconnection, whose upgrade request had the earlier [authToken], is
-  /// closed once it opens, and made again.
+  /// [reconnectOnClose] is `false`, without waiting for it. A connection
+  /// under way, as of a reconnection, whose upgrade request had the earlier
+  /// [authToken], is closed once it opens, and made again.
   @override
   Future<void> logout() async {
     _logouts++;
@@ -279,15 +279,16 @@ abstract class BaseWebSocketClient extends BaseAngelClient {
     _queue.removeWhere((a) => a.eventName == authenticateAction);
     var socket = _socket;
     if (socket == null) return;
-    // Not reconnected by [listen], after the interval: at once.
+    // Not reconnected by [listen], after the interval: at once. Neither the
+    // close nor the new connection is waited for, as the server may be slow
+    // or unreachable.
     _socket = null;
-    await socket.sink.close(status.normalClosure);
+    unawaited(socket.sink.close(status.normalClosure).catchError((_) {}));
     if (reconnectOnClose && !_closed) {
-      try {
-        await connect(timeout: _attemptTimeout);
-      } catch (_) {
-        unawaited(_reconnect());
-      }
+      unawaited(
+        connect(timeout: _attemptTimeout)
+            .then<void>((_) {}, onError: (_) => _reconnect()),
+      );
     }
   }
 

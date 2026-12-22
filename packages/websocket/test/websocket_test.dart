@@ -456,6 +456,36 @@ void main() {
         }
       });
 
+      test('logout does not wait for the new connection', () async {
+        var slow = false;
+        var server = await Server.start(
+          create: (app) {
+            app.fallback((req, res) async {
+              if (slow) await Future.delayed(const Duration(seconds: 2));
+              return true;
+            });
+            return AngelWebSocket(app);
+          },
+          configure: (app, _) => app.configure(admin.configureServer),
+        );
+        var connections = Connections(server.sockets);
+        var client = await server.client();
+        try {
+          slow = true;
+          var stopwatch = Stopwatch()..start();
+          await client.logout();
+          expect(
+            stopwatch.elapsed,
+            lessThan(const Duration(milliseconds: 500)),
+          );
+          // Connected again, once the server accepts it.
+          await connections.reach(2).timeout(const Duration(seconds: 5));
+        } finally {
+          await client.close();
+          await server.close();
+        }
+      });
+
       test('logout while the client reconnects leaves the new socket signed '
           'out', () async {
         var slow = false;
@@ -1819,6 +1849,52 @@ void main() {
         } finally {
           await caller.close();
           await other.close();
+        }
+      });
+
+      test('the result of a call not broadcast is sent to its socket, also '
+          'when a hook\'s call broadcasts', () async {
+        var logs = server.app.use('/api/logs', MapService()) as HookedService;
+        todos.before([HookedServiceEvent.created], doNotBroadcast());
+        todos.after([
+          HookedServiceEvent.created,
+        ], (e) => logs.create({'text': 'created'}));
+        var client = await server.client();
+        try {
+          var created = next(client, 'api/todos::created');
+          var logged = next(client, 'api/logs::created');
+          await client.service('api/todos').create({'text': 'x'});
+          expect((await created)?.data, containsPair('text', 'x'));
+          expect(await logged, isNotNull);
+        } finally {
+          await client.close();
+        }
+      });
+
+      test('a result that cannot be encoded is logged, and is no error of its '
+          'call', () async {
+        var warnings = <String>[];
+        server.app.logger.onRecord
+            .where((r) => r.level == Level.WARNING)
+            .listen((r) => warnings.add(r.message));
+        todos.configuration['ws:filter'] = (
+          HookedServiceEvent e,
+          WebSocketContext s,
+        ) => false;
+        todos.before([HookedServiceEvent.created], (e) {
+          e.data = <String, dynamic>{...e.data as Map, 'at': DateTime(2026)};
+        });
+        var client = await server.client();
+        try {
+          var errors = <int?>[];
+          client.onError.listen((e) => errors.add(e.statusCode));
+          await client.service('api/todos').create({'text': 'x'});
+          await Future.delayed(const Duration(milliseconds: 300));
+          expect(errors, isEmpty);
+          expect(await todos.index(), hasLength(1));
+          expect(warnings, contains(contains('not sent to the socket')));
+        } finally {
+          await client.close();
         }
       });
 

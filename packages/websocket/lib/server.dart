@@ -151,9 +151,14 @@ class AngelWebSocket {
         ?e.params['ws:filter'],
       ];
 
-      // Sent to every socket, as to the one that made the call, if any,
-      // whatever [batchEvent] does, as of a subclass that batches events.
-      if (filters.isEmpty) _Call.current?.sent = true;
+      // That of the call of a socket's action, if it is: then sent to every
+      // socket, as to that one, whatever [batchEvent] does, as of a
+      // subclass that batches events, if it has no filter.
+      var call = _Call.current;
+      if (call != null && call.isOf(e)) {
+        call.event = event;
+        if (filters.isEmpty) call.sent = true;
+      }
       await batchEvent(
         event,
         filter: filters.isEmpty
@@ -218,7 +223,7 @@ class AngelWebSocket {
       }
       if (result == true && !client._closed) {
         client.channel.sink.add(encoded);
-        _Call.current?.sentTo(client);
+        _Call.current?.sentTo(client, event);
       }
     }
 
@@ -296,6 +301,16 @@ class AngelWebSocket {
       if (method != null) {
         await _guard(_guardsOf(service, method), socket, action);
       }
+      // The event of this call, of which [serviceHook] tells [handleData]
+      // whether it was sent to the socket: not that of another call made by
+      // a hook.
+      _Call.current?.expect(service, switch (actionName) {
+        createAction => HookedServiceEvent.created,
+        modifyAction => HookedServiceEvent.modified,
+        updateAction => HookedServiceEvent.updated,
+        removeAction => HookedServiceEvent.removed,
+        _ => null,
+      });
 
       if (actionName == indexAction) {
         socket.send('${split[0]}::$indexedEvent', await service.index(params));
@@ -819,7 +834,18 @@ class AngelWebSocket {
         // did, as over HTTP: also of a service that does not broadcast, as
         // with `doNotBroadcast`, or whose filter leaves the socket out.
         if (event is WebSocketEvent && !call.sent) {
-          socket.send(event.eventName!, event.data);
+          // One that cannot be encoded is logged, as by [batchEvent]: the
+          // call has succeeded.
+          try {
+            socket.send(event.eventName!, event.data);
+          } catch (e, st) {
+            _log.warning(
+              'The result of "${event.eventName}" could not be serialized, '
+              'so it is not sent to the socket that made the call',
+              e,
+              st,
+            );
+          }
         }
       }
     } catch (e, st) {
@@ -1079,6 +1105,13 @@ class _SignIn {
 class _Call {
   final WebSocketContext socket;
 
+  /// The inner service called, and the name of its [HookedServiceEvent].
+  Service? _service;
+  String? _eventName;
+
+  /// The broadcast of the call, once [AngelWebSocket.serviceHook] makes it.
+  WebSocketEvent? event;
+
   /// Whether the result was sent to [socket].
   bool sent = false;
 
@@ -1087,8 +1120,22 @@ class _Call {
   /// That of the current zone, if any.
   static _Call? get current => Zone.current[_Call] as _Call?;
 
-  /// Marks the result as sent to [client], if it is [socket].
-  void sentTo(WebSocketContext client) {
-    if (identical(client, socket)) sent = true;
+  /// Makes this the call of [eventName] of [service].
+  void expect(Service service, String? eventName) {
+    _service = service is HookedService ? service.inner : service;
+    _eventName = eventName;
+  }
+
+  /// Whether [e] is the event of this call, not of another made by a hook:
+  /// of the same method of the same service.
+  bool isOf(HookedServiceEvent e) =>
+      _eventName != null &&
+      e.eventName == _eventName &&
+      identical(e.service, _service);
+
+  /// Marks the result as sent to [client], if it is [socket] and [sent] is
+  /// the event of this call.
+  void sentTo(WebSocketContext client, WebSocketEvent sent) {
+    if (identical(client, socket) && identical(sent, event)) this.sent = true;
   }
 }
