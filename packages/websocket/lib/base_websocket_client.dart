@@ -168,31 +168,49 @@ abstract class BaseWebSocketClient extends BaseAngelClient {
   /// Connects the WebSocket. [timeout] is optional.
   ///
   /// The actions sent before it is connected are sent once it is. Throws the
-  /// error of the connection, or a [TimeoutException] after [timeout].
+  /// error of the connection, or a [TimeoutException] after [timeout]. A
+  /// call while another is connecting waits for that connection, up to its
+  /// own [timeout]; once one times out, that connection is given up on, and
+  /// closed if it opens, and the next call makes a new one.
   Future<WebSocketChannel?> connect({Duration? timeout}) async {
     if (_closed) throw StateError('The client has been closed.');
     // Not a second socket, whose events would come twice.
     if (_socket != null) return _socket;
+    var attempt = _attempt ??= _startAttempt();
+    if (timeout == null) return attempt.future;
+    return attempt.future.timeout(
+      timeout,
+      onTimeout: () {
+        attempt.abandoned = true;
+        if (identical(_attempt, attempt)) _attempt = null;
+        throw TimeoutException(
+          'WebSocket connection exceeded timeout of ${timeout.inMilliseconds} ms',
+          timeout,
+        );
+      },
+    );
+  }
 
+  /// The connection that [connect] is making, if any.
+  _Attempt? _attempt;
+
+  _Attempt _startAttempt() {
+    var attempt = _Attempt();
+    attempt.future = _connect(attempt).whenComplete(() {
+      if (identical(_attempt, attempt)) _attempt = null;
+    });
+    return attempt;
+  }
+
+  Future<WebSocketChannel?> _connect(_Attempt attempt) async {
     var logouts = _logouts;
-    var connecting = getConnectedWebSocket();
-    WebSocketChannel socket;
-    if (timeout == null) {
-      socket = await connecting;
-    } else {
-      socket = await connecting.timeout(
-        timeout,
-        onTimeout: () {
-          // Closed if it connects after all.
-          connecting.then((s) => s.sink.close(), onError: (_) {});
-          throw TimeoutException(
-            'WebSocket connection exceeded timeout of ${timeout.inMilliseconds} ms',
-            timeout,
-          );
-        },
-      );
-    }
+    var socket = await getConnectedWebSocket();
 
+    if (attempt.abandoned) {
+      // Of a call that timed out: the next makes a new one.
+      await socket.sink.close(status.normalClosure);
+      throw TimeoutException('The WebSocket connection was given up on.');
+    }
     if (_closed) {
       await socket.sink.close(status.normalClosure);
       throw StateError('The client has been closed.');
@@ -200,7 +218,7 @@ abstract class BaseWebSocketClient extends BaseAngelClient {
     if (logouts != _logouts) {
       // Again, signed out, unless another connection has been made since.
       await socket.sink.close(status.normalClosure);
-      return connect(timeout: timeout);
+      return _connect(attempt);
     }
 
     _socket = socket;
@@ -672,4 +690,13 @@ class WebSocketExtraneousEventHandler {
       s.close();
     }
   }
+}
+
+/// A connection that [BaseWebSocketClient.connect] is making.
+class _Attempt {
+  /// Whether a call waiting for it timed out, after which its socket is
+  /// closed once it opens.
+  bool abandoned = false;
+
+  late final Future<WebSocketChannel?> future;
 }

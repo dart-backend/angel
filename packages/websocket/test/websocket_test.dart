@@ -944,6 +944,38 @@ void main() {
         }
       });
 
+      test('a user that cannot be encoded signs in, and is not sent', () async {
+        var dated = AngelAuth<Map<String, dynamic>?>(
+          jwtKey: 'key',
+          serializer: (u) async => u!['name'] as String,
+          deserializer: (id) async => {'name': id, 'at': DateTime(2026)},
+          enforceIp: false,
+        );
+        var server = await Server.start(
+          configure: (app, _) => app.configure(dated.configureServer),
+        );
+        var warnings = <String>[];
+        server.app.logger.onRecord
+            .where((r) => r.level == Level.WARNING)
+            .listen((r) => warnings.add(r.message));
+        var client = await server.client();
+        try {
+          var errors = errorsOf(client);
+          var authenticated = client.onAuthenticated.first;
+          client.authenticateViaJwt(
+            AuthToken(userId: 'foo').serialize(dated.hmac),
+          );
+          var result = await authenticated.timeout(const Duration(seconds: 3));
+          expect(result.token, isNotEmpty);
+          expect(result.data, isEmpty);
+          expect(errors, isEmpty);
+          expect(warnings, [contains('could not be serialized')]);
+        } finally {
+          await client.close();
+          await server.close();
+        }
+      });
+
       test('a JWT of another user is a 409, not a 500', () async {
         var client = await other.client();
         try {
@@ -1356,6 +1388,62 @@ void main() {
     setUp(() async => server = await Server.start());
     tearDown(() => server.close());
 
+    test('connects once when connect is called again meanwhile', () async {
+      var connections = Connections(server.sockets);
+      var client = c.WebSockets(server.ws);
+      try {
+        var sockets = await Future.wait([client.connect(), client.connect()]);
+        expect(identical(sockets[0], sockets[1]), isTrue);
+        await Future.delayed(const Duration(milliseconds: 100));
+        expect(connections.count, 1);
+        expect(server.sockets.clients, hasLength(1));
+      } finally {
+        await client.close();
+      }
+    });
+
+    test('a connect that times out while another is connecting gives up on '
+        'it, and the next connects anew', () async {
+      // The first upgrade request is held until released.
+      var release = Completer<void>();
+      var requests = 0;
+      var held = await Server.start(
+        create: (app) {
+          app.fallback((req, res) async {
+            if (++requests == 1) await release.future;
+            return true;
+          });
+          return AngelWebSocket(app);
+        },
+      );
+      var client = c.WebSockets(held.ws, reconnectOnClose: false);
+      try {
+        // Without a timeout, as an app may call it.
+        var first = client.connect();
+        var stopwatch = Stopwatch()..start();
+        await expectLater(
+          client.connect(timeout: const Duration(milliseconds: 100)),
+          throwsA(isA<TimeoutException>()),
+        );
+        expect(stopwatch.elapsed, lessThan(const Duration(seconds: 1)));
+
+        var socket = await client.connect(timeout: const Duration(seconds: 3));
+        expect(socket, isNotNull);
+        expect(requests, 2);
+
+        // The held one, once it opens, is closed, and its caller told.
+        release.complete();
+        await expectLater(first, throwsA(isA<TimeoutException>()));
+        await Future.delayed(const Duration(milliseconds: 100));
+        expect(held.sockets.clients, hasLength(1));
+        expect(client.socket, same(socket));
+      } finally {
+        if (!release.isCompleted) release.complete();
+        await client.close();
+        await held.close();
+      }
+    });
+
     test('sends the actions given before it connects', () async {
       var actions = server.sockets.onAction.first;
       var client = c.WebSockets(server.ws);
@@ -1454,6 +1542,28 @@ void main() {
         } finally {
           await client.close();
         }
+      });
+
+      test('broadcast as sockets close at shutdown does not fail', () async {
+        var link = StreamChannelController<WebSocketEvent>();
+        var server = await Server.start(
+          create: (app) =>
+              AngelWebSocket(app, synchronizationChannel: link.local),
+        );
+        var sent = <String?>[];
+        link.foreign.stream.listen((e) => sent.add(e.eventName));
+        // As a controller's onDisconnect that tells the others, at once and
+        // later.
+        server.sockets.onDisconnection.listen((_) async {
+          await server.sockets.batchEvent(WebSocketEvent(eventName: 'left'));
+          await Future.delayed(const Duration(milliseconds: 50));
+          await server.sockets.batchEvent(WebSocketEvent(eventName: 'late'));
+        });
+        var client = await server.client();
+        await server.close();
+        await Future.delayed(const Duration(milliseconds: 100));
+        expect(sent, ['left']);
+        await client.close();
       });
 
       test('with a filter is not given to the other nodes', () async {

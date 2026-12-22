@@ -88,6 +88,10 @@ class AngelWebSocket {
   /// the event to all of their sockets. Their clients miss it.
   final StreamChannel<WebSocketEvent>? synchronizationChannel;
 
+  /// Whether the app's shutdown has closed [synchronizationChannel], after
+  /// which events are not given to it, as its sink throws.
+  bool _synchronizationClosed = false;
+
   /// Fired on any [WebSocketAction], to those listening when it comes.
   Stream<WebSocketAction> get onAction => _onAction.stream;
 
@@ -216,7 +220,9 @@ class AngelWebSocket {
       }
     }
 
-    if (synchronizationChannel != null && notify != false) {
+    if (synchronizationChannel != null &&
+        notify != false &&
+        !_synchronizationClosed) {
       if (filter == null) {
         synchronizationChannel!.sink.add(event);
       } else {
@@ -429,6 +435,9 @@ class AngelWebSocket {
         var container = socket.request.container!;
         var current = await _userIdOf(socket, auth);
         if (socket._closed) return;
+        // Before the user is registered, so that one that cannot be encoded
+        // does not fail a sign-in that has been made.
+        var authenticated = _authenticatedEvent(auth, token, user);
         if (current != null) {
           if (current != token.userId) {
             throw AngelHttpException(
@@ -455,10 +464,7 @@ class AngelWebSocket {
           socket._token = token;
           _closeOnExpiry(socket);
           socket._onAuthenticated.add(null);
-          socket.send(authenticatedEvent, {
-            'token': token.serialize(auth.hmac),
-            'data': user,
-          });
+          socket._sendEncoded(authenticated);
           return;
         }
 
@@ -466,10 +472,7 @@ class AngelWebSocket {
         socket._token = token;
         _closeOnExpiry(socket);
         socket._onAuthenticated.add(null);
-        socket.send(authenticatedEvent, {
-          'token': token.serialize(auth.hmac),
-          'data': user,
-        });
+        socket._sendEncoded(authenticated);
       } catch (e, st) {
         _log.severe('Authentication failed');
         catchError(e, st, socket);
@@ -480,6 +483,33 @@ class AngelWebSocket {
           message: 'No JWT provided for authentication.',
         ),
       );
+    }
+  }
+
+  /// The `authenticated` event of a sign-in as [user] with [token],
+  /// encoded with [serializer]: with an empty map for the user if it
+  /// cannot encode it, as one with a `DateTime` with `json.encode`, which is
+  /// logged, as the client needs only the token.
+  String _authenticatedEvent(AngelAuth auth, AuthToken token, Object user) {
+    var jwt = token.serialize(auth.hmac);
+    String encode(Object? data) => (serializer ?? json.encode)(
+      WebSocketEvent(
+        eventName: authenticatedEvent,
+        data: {'token': jwt, 'data': data},
+      ).toJson(),
+    );
+    try {
+      return encode(user);
+    } catch (e, st) {
+      _log.warning(
+        'The user of a WebSocket that signed in could not be serialized, so '
+        'it is not sent with "$authenticatedEvent": set the serializer of '
+        'AngelWebSocket to one that encodes it',
+        e,
+        st,
+      );
+      // A map, which clients require.
+      return encode(const <String, dynamic>{});
     }
   }
 
@@ -835,10 +865,15 @@ class AngelWebSocket {
       );
     }
 
-    app.shutdownHooks.add((_) => synchronizationChannel?.sink.close());
-    // Not closed with the HTTP server, from which the sockets are detached:
-    // otherwise clients are not told, and keep the process running.
-    app.shutdownHooks.add((_) => closeClients());
+    // The sockets are not closed with the HTTP server, from which they are
+    // detached: otherwise clients are not told, and keep the process
+    // running. The channel after them, as the listeners of [onDisconnection]
+    // may broadcast; in one hook, as the hooks run all at once.
+    app.shutdownHooks.add((_) async {
+      await closeClients();
+      _synchronizationClosed = true;
+      await synchronizationChannel?.sink.close();
+    });
   }
 
   /// Closes the sockets of all clients, all at once, and waits for each to

@@ -118,6 +118,12 @@ class WebSocketContext {
     );
   }
 
+  /// Sends [event], encoded already, unless the socket has closed.
+  void _sendEncoded(String event) {
+    if (_closed) return;
+    channel.sink.add(event);
+  }
+
   /// Sends an error event.
   void sendError(AngelHttpException error) => send(errorEvent, error.toJson());
 }

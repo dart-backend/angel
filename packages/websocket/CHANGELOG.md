@@ -28,14 +28,16 @@
 * **Signing in:** A signed-in socket can sign in again as the same user, as with a refreshed JWT, which replaces its user and roles. Signing in as another user, or again on a socket that a handler signed in before its upgrade, is a `409`. Both were a `500`
 * **Signing in:** Signing in again on a socket whose user a handler registered without an `AuthToken`, as from a session, is a `409`, not a `500`
 * **Signing in:** Signing in on an app without `AngelAuth` is a `403`, not a `500`
+* **Signing in:** A user that `serializer` cannot encode, as one with a `DateTime`, is sent with `authenticated` as an empty map, and logged. The socket was signed in, but the client was sent a `500`
 * **Reconnecting:** A client that reconnects signs in again before it sends the actions queued meanwhile, which used to run without a user. `logout` forgets the JWT and closes the socket, so that the client connects again signed out, as does a connection under way
 * **Reconnecting:** Once `authToken` changes, as when the app signs in over HTTP as another user, a client reconnects with it, not with the JWT of its last socket sign-in, which signed the socket in as the earlier user
+* **Connecting:** A call to `connect` while another is connecting waits for it, up to its own timeout, after which that connection is given up on, and the next call makes a new one. Each opened a socket, and events came twice
 * **IP addresses:** With `AngelAuth.enforceIp`, the JWT is checked against the address of the client. It was checked against `127.0.0.1`, which refused every client but local ones
 * **Roles:** The role checks and service hooks of `angel3_auth` find the user of a socket when the user is a `Map` or a subclass of `User`, where they answered `401`
 * **Queries:** Connecting with a query string that cannot be decoded is a `400`
 * **Requests:** The request of a socket is closed once the socket closes, so that its `shutdownHooks` run, and if the upgrade or `handleConnect` fails. A `handleConnect` that throws is logged, and its socket closed
 * **Logging:** A socket that closes while it signs in is no longer logged as a failed authentication
-* **Shutdown:** The sockets of an app are closed, with code `1000`, when it shuts down. They were left open, and kept the process running
+* **Shutdown:** The sockets of an app are closed, with code `1000`, when it shuts down. They were left open, and kept the process running. `synchronizationChannel` is closed after them, and is not given the events of their `onDisconnection` listeners
 * **Event filters:** A `ws:filter` set on the service that `app.use` returns, as in the README, now works, and applies along with one on the service inside it. It was ignored, and every socket was sent the events
 * **Event filters:** A `ws:filter` in the `params` of a call applies also when the service has one: a socket is sent the event only if both allow it. The call's was ignored, so the event went to every socket the service's filter allowed
 * **Event filters:** Events with a filter are not passed to other nodes through `synchronizationChannel`, as those sent them to all of their sockets
