@@ -4,43 +4,38 @@
 
 ### Breaking changes in 10.2.0
 
-* **Breaking:** Annotations such as `@RequireRole('admin')`, and `@Middleware([...])`, guard the actions of a `WebSocketController`: one on the class all its actions, one on an `@ExposeWs` method that action. They were ignored. A refused action does not run, and its socket is sent the error
-* **Breaking:** The same annotations on a service, or on one of its methods, guard its actions, as `api/todos::create`, as they do its routes, also of a service of `Service.map` or a method it inherits. A guard, also one of `chain([...])`, `ioc` or `around`, must return `true` to let an action run
-* **Breaking:** Once its JWT expires, a socket is closed with `jwtExpiredCloseCode` (`4001`), and the client reconnects, signed out or with a new `authToken`. It stayed signed in for as long as it was connected. Sign in again before it expires to keep the socket
-* **Breaking:** An expired JWT, or one of another IP address, is refused with a `401`, not a `403`, as over HTTP
-* **Breaking:** The browser client signs in with an `authenticate` action once it connects, not with `?token=` in the URL, which servers and proxies log. For a server that checks the JWT as the socket is upgraded, as `requireAuthentication` before `handleRequest`, pass `tokenInUrl: true`
-* **Breaking:** Annotations run against the socket's upgrade request, not the action. Middleware that reads the body or the query, as `validate(schema)`, refuses the actions of a service it is on: move it to a hook, which is given the action's data. See the README
+* **Breaking:** Annotations such as `@RequireRole('admin')` and `@Middleware([...])` now guard WebSocket actions, on a `WebSocketController`, a service, or their methods. They were ignored. A guard must return `true` for the action to run; otherwise the socket is sent the error
+* **Breaking:** Annotations run against the socket's upgrade request, not the action. Middleware that reads the body or the query, such as `validate(schema)`, refuses every action: move it to a service hook, which gets the action's data. See the README
+* **Breaking:** When a socket's JWT expires, the server closes it with `jwtExpiredCloseCode` (`4001`), and the client reconnects. Sockets used to stay signed in for as long as they were connected. To keep a socket open, sign in again before the JWT expires
+* **Breaking:** An expired JWT, or one issued to another IP address, is refused with a `401` instead of a `403`, as over HTTP
+* **Breaking:** The browser client signs in with an `authenticate` action after it connects, instead of putting the token in the URL, which servers and proxies log. Pass `tokenInUrl: true` for a server that checks the JWT during the upgrade, such as with `requireAuthentication`
 
 ### New in 10.2.0
 
-* **Signing in on connect:** `jwtOnConnect` gives the JWT that a client sends in an `authenticate` action once it connects, as the browser client does with `authToken`. A token refused with a `401`, `403` or `409` is not sent again
-* **Guards of actions:** The guards of each action run in a scope of the socket's container, which has the `WebSocketAction`: what they register in it is of that action only, so they can for each. What the handler registers stays for the socket's later actions
-* **Client address:** `WebSocketContext.ip` is the address of the client, which `AngelAuth.enforceIp` checks the JWT against
-* **Closing sockets:** `closeClients` closes the sockets of an app, and `closeTimeout`, 5 seconds by default, limits the wait for each client. `WebSocketContext.close` takes a code and a reason
-* **Reconnect timeout:** `reconnectTimeout`, 5 seconds by default, is the least time an attempt to reconnect waits for its socket, or `reconnectInterval` if longer. With a short interval, a client gave up on each socket of a server slower to accept it, and kept reconnecting
+* **Signing in on connect:** `jwtOnConnect` sets the JWT that a client sends in an `authenticate` action when it connects; the browser client sends `authToken`. A JWT the server refuses with a `401`, `403` or `409` is not sent again
+* **Guards of actions:** Guards run in a scope of the socket's container that holds the `WebSocketAction`, so what they register applies to that action only. What handlers register stays for the socket's later actions
+* **Client address:** `WebSocketContext.ip` is the client's address, which `AngelAuth.enforceIp` checks the JWT against
+* **Closing sockets:** `closeClients` closes all sockets, waiting up to `closeTimeout` (5 seconds by default) for each client. `WebSocketContext.close` takes a code and a reason
+* **Reconnect timeout:** `reconnectTimeout` (5 seconds by default) is the least time a reconnect attempt waits for its socket. Attempts used to time out after `reconnectInterval`, so with a short interval a client could fail to reconnect to a slow server
 * **Dependencies:** Requires `angel3_auth` 10.3.0, `angel3_container` 10.2.0 and `angel3_framework` 10.5.0
 
 ### Fixes in 10.2.0
 
-* **Signing in:** A socket is signed in with the JWT of its upgrade request, from the `Authorization` header, or from the query with `allowTokenInQuery`. It was never read. The `token` cookie counts only if `allowedOrigins` is set, as a browser sends it to sockets that other sites open too
-* **Signing in:** With `allowAuth: false`, a socket is not signed in, but such a cookie is still ignored, so that the checks and hooks of its actions, which read its upgrade request, do not let another site's socket act as the cookie's user
+* **Signing in:** A socket is signed in with the JWT of its upgrade request, from the `Authorization` header or, with `allowTokenInQuery`, the query. It was never read. The `token` cookie counts only if `allowedOrigins` is set, as browsers also send it to sockets that other sites open
 * **Signing in:** Actions sent right after `authenticate` wait for it. They could run first, without a user
-* **Signing in:** A signed-in socket can sign in again as the same user, as with a refreshed JWT, which replaces its user and roles. Signing in as another user, or again on a socket that a handler signed in before its upgrade, is a `409`. Both were a `500`
-* **Signing in:** Signing in again on a socket whose user a handler registered without an `AuthToken`, as from a session, is a `409`, not a `500`
-* **Signing in:** Signing in on an app without `AngelAuth` is a `403`, not a `500`
-* **Signing in:** A user that `serializer` cannot encode, as one with a `DateTime`, is sent with `authenticated` as an empty map, and logged. The socket was signed in, but the client was sent a `500`
-* **Reconnecting:** A client that reconnects signs in again before it sends the actions queued meanwhile, which used to run without a user. `logout` forgets the JWT and closes the socket, so that the client connects again signed out, as does a connection under way
-* **Reconnecting:** Once `authToken` changes, as when the app signs in over HTTP as another user, a client reconnects with it, not with the JWT of its last socket sign-in, which signed the socket in as the earlier user
-* **Connecting:** A call to `connect` while another is connecting waits for it, up to its own timeout, after which that connection is given up on, and the next call makes a new one. Each opened a socket, and events came twice
-* **IP addresses:** With `AngelAuth.enforceIp`, the JWT is checked against the address of the client. It was checked against `127.0.0.1`, which refused every client but local ones
-* **Roles:** The role checks and service hooks of `angel3_auth` find the user of a socket when the user is a `Map` or a subclass of `User`, where they answered `401`
+* **Signing in:** A socket can sign in again as the same user, such as with a refreshed JWT, which updates its user and roles. Signing in as another user, or again on a socket that a handler signed in before the upgrade, is a `409`. Both were a `500`
+* **Signing in:** On an app without `AngelAuth`, signing in is a `403`, not a `500`
+* **Signing in:** A user that `serializer` cannot encode, such as one with a `DateTime`, is logged and sent as an empty map. The socket was signed in, but the client got a `500`
+* **Reconnecting:** A client that reconnects signs in again, with `authToken` if it has changed, before it sends the actions queued meanwhile, which used to run without a user. `logout` closes the socket, so the client reconnects signed out
+* **Connecting:** Calling `connect` while a connection is in progress waits for that connection, up to the call's own timeout. Each call used to open a socket, so events arrived twice
+* **IP addresses:** With `AngelAuth.enforceIp`, the JWT is checked against the client's address. It was checked against `127.0.0.1`, which refused every client but local ones
+* **Roles:** The role checks and service hooks of `angel3_auth` find a socket's user when it is a `Map` or a subclass of `User`. They answered `401`
 * **Queries:** Connecting with a query string that cannot be decoded is a `400`
-* **Requests:** The request of a socket is closed once the socket closes, so that its `shutdownHooks` run, and if the upgrade or `handleConnect` fails. A `handleConnect` that throws is logged, and its socket closed
+* **Requests:** A socket's request is closed when the socket closes, or when the upgrade or `handleConnect` fails, so that its `shutdownHooks` run. A `handleConnect` that throws is logged, and its socket closed
 * **Logging:** A socket that closes while it signs in is no longer logged as a failed authentication
-* **Shutdown:** The sockets of an app are closed, with code `1000`, when it shuts down. They were left open, and kept the process running. `synchronizationChannel` is closed after them, and is not given the events of their `onDisconnection` listeners
-* **Event filters:** A `ws:filter` set on the service that `app.use` returns, as in the README, now works, and applies along with one on the service inside it. It was ignored, and every socket was sent the events
-* **Event filters:** A `ws:filter` in the `params` of a call applies also when the service has one: a socket is sent the event only if both allow it. The call's was ignored, so the event went to every socket the service's filter allowed
-* **Event filters:** Events with a filter are not passed to other nodes through `synchronizationChannel`, as those sent them to all of their sockets
+* **Shutdown:** An app's sockets are closed, with code `1000`, when it shuts down. They were left open, and kept the process running
+* **Event filters:** A `ws:filter` on the service that `app.use` returns, one on the service inside it, and one in a call's `params` all apply: a socket is sent the event only if each allows it. The first was ignored, and so was a call's if the service had one
+* **Event filters:** Events with a filter are not passed to other nodes through `synchronizationChannel`, which sent them to all of their sockets
 * **Event errors:** A filter that throws, or an event that cannot be encoded, is logged, and the event is not sent. It no longer fails the service call, whose change was already made
 * **README:** It shows a filter that works, and explains who is sent events by default and what `allowedOrigins` protects against
 
