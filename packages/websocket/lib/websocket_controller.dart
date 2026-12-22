@@ -147,12 +147,15 @@ class WebSocketController extends Controller {
 
     // Logged, and not sent, as the socket has closed: uncaught, it would
     // stop the server.
-    ws.onDisconnection.listen((socket) async {
-      try {
-        await onDisconnect(socket);
-      } catch (e, st) {
-        ws.catchError(e, st, socket);
-      }
+    // Before its request is closed, which waits for it.
+    ws.onDisconnection.listen((socket) {
+      socket._disconnecting.add(() async {
+        try {
+          await onDisconnect(socket);
+        } catch (e, st) {
+          ws.catchError(e, st, socket);
+        }
+      }());
     });
   }
 

@@ -2046,6 +2046,27 @@ void main() {
       expect(severe, [contains('Bad data.'), contains('Gone.')]);
     });
 
+    test('the request of a socket is closed after onDisconnect, and the '
+        'listeners of onDisconnection', () async {
+      var order = <String>[];
+      server = await Server.start(
+        create: (app) {
+          app.fallback((req, res) {
+            req.shutdownHooks.add(() => order.add('shutdown hook'));
+            return true;
+          });
+          return AngelWebSocket(app);
+        },
+        configure: (app, sockets) =>
+            app.configure(_SlowDisconnect(sockets, order).configureServer),
+      );
+      server.sockets.onDisconnection.listen((_) => order.add('listener'));
+      var client = await server.client(reconnectOnClose: false);
+      await client.close();
+      await Future.delayed(const Duration(milliseconds: 400));
+      expect(order, ['listener', 'onDisconnect', 'shutdown hook']);
+    });
+
     test('closes the socket and its request if handleConnect throws', () async {
       var hooks = <String>[];
       server = await Server.start(
@@ -2374,6 +2395,19 @@ class _FlakyChannel extends StreamChannelMixin<dynamic>
 
   @override
   Future<void> get ready => _inner.ready;
+}
+
+/// A controller whose onDisconnect waits, as on a database.
+class _SlowDisconnect extends WebSocketController {
+  final List<String> order;
+
+  _SlowDisconnect(super.ws, this.order);
+
+  @override
+  Future<void> onDisconnect(WebSocketContext socket) async {
+    await Future.delayed(const Duration(milliseconds: 100));
+    order.add('onDisconnect');
+  }
 }
 
 class _ThrowingController extends WebSocketController {

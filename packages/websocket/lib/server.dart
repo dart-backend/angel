@@ -991,7 +991,13 @@ class AngelWebSocket {
     if (!_clients.remove(socket)) return;
     socket._markClosed();
     _onDisconnect.add(socket);
-    _closeRequest(socket.request);
+    // After the listeners of [onDisconnection], which are given it later,
+    // so that they find the request open: as far as their first `await`,
+    // and those of `WebSocketController.onDisconnect` until they finish.
+    Timer.run(() async {
+      await Future.wait(socket._disconnecting);
+      _closeRequest(socket.request);
+    });
   }
 
   /// Closes [req], the request of a socket, so that its shutdown hooks run:
