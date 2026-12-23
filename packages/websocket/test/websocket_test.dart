@@ -1892,6 +1892,34 @@ void main() {
         }
       });
 
+      test('the result of a call is sent to its socket, also when a later '
+          'hook\'s call of the same method is', () async {
+        var client = await server.client();
+        try {
+          var callerSocket = server.sockets.clients.first;
+          // The call's event leaves its socket out; that of the hook's not.
+          todos.configuration['ws:filter'] =
+              (HookedServiceEvent e, WebSocketContext s) =>
+                  (e.result as Map)['nested'] == true ||
+                  !identical(s, callerSocket);
+          todos.after([HookedServiceEvent.created], (e) async {
+            if ((e.result as Map)['nested'] != true) {
+              await todos.create({'text': 'nested', 'nested': true});
+            }
+          });
+          var received = <Object?>[];
+          var sub = client.on['api/todos::created'].listen(
+            (e) => received.add((e.data as Map)['text']),
+          );
+          await client.service('api/todos').create({'text': 'x'});
+          await Future.delayed(const Duration(milliseconds: 300));
+          await sub.cancel();
+          expect(received, unorderedEquals(['nested', 'x']));
+        } finally {
+          await client.close();
+        }
+      });
+
       test('a result that cannot be encoded is logged, and is no error of its '
           'call', () async {
         var warnings = <String>[];
@@ -2122,6 +2150,34 @@ void main() {
       } finally {
         await client.close();
       }
+    });
+
+    test('shutdown during a handleConnect closes the socket and waits for its '
+        'request, without onConnection', () async {
+      var hooks = <String>[];
+      var connecting = Completer<void>();
+      server = await Server.start(
+        create: (app) {
+          app.fallback((req, res) {
+            req.shutdownHooks.add(() => hooks.add('ran'));
+            return true;
+          });
+          return _SlowConnect(app, connecting);
+        },
+      );
+      var events = <String>[];
+      server.sockets.onConnection.listen((_) => events.add('connected'));
+      server.sockets.onDisconnection.listen((_) => events.add('gone'));
+      var ws = await WebSocket.connect(server.ws);
+      await connecting.future.timeout(const Duration(seconds: 3));
+      await server.close();
+      expect(hooks, ['ran']);
+      expect(server.sockets.clients, isEmpty);
+      await ws.drain<void>().timeout(const Duration(seconds: 3));
+      expect(ws.closeCode, 1000);
+      await Future.delayed(const Duration(milliseconds: 300));
+      expect(events, isEmpty);
+      expect(hooks, ['ran']);
     });
 
     test('closes the socket and its request if handleConnect throws', () async {
@@ -2503,6 +2559,17 @@ class _FailsToConnect extends AngelWebSocket {
   @override
   Future handleConnect(WebSocketContext socket) async =>
       throw StateError('No room.');
+}
+
+class _SlowConnect extends AngelWebSocket {
+  final Completer<void> connecting;
+  _SlowConnect(super.app, this.connecting);
+
+  @override
+  Future handleConnect(WebSocketContext socket) async {
+    connecting.complete();
+    await Future.delayed(const Duration(milliseconds: 200));
+  }
 }
 
 class _Unanswered extends AngelWebSocket {

@@ -55,6 +55,11 @@ class WebSocketContext {
   /// [AngelWebSocket.closeClients], which waits for it.
   Future<void>? _requestClosed;
 
+  /// The [AngelWebSocket.handleConnect] of the socket while it runs, before
+  /// the socket is handled: nothing listens to it yet, so
+  /// [AngelWebSocket.closeClients] closes it and its request itself.
+  Future<void>? _connecting;
+
   /// The JWT the socket last signed in with, by an `authenticate` action,
   /// or of its upgrade request.
   AuthToken? _token;

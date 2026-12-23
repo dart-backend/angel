@@ -31,14 +31,14 @@
 * **Reconnecting:** A client that reconnects signs in again, with `authToken` if it has changed, before it sends the actions queued meanwhile, which used to run without a user. `logout` closes the socket, so the client reconnects signed out, without waiting, also with `reconnectOnClose: false`
 * **Connecting:** Calling `connect` while a connection is in progress waits for that connection, up to the call's own timeout. Each call used to open a socket, so events arrived twice
 * **Connection errors:** An error on a client's socket fires `onWebSocketChannelException`, which never fired, and the client reconnects. The error was uncaught, and the client kept the dead socket
-* **Results:** The socket that creates, modifies, updates or removes a record is sent the result, as over HTTP, also when the service does not broadcast it, with `doNotBroadcast`, or its filter leaves the socket out. It was sent nothing
+* **Results:** The socket that creates, modifies, updates or removes a record is sent the result, as over HTTP, also when the service does not broadcast it, with `doNotBroadcast`, or its filter leaves it out, or a later hook's call of the same method is sent to it. It was sent nothing
 * **Controllers:** An error in a `WebSocketController`'s `onData` or `onDisconnect` is logged, and `onData`'s sent to the socket, as for `onAction`. It was uncaught, and could stop the server
 * **IP addresses:** With `AngelAuth.enforceIp`, the JWT is checked against the client's address. It was checked against `127.0.0.1`, which refused every client but local ones
 * **Roles:** The role checks and service hooks of `angel3_auth` find a socket's user when it is a `Map` or a subclass of `User`. They answered `401`
 * **Queries:** Connecting with a query string that cannot be decoded is a `400`
 * **Requests:** A socket's request is closed when the socket closes, after `onDisconnect` (for `closeTimeout` at most), or when the upgrade or `handleConnect` fails, so that its `shutdownHooks` run. A `handleConnect` that throws is logged, and its socket closed
 * **Logging:** A socket that closes while it signs in is no longer logged as a failed authentication
-* **Shutdown:** An app's sockets are closed, with code `1000`, when it shuts down. They were left open, and kept the process running. The shutdown waits for their requests to close, after `onDisconnect`
+* **Shutdown:** An app's sockets are closed, with code `1000`, when it shuts down. They were left open, and kept the process running. The shutdown waits for their requests to close, after `onDisconnect`, also of sockets still in `handleConnect`, which get no `onConnection`
 * **Event filters:** A `ws:filter` on the service that `app.use` returns, one on the service inside it, and one in a call's `params` all apply: a socket is sent the event only if each allows it. The first was ignored, and so was a call's if the service had one
 * **Event errors:** A filter that throws, or an event or result that cannot be encoded, is logged, and not sent. It no longer fails the service call, whose change was already made, nor sends its socket a `500`
 * **README:** It shows a filter that works, and explains who is sent events by default and what `allowedOrigins` protects against

@@ -750,7 +750,9 @@ class AngelWebSocket {
     _servicesAlreadyWired.add(localPath);
   }
 
-  /// Runs before firing [onConnection].
+  /// Runs before firing [onConnection]. If the app shuts down meanwhile,
+  /// the socket is closed, and [onConnection] is not fired; the request is
+  /// closed once this finishes, or after [closeTimeout].
   Future handleConnect(WebSocketContext socket) async {}
 
   /// Handles incoming data from a WebSocket.
@@ -927,14 +929,17 @@ class AngelWebSocket {
 
   /// Closes the sockets of all clients, all at once, and waits for each to
   /// answer for at most [closeTimeout], then for its request to close, after
-  /// `WebSocketController.onDisconnect`, for at most [closeTimeout] more.
-  /// Runs as the app shuts down.
+  /// `WebSocketController.onDisconnect`, for at most [closeTimeout] more:
+  /// of a socket still in [handleConnect], after it. Runs as the app shuts
+  /// down.
   ///
   /// With `1000`, and a reason that says so: an app may not send `1001 Going
   /// Away`, which `package:web_socket` refuses.
   Future<void> closeClients() async {
     await Future.wait(
       List.of(_clients).map((client) async {
+        var connecting = client._connecting;
+        if (connecting != null) return _closeConnecting(client, connecting);
         try {
           await client
               .close(status.normalClosure, 'The server is shutting down.')
@@ -957,23 +962,57 @@ class AngelWebSocket {
     );
   }
 
+  /// Closes [socket], whose [handleConnect] is still running, as the app
+  /// shuts down: forgets it, so that [handleClient] stops once
+  /// [handleConnect] returns, without [onConnection] or [onDisconnection],
+  /// then closes its request, once [handleConnect] has finished, or after
+  /// [closeTimeout].
+  Future<void> _closeConnecting(
+    WebSocketContext socket,
+    Future<void> connecting,
+  ) async {
+    _clients.remove(socket);
+    try {
+      await socket
+          .close(status.normalClosure, 'The server is shutting down.')
+          .timeout(closeTimeout);
+    } catch (e, st) {
+      // Also of a timeout: nothing reads the socket's stream.
+      socket._markClosed();
+      _log.warning('Failed to close a WebSocket', e, st);
+    }
+    try {
+      await connecting.timeout(closeTimeout);
+    } catch (_) {
+      // Logged by [handleClient], or left to finish.
+    }
+    await _closeRequest(socket.request);
+  }
+
   /// Handles an incoming [WebSocketContext], whose origin and protocol
   /// [handleRequest] has checked.
   ///
   /// If [handleConnect] throws, the error is logged, and the socket is
-  /// closed and forgotten, without [onConnection] or [onDisconnection].
+  /// closed and forgotten, without [onConnection] or [onDisconnection], as
+  /// is a socket that [closeClients] closes meanwhile.
   Future<void> handleClient(WebSocketContext socket) async {
     _clients.add(socket);
+    var connecting = Future.sync(() => handleConnect(socket));
+    socket._connecting = connecting;
     try {
-      await handleConnect(socket);
+      await connecting;
     } catch (e, st) {
       _log.severe('Failed to handle the connection of a WebSocket', e, st);
-      _clients.remove(socket);
+      // Unless closed by [closeClients], which closes its request.
+      if (!_clients.remove(socket)) return;
       socket._markClosed();
       _closeRequest(socket.request);
       await socket.channel.sink.close().catchError((_) {});
       return;
     }
+    socket._connecting = null;
+    // Closed by [closeClients] meanwhile, which closes its request.
+    if (!_clients.contains(socket)) return;
 
     _onConnection.add(socket);
 
@@ -1149,8 +1188,12 @@ class _Call {
   }
 
   /// Whether [e] is the event of this call, not of another made by a hook:
-  /// of the same method of the same service.
+  /// of the same method of the same service, the first such event. That of
+  /// a hook's call of the same method of the same service is taken for the
+  /// call's if it comes first, as of a hook that runs before
+  /// [AngelWebSocket.serviceHook].
   bool isOf(HookedServiceEvent e) =>
+      event == null &&
       _eventName != null &&
       e.eventName == _eventName &&
       identical(e.service, _service);
