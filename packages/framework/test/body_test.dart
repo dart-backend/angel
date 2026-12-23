@@ -122,6 +122,35 @@ void main() {
     expect(req.hasParsedBody, isFalse);
   });
 
+  test('a body that does not parse fails as a 400, which is a '
+      'FormatException too', () async {
+    var req = await rawRequest('application/json', '{bad');
+    var matcher = throwsA(
+      isA<AngelHttpException>()
+          .having((e) => e.statusCode, 'statusCode', 400)
+          .having((e) => e, 'error', isFormatException),
+    );
+    await expectLater(req.parseBody(), matcher);
+    await expectLater(req.parseBody(), matcher);
+  });
+
+  test('a query that cannot be decoded fails as a 400, which is a '
+      'FormatException too', () async {
+    var rq = MockHttpRequest('GET', Uri.parse('/?x=%C3'));
+    await rq.close();
+    var req = await http.createRequestContext(rq, rq.response);
+    expect(
+      () => req.queryParameters,
+      throwsA(
+        isA<FormatException>().having(
+          (e) => (e as AngelHttpException).statusCode,
+          'statusCode',
+          400,
+        ),
+      ),
+    );
+  });
+
   test('uploads with a text Content-Type are files', () async {
     var req = await rawRequest(
       'multipart/form-data; boundary=XYZ',
@@ -259,6 +288,16 @@ void main() {
       '--XYZ\r\n'
           'Content-Disposition: form-data; name="a"\r\n\r\n'
           'value',
+    ),
+    ('a part header of no colon', '--XYZ\r\nfoo\r\n\r\nvalue\r\n--XYZ--\r\n'),
+    ('a part header cut off', '--XYZ\r\nfoo\r\n'),
+    ('a malformed boundary', '--XYZfoo\r\n'),
+    (
+      'a malformed header of a later part',
+      '--XYZ\r\n'
+          'Content-Disposition: form-data; name="a"\r\n\r\n'
+          'value\r\n'
+          '--XYZ\r\nfoo\r\n\r\nvalue\r\n--XYZ--\r\n',
     ),
   ]) {
     test('a multipart body with $name is a 400', () async {

@@ -10,7 +10,7 @@
 
 ### Breaking changes in 10.0.0
 
-* **Breaking:** A view or included template that resolves outside the views directory (`../secret.html`, an absolute path, a symbolic link out of it), or has none of the extensions in `ext`, is not found, instead of being read. A view that is not found throws a 404 `AngelHttpException` instead of `TemplateNotFound`, also with a custom `createLoader`
+* **Breaking:** A view outside the views directory (`../secret.html`, an absolute path, or a symbolic link out of it), or without an extension in `ext`, is not found, instead of being read. A view that is not found is a 404 `AngelHttpException`, not a `TemplateNotFound`
 * **Breaking:** With `followLinks: false`, a symbolic link within the views directory is not followed; it was only used when listing templates
 * **Breaking:** In production, templates are kept parsed, so changes to them are not seen until the app restarts
 * **Breaking:** Requires `angel3_framework` 10

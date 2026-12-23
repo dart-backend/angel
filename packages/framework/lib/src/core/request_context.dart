@@ -29,6 +29,9 @@ import 'routable.dart';
 import 'server.dart' show Angel;
 import 'quality_list.dart';
 import '../util.dart';
+import 'annotation_handlers.dart';
+import 'around.dart' show runHandlers;
+import 'bad_request.dart';
 
 part 'injection.dart';
 
@@ -165,6 +168,10 @@ abstract class RequestContext<RawRequest> {
 
   /// Returns a *mutable* [Map] of the fields parsed from the request [body].
   ///
+  /// Of a JSON object, it is the same map as [bodyAsObject], which a service
+  /// reads: a change that a middleware makes to it, as to remove a field that
+  /// a client may not set, applies to both.
+  ///
   /// Note that [parseBody] must be called first.
   Map<String, dynamic> get bodyAsMap {
     if (!_bodyReadable) {
@@ -222,6 +229,9 @@ abstract class RequestContext<RawRequest> {
 
   /// Returns the parsed request body, whatever it may be (typically a [Map] or [List]).
   ///
+  /// It is `null` for a body that is not JSON, unless it was set: the fields
+  /// of a form are in [bodyAsMap] alone.
+  ///
   /// Note that [parseBody] must be called first.
   Object? get bodyAsObject {
     if (!_bodyReadable) {
@@ -259,8 +269,14 @@ abstract class RequestContext<RawRequest> {
   }
 
   /// Returns a *mutable* map of the fields contained in the query.
-  Map<String, dynamic> get queryParameters => _queryParameters ??=
-      Map<String, dynamic>.from(uri?.queryParameters ?? {});
+  ///
+  /// Throws a 400 [AngelHttpException], which is a [FormatException] too, if
+  /// the query cannot be decoded, as of a bad percent-encoding.
+  Map<String, dynamic> get queryParameters =>
+      _queryParameters ??= readClientInput<Map<String, dynamic>>(
+        'query string',
+        () => Map<String, dynamic>.from(uri?.queryParameters ?? {}),
+      );
 
   /// Returns the file extension of the requested path, if any.
   ///
@@ -344,12 +360,22 @@ abstract class RequestContext<RawRequest> {
   bool get acceptsAll => _acceptsAllCache ??= accepts('*/*');
 
   /// Shorthand for deserializing [bodyAsMap], using some transformer function [f].
+  ///
+  /// A [FormatException] that [f] fails with, as a serializer's of a missing
+  /// field, is of the client's body: it becomes a 400 [AngelHttpException],
+  /// which is a [FormatException] too.
   Future<T> deserializeBody<T>(
     FutureOr<T> Function(Map?) f, {
     Encoding encoding = utf8,
   }) async {
     await parseBody(encoding: encoding);
-    return await f(bodyAsMap);
+    try {
+      return await f(bodyAsMap);
+    } on AngelHttpException {
+      rethrow;
+    } on FormatException catch (e, st) {
+      Error.throwWithStackTrace(badRequestOf('request body', e, st), st);
+    }
   }
 
   /// Shorthand for decoding [bodyAsMap], using some [codec].
@@ -359,7 +385,8 @@ abstract class RequestContext<RawRequest> {
   /// Manually parses the request body, if it has not already been parsed.
   ///
   /// Throws a 413 [AngelHttpException] if the body is larger than
-  /// [maxBodySize].
+  /// [maxBodySize], and a 400 one, which is a [FormatException] too, if it
+  /// does not parse, as JSON that is not, or text that is not of [encoding].
   Future<void> parseBody({Encoding encoding = utf8}) {
     if (_hasParsedBody) return Future.value();
     // The body can only be read once, so calls made while it is being parsed
@@ -376,6 +403,9 @@ abstract class RequestContext<RawRequest> {
         _bodyFieldsAll = const {};
         _bodyList = [];
         _uploadedFiles = [];
+        if (e is FormatException && e is! AngelHttpException) {
+          Error.throwWithStackTrace(badRequestOf('request body', e, st), st);
+        }
         Error.throwWithStackTrace(e, st);
       },
     );
@@ -403,7 +433,11 @@ abstract class RequestContext<RawRequest> {
           .then(json.decode));
 
       if (parsed is Map) {
-        _bodyFields = Map<String, dynamic>.from(parsed);
+        // The same map as [bodyAsObject], not a copy: a service reads that
+        // one, so a middleware that filters [bodyAsMap] filters both.
+        _bodyFields = parsed is Map<String, dynamic>
+            ? parsed
+            : (_bodyObject = Map<String, dynamic>.from(parsed));
       } else if (parsed is List) {
         _bodyList = parsed;
       }
@@ -438,7 +472,7 @@ abstract class RequestContext<RawRequest> {
       // stream of parts while the part being read never ends.
       var values = <(String, Future<String>)>[];
       try {
-        await for (var mime in transformer.bind(contentBody)) {
+        await for (var mime in transformer.bind(_CatchingStream(contentBody))) {
           // A part with a filename is a file, even with a text Content-Type
           // (e.g. text/csv), so keep its bytes rather than decoding them.
           bool isFile;
@@ -478,7 +512,8 @@ abstract class RequestContext<RawRequest> {
           }
         }
       } on MimeMultipartException catch (e) {
-        // e.g. a body cut off before its closing boundary
+        // e.g. a body cut off before its closing boundary, or of a part with
+        // a malformed header
         throw AngelHttpException.badRequest(
           message: 'Invalid multipart body: ${e.message}',
         );
@@ -631,9 +666,53 @@ class UploadedFile {
   }
 
   /// Reads the contents of the file as [String], using the given [encoding].
-  Future<String> readAsString({Encoding encoding = utf8}) {
-    return encoding.decoder.bind(data).join();
+  ///
+  /// Fails with a [BadRequestFormatException], a `400`, if the file is not of
+  /// that encoding.
+  Future<String> readAsString({Encoding encoding = utf8}) async {
+    try {
+      return await encoding.decoder.bind(data).join();
+    } on AngelHttpException {
+      rethrow;
+    } on FormatException catch (e, st) {
+      Error.throwWithStackTrace(badRequestOf('uploaded file', e, st), st);
+    }
   }
+}
+
+/// [_source], whose listener is given what its own `onData` throws as an error
+/// of the stream: the [MimeMultipartTransformer] parses in it, and what it
+/// throws of a malformed body would else be uncaught, and its stream of parts
+/// never end.
+class _CatchingStream extends Stream<List<int>> {
+  final Stream<List<int>> _source;
+
+  _CatchingStream(this._source);
+
+  @override
+  StreamSubscription<List<int>> listen(
+    void Function(List<int> event)? onData, {
+    Function? onError,
+    void Function()? onDone,
+    bool? cancelOnError,
+  }) => _source.listen(
+    onData == null || onError == null
+        ? onData
+        : (data) {
+            try {
+              onData(data);
+            } catch (e, st) {
+              if (onError is void Function(Object, StackTrace)) {
+                onError(e, st);
+              } else {
+                (onError as void Function(Object))(e);
+              }
+            }
+          },
+    onError: onError,
+    onDone: onDone,
+    cancelOnError: cancelOnError,
+  );
 }
 
 /// A multipart part presented as `application/octet-stream`, so

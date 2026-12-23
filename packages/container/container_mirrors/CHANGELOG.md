@@ -1,5 +1,11 @@
 # Change Log
 
+## 10.1.1
+
+### Fixes in 10.1.1
+
+* **Mixins:** The annotations of a mixin are those of its application, which is among the `supertypes` of a class that uses it. `angel3_framework` therefore applies a `HandlerAnnotation` on a mixin, such as `@RequireRole`, to the routes of a controller that uses it, where it was ignored and the routes were served without it
+
 ## 10.1.0
 
 ### Changes in 10.1.0

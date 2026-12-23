@@ -11,13 +11,11 @@ void main() {
     'title*': isString,
     'year*': [
       isNum,
-      (year) {
-        return year <= DateTime.now().year;
-      },
+      // A function of your own must return a `bool`, not `dynamic`.
+      (dynamic year) => year is num && year <= DateTime.now().year,
     ],
   });
 
-  // ignore: unused_local_variable
   var author = Validator(
     {
       'bio*': bio,
@@ -25,4 +23,15 @@ void main() {
     },
     defaultValues: {'books': []},
   );
+
+  var result = author.check({
+    'bio': {'age': 42, 'birthYear': 1984},
+    'books': [
+      {'title': 'A Book', 'year': 2020},
+    ],
+  });
+  print(result.data);
+
+  // The errors of data that is not valid.
+  print(author.check({'bio': {}}).errors);
 }

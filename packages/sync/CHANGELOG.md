@@ -14,7 +14,7 @@
 
 ### Fixes in 10.0.0
 
-* **Closing:** Closing the channel's `sink`, as `AngelWebSocket` does on shutdown, closes the channel, which unsubscribes and closes the `pub_sub` client, where they were left open, and completes once they are closed. `close` waits for the server at most the new `closeTimeout` (default 5 s), so a server that is gone does not stop it, and may be called more than once
+* **Closing:** Closing the channel's `sink`, as `AngelWebSocket` does on shutdown, closes the channel and its `pub_sub` client, which were left open. `close` waits for the server at most the new `closeTimeout` (default 5 s), and may be called more than once
 * **After closing:** Events are no longer published, and events and errors that come late are dropped, where they failed with a `StateError`
 * **Errors:** An event without a name is an error of the stream, and the end of the subscription is told on the stream, which then ends
 * **Dependencies:** `angel3_framework` is a dev dependency, as only the tests and example use it

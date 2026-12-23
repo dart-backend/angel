@@ -4,11 +4,14 @@ import 'dart:async';
 
 import 'package:angel3_container/angel3_container.dart';
 import 'package:angel3_route/angel3_route.dart';
+import 'package:logging/logging.dart';
 import 'package:meta/meta.dart';
 import 'package:recase/recase.dart';
 
 import '../core/core.dart';
 import '../util.dart';
+import 'annotation_handlers.dart';
+import 'around.dart' show oncePerRequest;
 
 /// Supports grouping routes with shared functionality.
 class Controller {
@@ -79,10 +82,6 @@ class Controller {
       throw Exception('All controllers must carry an @Expose() declaration.');
     }
 
-    var routable = Routable();
-    _mountPoint = router.mount(exposeDecl.path, routable);
-    await configureRoutes(routable);
-
     String name;
     // A reflector without information about this class (e.g. a
     // StaticReflector) is treated like disabled reflection: only the routes
@@ -90,7 +89,37 @@ class Controller {
     var classMirror = canReflect(reflector)
         ? tryReflect(() => reflector.reflectClass(runtimeType))
         : null;
+    var classHandlers = classMirror == null
+        ? const <RequestHandler>[]
+        : handlersOfAnnotations(classAnnotations(reflector, classMirror));
+
+    var routable = Routable();
+    _mountPoint = router.mount(exposeDecl.path, routable);
+    // Of the reflector, for the annotations of the handlers added to it.
+    var configured = Routable(reflector);
+    await configureRoutes(configured);
+
+    // Of every route of the controller, of its methods and of
+    // configureRoutes alike, in this order, each once per request, though
+    // a request matches several, as a wildcard middleware and a route. Of
+    // the middleware as configureRoutes left it, which may add to it.
+    var shared = [
+      for (var handler in [
+        ...exposeDecl.middleware,
+        ...classHandlers,
+        ...middleware,
+      ])
+        oncePerRequest(handler),
+    ];
+
+    // The routes of configureRoutes come before those of its methods.
+    // Mounted though it has none, so that those added later, as of an app
+    // mounted on it, are served too.
+    routable.chain(shared).mount('/', configured);
     var logger = _app?.logger ?? (router is Angel ? router.logger : null);
+    if (logger != null && shared.isNotEmpty) {
+      _warnOfWildcards(configured, exposeDecl.path, logger);
+    }
     if (logger != null) {
       warnIfUndescribed(
         reflector,
@@ -103,14 +132,10 @@ class Controller {
         ? null
         : tryReflect(() => reflector.reflectInstance(this));
     if (classMirror != null && instanceMirror != null) {
-      // Pre-reflect methods
-      final handlers = <RequestHandler>[
-        ...exposeDecl.middleware,
-        ..._annotationHandlers(classMirror.annotations),
-        ...middleware,
-      ];
+      // Farthest first, whose overridden methods' annotations apply.
+      var supers = superclassesOf(reflector, classMirror);
       classMirror.declarations.forEach(
-        _routeBuilder(reflector, instanceMirror, routable, handlers),
+        _routeBuilder(reflector, instanceMirror, routable, shared, supers),
       );
       name = classMirror.name;
     } else {
@@ -121,19 +146,73 @@ class Controller {
     return exposeDecl.as?.isNotEmpty == true ? exposeDecl.as! : name;
   }
 
-  /// The handlers of the [HandlerAnnotation]s among [annotations], in their
-  /// order.
-  static List<RequestHandler> _annotationHandlers(
-    Iterable<ReflectedInstance> annotations,
-  ) => [
-    for (var annotation in annotations)
-      if (annotation.reflectee case HandlerAnnotation a) a.handler,
-  ];
+  /// Warns that the middleware of this controller runs for every request
+  /// that a wildcard route of [configured] matches, under [path], though
+  /// another route of the app, as one added after the controller, serves
+  /// it: a controller at `/` guards so every request of the app.
+  void _warnOfWildcards(Routable configured, String path, Logger logger) {
+    var wildcards = {
+      for (var route in flatten<RequestHandler>(configured).routes)
+        if (route.path.contains('*')) '"${route.path}"',
+    };
+    if (wildcards.isEmpty) return;
+    logger.warning(
+      'The middleware of $runtimeType runs for every request under "$path" '
+      'that its configureRoutes routes ${wildcards.join(', ')} match, though '
+      'another route of the app serves it. Add a middleware meant for other '
+      'routes too to the app, as with app.all or app.fallback, or this '
+      "controller's own to Controller.middleware.",
+    );
+  }
+
+  /// The [HandlerAnnotation.handler]s of the class of [controller], and the
+  /// handlers of its [Middleware] annotations, in the order its routes run
+  /// them, or with [method], which [reflector] found,
+  /// those of that method, with those of the methods it overrides. None
+  /// without reflection.
+  ///
+  /// For a subclass that serves methods other than as routes (see
+  /// [routesMethod]), as those of another protocol: it runs those of the
+  /// class, then of the method, before it calls the method, which they else
+  /// do not guard. Each call reads the handlers anew.
+  static List<RequestHandler> annotationHandlers(
+    Controller controller,
+    Reflector reflector, {
+    ReflectedDeclaration? method,
+  }) {
+    var clazz = canReflect(reflector)
+        ? tryReflect(() => reflector.reflectClass(controller.runtimeType))
+        : null;
+    if (clazz == null) return const [];
+    if (method == null) {
+      return handlersOfAnnotations(classAnnotations(reflector, clazz));
+    }
+    return handlersOfAnnotations(
+      methodAnnotations(
+        method.name,
+        method.function!,
+        superclassesOf(reflector, clazz),
+      ),
+    );
+  }
+
+  /// The methods of [Controller] that a subclass may override, which are
+  /// never routes: a request could otherwise call [configureRoutes] with the
+  /// app, and so add its routes to it.
+  static const _ownMethods = {
+    'configureServer',
+    'applyRoutes',
+    'routesMethod',
+    'configureRoutes',
+    'findExpose',
+  };
 
   /// Whether the public method [declaration], found through the reflector,
   /// is a route of this controller. All are, but those annotated
-  /// `@noExpose`; a subclass may keep others off its routes, such as those of
-  /// another protocol.
+  /// `@noExpose`, or that override one that is, without an `@Expose` of
+  /// their own, and the overrides of the methods of [Controller] itself, as
+  /// [configureRoutes]; a subclass may keep others off its routes, such as
+  /// those of another protocol.
   @protected
   bool routesMethod(ReflectedDeclaration declaration) => true;
 
@@ -142,6 +221,7 @@ class Controller {
     ReflectedInstance? instanceMirror,
     Routable routable,
     Iterable<RequestHandler> handlers,
+    List<ReflectedClass> supers,
   ) {
     return (ReflectedDeclaration decl) {
       var methodName = decl.name;
@@ -157,7 +237,7 @@ class Controller {
       }
 
       // Those the controller keeps off its routes.
-      if (!routesMethod(decl)) return;
+      if (_ownMethods.contains(methodName) || !routesMethod(decl)) return;
 
       // Ignore built-in methods.
       if (methodName != 'toString' &&
@@ -165,6 +245,7 @@ class Controller {
           methodName != 'call' &&
           methodName != 'equals' &&
           methodName != '==') {
+        var annotations = methodAnnotations(methodName, decl.function!, supers);
         var exposeDecl =
             decl.function!.annotations
                     .map((m) => m.reflectee)
@@ -172,8 +253,8 @@ class Controller {
                 as Expose?;
 
         if (exposeDecl == null) {
-          // If this has a @noExpose, return null.
-          if (decl.function!.annotations.any((m) => m.reflectee is NoExpose)) {
+          // Not a route, if it, or a method it overrides, has a @noExpose.
+          if (annotations.any((m) => m.reflectee is NoExpose)) {
             return;
           } else {
             // Otherwise, create an @Expose.
@@ -186,7 +267,7 @@ class Controller {
         var middleware = <RequestHandler>[
           ...handlers,
           ...exposeDecl.middleware,
-          ..._annotationHandlers(decl.function!.annotations),
+          ...handlersOfAnnotations(annotations),
         ];
         var name = exposeDecl.as?.isNotEmpty == true
             ? exposeDecl.as
@@ -288,6 +369,26 @@ class Controller {
 
   /// Used to add additional routes or middlewares to the router from within
   /// a [Controller].
+  ///
+  /// Its routes, and those added to [routable] later, run what the
+  /// controller's methods do first: the middleware of the class's `@Expose`,
+  /// the handlers of the class's [HandlerAnnotation]s and [Middleware]
+  /// annotations, then [middleware],
+  /// each once per request, though the request matches several routes, as
+  /// of a wildcard middleware that this adds and a method's route.
+  /// Middleware it adds to [middleware] is among them, of every route of
+  /// the controller; later changes to [middleware] are not.
+  ///
+  /// They run before a middleware that this adds to [routable] too: one that
+  /// they need, as one that loads the user a guard checks, goes first in
+  /// [middleware], or in that of the class's `@Expose`.
+  ///
+  /// A wildcard route that this adds, as `routable.all('*', ...)`, runs them
+  /// for every request under the controller's path that it matches, though
+  /// another route of the app serves it: of a controller at `/`, every
+  /// request, as the app's routes run in the order they were added. A
+  /// warning is logged of one. Add a middleware meant for other routes too
+  /// to the app, as with `app.all` or `app.fallback`.
   ///
   /// ```dart
   /// @override

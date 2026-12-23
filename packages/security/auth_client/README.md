@@ -34,7 +34,7 @@ In your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  angel3_auth_client: ^10.0.0
+  angel3_auth_client: ^10.1.0
 ```
 
 It depends on [`jose_plus`](https://pub.dev/packages/jose_plus), and through it on `pointycastle`, `crypto_keys_plus` and `x509_plus`, which check the signatures of ID tokens from [OpenID Connect](#openid-connect) providers. They are pure Dart, and an app that doesn't use OpenID Connect compiles none of their code. Pub still resolves them, though, so a version conflict over `pointycastle` or `asn1lib` with another of your packages comes from them.

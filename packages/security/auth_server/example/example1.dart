@@ -34,13 +34,8 @@ Future<void> main() async {
       ..post('/token', oauth2.tokenEndpoint);
   });
 
-  //app.logger.level = Level.ALL;
-  app.logger = Logger("oauth2")
-    ..onRecord.listen((rec) {
-      print(rec);
-      if (rec.error != null) print(rec.error);
-      if (rec.stackTrace != null) print(rec.stackTrace);
-    });
+  // Printed by the listener of the root logger, above.
+  app.logger = Logger('oauth2');
 
   app.errorHandler = (e, req, res) async {
     // Of the status of the error, such as 400, or 401 of `invalid_client`

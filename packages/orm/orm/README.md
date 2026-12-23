@@ -18,7 +18,7 @@ In your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  angel3_orm: ^10.1.0
+  angel3_orm: ^10.4.0
 ```
 
 ## Usage

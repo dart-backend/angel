@@ -14,7 +14,7 @@
 
 ### New in 10.0.0
 
-* `CsrfFilter`, a middleware against cross-site request forgery: requests that change state must come from an allowed origin (`Sec-Fetch-Site`, `Origin` or `Referer`) and send back the value of the signed, session-bound `XSRF-TOKEN` cookie, in the `X-XSRF-TOKEN` header (as axios and Angular do) or a `_csrf` form field. The cookie holds an HMAC of the session id, not the id. The token of a request is a `CsrfToken` in its container. See `example/csrf.dart`
+* `CsrfFilter`, a middleware against cross-site request forgery: requests that change state must come from an allowed origin, and send back the value of the signed `XSRF-TOKEN` cookie, in the `X-XSRF-TOKEN` header (as axios and Angular do) or a `_csrf` form field. The token of a request is a `CsrfToken` in its container. See `example/csrf.dart`
 * `CookieSigner.readPayload`, the payload of a properly signed cookie
 
 ### Fixes in 10.0.0

@@ -131,7 +131,8 @@ abstract class ResponseContext<RawResponse>
   /// and rewrite [buffer]. Unbuffered responses run them just before headers
   /// are sent: finalizers can still change [headers], [statusCode] and
   /// [cookies], but no body has been written yet. Finalizers that need the
-  /// body should check [isBuffered]. They must not call [close].
+  /// body should check [isBuffered]. They must not call [close]. They do not
+  /// run on a [detach]ed response.
   Future<void> runFinalizers([RequestContext? request]) async {
     var req = request ?? correspondingRequest;
     var finalizers = app?.responseFinalizers;
@@ -311,7 +312,32 @@ abstract class ResponseContext<RawResponse>
   ///
   /// This is mostly used in situations like WebSocket handlers, where the connection should remain
   /// open indefinitely.
+  ///
+  /// The [correspondingRequest] is not closed either, once the handlers have
+  /// run: it keeps its headers, cookies, IP address and `params`, and its
+  /// `shutdownHooks` do not run, as the handler that detached it may still
+  /// use them. Call its `close` once done with it, to run them. If the
+  /// handler fails after it detaches, the request is closed then.
+  ///
+  /// A value that the handler returns is not sent either, but ignored, also
+  /// `true`: no handler runs after it.
+  ///
+  /// Nothing more is sent on it: the [Angel.responseFinalizers] do not run,
+  /// and the headers, status and [buffer], of a buffered response, are not
+  /// written to it, as the handler writes to it itself. But if the handler
+  /// fails, as it will not finish it, the driver ends it as far as it can:
+  /// `AngelHttp` answers one with nothing sent with a `500`, and aborts one
+  /// partly sent, and `AngelHttp2` resets the stream (see
+  /// `Driver.endFailedDetachedResponse`). An uncaught error in the request's
+  /// zone, of what the handler left running, as a WebSocket's actions, is
+  /// only logged, even before the handlers have finished: the request stays
+  /// open, and the response as it is.
   FutureOr<RawResponse> detach();
+
+  /// Whether [detach] has been called, after which the framework closes
+  /// neither this response nor its request. `false` of a response that
+  /// cannot be detached so.
+  bool get isDetached => false;
 
   /// Gets or sets the content length to send back to a client.
   ///

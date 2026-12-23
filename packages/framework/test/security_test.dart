@@ -52,4 +52,65 @@ void main() {
     expect(admin.forbiddenStatus, 403);
     expect(admin.description, 'during office hours');
   });
+
+  test('a requirement that checks roles or a description responds 403 to '
+      'a user who fails it, unless given another status', () {
+    const bearer = [SecurityScheme.bearer];
+    expect(
+      const SecurityRequirement(
+        bearer,
+        roles: [
+          ['admin'],
+        ],
+      ).forbiddenStatus,
+      403,
+    );
+    expect(
+      const SecurityRequirement(
+        bearer,
+        roles: [
+          ['analyst'],
+          ['admin', 'auditor'],
+        ],
+      ).forbiddenStatus,
+      403,
+    );
+    expect(
+      const SecurityRequirement(
+        bearer,
+        description: 'on weekdays',
+      ).forbiddenStatus,
+      403,
+    );
+    expect(
+      const SecurityRequirement(
+        bearer,
+        roles: [
+          ['admin'],
+        ],
+        forbiddenStatus: 404,
+      ).forbiddenStatus,
+      404,
+    );
+  });
+
+  test('a requirement of no roles, or of an alternative of none, and no '
+      'description, has no forbidden status', () {
+    const bearer = [SecurityScheme.bearer];
+    expect(const SecurityRequirement(bearer).forbiddenStatus, isNull);
+    expect(
+      const SecurityRequirement(bearer, roles: []).forbiddenStatus,
+      isNull,
+    );
+    expect(
+      const SecurityRequirement(
+        bearer,
+        roles: [
+          ['admin'],
+          [],
+        ],
+      ).forbiddenStatus,
+      isNull,
+    );
+  });
 }

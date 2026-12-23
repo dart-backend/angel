@@ -138,7 +138,7 @@ void main() async {
           // In real-life, you might include a pop-up callback script.
           //
           // Use `confirmPopupAuthentication`, which is bundled with
-          // `package:angel_auth`.
+          // `package:angel3_auth`.
           var user = req.container!.make<User>();
           res.write('Your user info: ${user.toJson()}\n\n');
           res.write('Your JWT: $jwt');

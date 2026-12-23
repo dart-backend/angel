@@ -75,6 +75,16 @@ void main() {
     expect(response.body, equals('Request for "foo"'));
   });
 
+  test('a malformed Host header is a 400', () async {
+    for (var host in ['a:xyz', '[bad']) {
+      var socket = await Socket.connect(server.address, server.port);
+      socket.write('GET /foo HTTP/1.0\r\nHost: $host\r\n\r\n');
+      var answer = await utf8.decoder.bind(socket).join();
+      socket.destroy();
+      expect(answer, startsWith('HTTP/1.0 400 '));
+    }
+  });
+
   test('shelf can return arbitrary values', () async {
     var response = await client.get(path('/two'));
     expect(response, isJson(2));

@@ -1,5 +1,22 @@
 # Change Log
 
+## 10.1.1
+
+### Fixes in 10.1.1
+
+* **Mixins:** The `HandlerAnnotation`s of the mixins that a class, or a superclass, uses, and of the mixin methods it overrides, are part of the generated data, so that `angel3_framework` applies them. They were left out, and the routes served without them. Regenerate the data. The build fails if one cannot be written, as for a superclass
+* **`@Middleware`:** The `@Middleware`s of a controller's superclasses and mixins, and of the methods it overrides, are part of the generated data, so that `angel3_framework` 10.5.0 applies them. Regenerate the data. The build fails if one cannot be written, as for a `HandlerAnnotation`
+* **Inherited service methods:** The `HandlerAnnotation`s, `@Middleware`s and `@Hooks` of a service method that a class inherits without overriding it, from a mixin, or from a generic, private or not `@injectable` base, are part of the generated data, so that `angel3_framework` applies them. They were left out, and the routes served without them. Regenerate the data. The build fails if one cannot be written, as for a superclass
+* **`@noExpose`:** The `@noExpose` of a method that a controller overrides is part of the generated data, so that `angel3_framework` 10.5.0 keeps the override off the routes, unless it has its own `@Expose`. Regenerate the data with `dart run build_runner build`
+
+### New in 10.1.1
+
+* **Handler annotations:** The `HandlerAnnotation`s of a class's superclasses, and of the methods it overrides, are part of the generated data, so that `angel3_framework` 10.5.0 applies them, as `@RequireRole` on a base controller. The build fails if one cannot be written, as when it uses a private declaration of another library, or one that the class's library does not import
+
+### Changes in 10.1.1
+
+* **Dependencies:** Requires `angel3_container` 10.2.0, whose `inheritedAnnotations` the generated data uses
+
 ## 10.1.0
 
 ### Changes in 10.1.0
@@ -11,7 +28,7 @@
 
 ### Breaking changes in 10.0.0
 
-* **Breaking:** Rewritten as a `build_runner` builder of reflection data for `@injectable` classes and top-level functions, used through `StaticReflector`, so that `Container.make`, `@Expose` controllers, `@Hooks`/`@Middleware` and `ioc` work without `dart:mirrors`, also in AOT and obfuscated apps. It no longer depends on `reflectable`
+* **Breaking:** Rewritten as a `build_runner` builder of reflection data for `@injectable` classes and functions, used through `StaticReflector`, so that injection, controllers and annotations work without `dart:mirrors`, also in AOT and obfuscated apps. It no longer depends on `reflectable`
 * **Breaking:** Removed `GeneratedReflector`, `ContainedReflectable` and `contained`. To migrate:
   * Replace `@contained` with `@injectable` (from `package:angel3_container`), and add `part '<file>.g.dart';` to each library with such classes
   * Replace `reflectable_builder` with `angel3_container_generator` and `build_runner` in `dev_dependencies`, and run `dart run build_runner build`

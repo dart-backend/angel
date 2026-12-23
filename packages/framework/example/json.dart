@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
 
@@ -6,29 +5,14 @@ import 'package:angel3_framework/angel3_framework.dart';
 import 'package:angel3_framework/http.dart';
 
 void main() async {
-  var x = 0;
-  var c = Completer();
-  var exit = ReceivePort();
-  var isolates = <Isolate>[];
-
-  exit.listen((_) {
-    if (++x >= 50) {
-      c.complete();
-    }
-  });
-
+  // An instance for each processor: one in this isolate, and the others in an
+  // isolate each.
   for (var i = 1; i < Platform.numberOfProcessors; i++) {
-    var isolate = await Isolate.spawn(serverMain, null);
-    isolates.add(isolate);
+    await Isolate.spawn(serverMain, null);
     print('Spawned isolate #${i + 1}...');
-
-    isolate.addOnExitListener(exit.sendPort);
   }
 
   serverMain(null);
-
-  print('Angel listening at http://localhost:3000');
-  await c.future;
 }
 
 void serverMain(_) async {

@@ -6,12 +6,12 @@ import 'package:resp_client/resp_client.dart';
 import 'package:resp_client/resp_commands.dart';
 import 'package:resp_client/resp_server.dart';
 
-// We run this through angel_production, so that we can have
+// We run this through angel3_production, so that we can have
 // multiple instances, all using the same Redis queue.
 void main(List<String> args) =>
     Runner('rate_limit_redis', configureServer).run(args);
 
-void configureServer(Angel app) async {
+Future<void> configureServer(Angel app) async {
   // Create a simple rate limiter that limits users to 10
   // queries per 30 seconds.
   //
@@ -19,6 +19,7 @@ void configureServer(Angel app) async {
   //
   // Our Redis store will be used to manage windows.
   var connection = await connectSocket('localhost');
+  app.shutdownHooks.add((_) => connection.close());
   var client = RespClient(connection);
   var service = RedisService(
     RespCommandsTier2(client),

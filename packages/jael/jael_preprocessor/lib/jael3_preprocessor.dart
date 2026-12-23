@@ -12,7 +12,7 @@ void _throwError(JaelError error) {
 }
 
 /// Modifies a Jael document.
-typedef Patcher = FutureOr<Document>? Function(
+typedef Patcher = FutureOr<Document?> Function(
   Document? document,
   Directory currentDirectory,
   void Function(JaelError error)? onError,

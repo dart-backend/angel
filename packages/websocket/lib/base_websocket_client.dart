@@ -29,6 +29,29 @@ abstract class BaseWebSocketClient extends BaseAngelClient {
   /// Whether the client is trying to reconnect, of [_reconnect].
   bool _reconnecting = false;
 
+  /// How many times [logout] has been called, so that [connect] does not
+  /// keep a socket whose upgrade request began before one, with the
+  /// earlier [authToken], of which the server may have signed it in.
+  int _logouts = 0;
+
+  /// The JWT the socket was signed in with, as the server sent it back: a
+  /// socket connected again is signed in with it first, as the server's
+  /// sign-in was of the old one. [logout] forgets it.
+  String? _jwt;
+
+  /// The [authToken] of when [_jwt] was accepted. Once [authToken] changes,
+  /// as when the app signs in over HTTP as another user, [_jwt] is of the
+  /// earlier sign-in, and is not sent again.
+  String? _authTokenOfJwt;
+
+  /// The JWT a new socket was signed in with, of [jwtOnConnect], until the
+  /// server answers: forgotten, with [_jwt], if it refuses it.
+  String? _signingInWith;
+
+  /// The last JWT of [jwtOnConnect] that the server refused with a 401, a
+  /// 403 or a 409, which is not sent again until a sign-in is accepted.
+  String? _refusedJwt;
+
   final StreamController _onData = StreamController.broadcast();
   final StreamController<WebSocketEvent> _onAllEvents =
       StreamController<WebSocketEvent>.broadcast();
@@ -78,6 +101,21 @@ abstract class BaseWebSocketClient extends BaseAngelClient {
   /// The amount of time to wait between reconnect attempts. Default: 10 seconds.
   Duration? get reconnectInterval => _reconnectInterval;
 
+  /// The least time that an attempt to reconnect waits for its socket,
+  /// which is closed if it connects later: it waits for [reconnectInterval]
+  /// if that is longer. Default: 5 seconds. So that a short interval does not
+  /// give up on each socket of a server that takes longer to accept it, as
+  /// one that looks up the user of its upgrade request.
+  final Duration reconnectTimeout;
+
+  /// The time an attempt to reconnect waits for its socket.
+  Duration get _attemptTimeout {
+    var interval = reconnectInterval;
+    return interval != null && interval > reconnectTimeout
+        ? interval
+        : reconnectTimeout;
+  }
+
   Uri? _wsUri;
 
   /// The [Uri] to which a websocket should point.
@@ -102,6 +140,7 @@ abstract class BaseWebSocketClient extends BaseAngelClient {
     super.baseUrl, {
     this.reconnectOnClose = true,
     Duration? reconnectInterval,
+    this.reconnectTimeout = const Duration(seconds: 5),
   }) {
     _reconnectInterval = reconnectInterval ?? Duration(seconds: 10);
   }
@@ -129,45 +168,139 @@ abstract class BaseWebSocketClient extends BaseAngelClient {
   /// Connects the WebSocket. [timeout] is optional.
   ///
   /// The actions sent before it is connected are sent once it is. Throws the
-  /// error of the connection, or a [TimeoutException] after [timeout].
+  /// error of the connection, or a [TimeoutException] after [timeout]. A
+  /// call while another is connecting waits for that connection, up to its
+  /// own [timeout]. Once a call times out, that connection is given up on,
+  /// and closed if it opens; the calls still waiting make a new one.
   Future<WebSocketChannel?> connect({Duration? timeout}) async {
-    if (_closed) throw StateError('The client has been closed.');
-    // Not a second socket, whose events would come twice.
-    if (_socket != null) return _socket;
-
-    var connecting = getConnectedWebSocket();
-    WebSocketChannel socket;
-    if (timeout == null) {
-      socket = await connecting;
-    } else {
-      socket = await connecting.timeout(
-        timeout,
-        onTimeout: () {
-          // Closed if it connects after all.
-          connecting.then((s) => s.sink.close(), onError: (_) {});
-          throw TimeoutException(
-            'WebSocket connection exceeded timeout of ${timeout.inMilliseconds} ms',
-            timeout,
-          );
-        },
-      );
+    var stopwatch = Stopwatch()..start();
+    while (true) {
+      if (_closed) throw StateError('The client has been closed.');
+      // Not a second socket, whose events would come twice.
+      var current = _socket;
+      if (current != null) return current;
+      var attempt = _attempt ??= _startAttempt();
+      // Its socket, or [_gaveUp] once a call has timed out waiting for it.
+      var outcome = Future.any<Object?>([
+        attempt.future,
+        attempt.givenUp.then((_) => _gaveUp),
+      ]);
+      Object? result;
+      if (timeout == null) {
+        result = await outcome;
+      } else {
+        var left = timeout - stopwatch.elapsed;
+        result = await outcome.timeout(
+          left.isNegative ? Duration.zero : left,
+          onTimeout: () {
+            attempt.giveUp();
+            if (identical(_attempt, attempt)) _attempt = null;
+            throw TimeoutException(
+              'WebSocket connection exceeded timeout of '
+              '${timeout.inMilliseconds} ms',
+              timeout,
+            );
+          },
+        );
+      }
+      if (!identical(result, _gaveUp)) return result as WebSocketChannel?;
     }
+  }
 
+  /// The connection that [connect] is making, if any.
+  _Attempt? _attempt;
+
+  _Attempt _startAttempt() {
+    var attempt = _Attempt();
+    attempt.future = _connect(attempt).whenComplete(() {
+      if (identical(_attempt, attempt)) _attempt = null;
+    });
+    // Of one given up on, which no call may wait for any more.
+    attempt.future.ignore();
+    return attempt;
+  }
+
+  Future<WebSocketChannel?> _connect(_Attempt attempt) async {
+    var logouts = _logouts;
+    var socket = await getConnectedWebSocket();
+
+    if (attempt.isGivenUp) {
+      // Of a call that timed out: the next makes a new one.
+      await socket.sink.close(status.normalClosure);
+      throw TimeoutException('The WebSocket connection was given up on.');
+    }
     if (_closed) {
       await socket.sink.close(status.normalClosure);
       throw StateError('The client has been closed.');
     }
+    if (logouts != _logouts) {
+      // Again, signed out, unless another connection has been made since.
+      await socket.sink.close(status.normalClosure);
+      return _connect(attempt);
+    }
 
     _socket = socket;
+    _signingInWith = null;
     listen();
+    // Signed in before the actions queued meanwhile, unless one of them
+    // signs in itself. Its answer is the first error or `authenticated` of
+    // the socket, as the server holds the actions after it.
+    var jwt = jwtOnConnect;
+    if (jwt != null &&
+        jwt.isNotEmpty &&
+        jwt != _refusedJwt &&
+        !_queue.any((a) => a.eventName == authenticateAction)) {
+      _signingInWith = jwt;
+      socket.sink.add(serialize(_authenticateAction(jwt)));
+    }
     while (_queue.isNotEmpty) {
       socket.sink.add(serialize(_queue.removeFirst()));
     }
     return socket;
   }
 
+  /// The JWT that a new socket is signed in with, before the actions queued
+  /// meanwhile: by default, that of the last sign-in the server accepted, if
+  /// any, unless [authToken] has changed since.
+  @protected
+  String? get jwtOnConnect => authToken == _authTokenOfJwt ? _jwt : null;
+
+  /// Forgets the JWT of the socket, and closes it, as the server cannot sign
+  /// it out: the client then connects again, signed out, without waiting for
+  /// it, also if [reconnectOnClose] is `false`, as it closed the socket
+  /// itself. If that fails, it tries again every [reconnectInterval] if
+  /// [reconnectOnClose], or else at the next [connect]. A connection
+  /// under way, as of a reconnection, whose upgrade request had the earlier
+  /// [authToken], is closed once it opens, and made again.
+  @override
+  Future<void> logout() async {
+    _logouts++;
+    await super.logout();
+    _jwt = null;
+    _signingInWith = null;
+    _queue.removeWhere((a) => a.eventName == authenticateAction);
+    var socket = _socket;
+    if (socket == null) return;
+    // Not reconnected by [listen], after the interval: at once. Neither the
+    // close nor the new connection is waited for, as the server may be slow
+    // or unreachable.
+    _socket = null;
+    unawaited(socket.sink.close(status.normalClosure).catchError((_) {}));
+    if (!_closed) {
+      unawaited(
+        connect(timeout: _attemptTimeout).then<void>(
+          (_) {},
+          onError: (_) {
+            if (reconnectOnClose) _reconnect();
+          },
+        ),
+      );
+    }
+  }
+
   /// Tries to connect again, one attempt at a time, every
-  /// [reconnectInterval], until it connects or the client is closed.
+  /// [reconnectInterval], each waiting for its socket as [reconnectTimeout]
+  /// says, until it connects or the client is closed.
   Future<void> _reconnect() async {
     if (_reconnecting) return;
     _reconnecting = true;
@@ -176,7 +309,7 @@ abstract class BaseWebSocketClient extends BaseAngelClient {
         await Future.delayed(reconnectInterval!);
         if (_closed) return;
         try {
-          await connect(timeout: reconnectInterval);
+          await connect(timeout: _attemptTimeout);
         } catch (_) {
           // Again, after the interval.
         }
@@ -229,14 +362,22 @@ abstract class BaseWebSocketClient extends BaseAngelClient {
   /// Starts listening for data.
   void listen() {
     var socket = _socket;
-    socket?.stream.listen(
+    if (socket == null) return;
+
+    // Forgets the socket, once it has closed, and connects again, unless
+    // the client has left it, as on logout.
+    void gone() {
+      if (!identical(_socket, socket)) return;
+      _socket = null;
+      if (reconnectOnClose == true && !_closed) _reconnect();
+    }
+
+    socket.stream.listen(
       (data) {
         if (_closed) return;
         _onData.add(data);
 
-        if (data is WebSocketChannelException) {
-          _onWebSocketChannelException.add(data);
-        } else if (data is String) {
+        if (data is String) {
           Object? jsons;
           try {
             jsons = json.decode(data);
@@ -254,13 +395,42 @@ abstract class BaseWebSocketClient extends BaseAngelClient {
               on._add(name, event);
             }
 
+            // Of the socket of the client, not of one it has left, as on
+            // logout, whose answers are not of its sign-in.
+            var current = identical(_socket, socket);
             if (name == errorEvent) {
               var data = event.data;
-              _onError.add(
-                AngelHttpException.fromMap(data is Map ? data : const {}),
+              var error = AngelHttpException.fromMap(
+                data is Map ? data : const {},
               );
+              // The first error after the sign-in of a new socket is taken
+              // as its answer, even one sent before it, as by the app's
+              // onConnect, as nothing tells them apart. A 401 is of a JWT
+              // that is no longer valid, as one that has expired, a 403 of a
+              // server that does not sign sockets in, and a 409 of a socket
+              // that the server signed in otherwise, as of its upgrade
+              // request: not sent again. Of another, as a 500 of a user that
+              // could not be found, it is kept.
+              var jwt = _signingInWith;
+              if (current && jwt != null) {
+                _signingInWith = null;
+                if (error.statusCode case 401 || 403 || 409) {
+                  _refusedJwt = jwt;
+                  if (_jwt == jwt) _jwt = null;
+                }
+              }
+              _onError.add(error);
             } else if (name == authenticatedEvent) {
               var authResult = AngelAuthResult.fromMap(event.data as Map?);
+              if (current) {
+                _signingInWith = null;
+                _refusedJwt = null;
+                // Of the sign-in accepted, for a reconnection.
+                if (authResult.token case var token?) {
+                  _jwt = token;
+                  _authTokenOfJwt = authToken;
+                }
+              }
               _onAuthenticated.add(authResult);
             } else if (name != null && name.isNotEmpty) {
               var split = name
@@ -282,12 +452,22 @@ abstract class BaseWebSocketClient extends BaseAngelClient {
           }
         }
       },
-      cancelOnError: true,
-      onDone: () {
-        if (!identical(_socket, socket)) return;
-        _socket = null;
-        if (reconnectOnClose == true && !_closed) _reconnect();
+      // An error ends the socket, as it cancels the subscription, without
+      // [onDone]: fired on [onWebSocketChannelException], and the socket
+      // is closed and left, as on its close.
+      onError: (Object e, StackTrace st) {
+        if (!_closed) {
+          _onWebSocketChannelException.add(
+            e is WebSocketChannelException
+                ? e
+                : WebSocketChannelException.from(e),
+          );
+        }
+        socket.sink.close().catchError((_) {});
+        gone();
       },
+      cancelOnError: true,
+      onDone: gone,
     );
   }
 
@@ -305,16 +485,20 @@ abstract class BaseWebSocketClient extends BaseAngelClient {
   }
 
   /// Attempts to authenticate a WebSocket, using a valid JWT.
+  ///
+  /// Once the server accepts it, the socket is signed in again with the JWT
+  /// it sends back whenever the client reconnects, until [logout]. One it
+  /// refuses is not kept.
   void authenticateViaJwt(String? jwt) {
-    sendAction(
-      WebSocketAction(
-        eventName: authenticateAction,
-        params: {
-          'query': {'jwt': jwt},
-        },
-      ),
-    );
+    sendAction(_authenticateAction(jwt));
   }
+
+  WebSocketAction _authenticateAction(String? jwt) => WebSocketAction(
+    eventName: authenticateAction,
+    params: {
+      'query': {'jwt': jwt},
+    },
+  );
 }
 
 /// A [Service] that asynchronously interacts with the server.
@@ -548,5 +732,28 @@ class WebSocketExtraneousEventHandler {
     for (var s in _events.values) {
       s.close();
     }
+  }
+}
+
+/// What [BaseWebSocketClient.connect] gives a call waiting for a
+/// connection that another call has given up on.
+final Object _gaveUp = Object();
+
+/// A connection that [BaseWebSocketClient.connect] is making.
+class _Attempt {
+  final Completer<void> _givenUp = Completer<void>();
+
+  late final Future<WebSocketChannel?> future;
+
+  /// Completes once a call waiting for it times out, after which its socket
+  /// is closed once it opens.
+  Future<void> get givenUp => _givenUp.future;
+
+  /// Whether a call has given up on it.
+  bool get isGivenUp => _givenUp.isCompleted;
+
+  /// Gives up on this connection.
+  void giveUp() {
+    if (!_givenUp.isCompleted) _givenUp.complete();
   }
 }

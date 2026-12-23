@@ -13,6 +13,14 @@ class WebSocketContext {
   final StreamChannel channel;
 
   /// The original [RequestContext].
+  ///
+  /// With `angel3_framework` 10.5.0 or later it stays open until the socket
+  /// closes, when it is closed and its `shutdownHooks` run, after
+  /// `WebSocketController.onDisconnect` has finished, or
+  /// [AngelWebSocket.closeTimeout] has passed, and after the listeners
+  /// of [AngelWebSocket.onDisconnection] as far as their first `await`.
+  /// Earlier versions close it once the socket is upgraded, after which it
+  /// has no headers, cookies or IP address; see [ip].
   final RequestContext request;
 
   /// The original [ResponseContext].
@@ -34,6 +42,40 @@ class WebSocketContext {
   /// Whether the socket has closed.
   bool _closed = false;
 
+  /// The `authenticate` action being handled, which the actions after it
+  /// wait for, so that they run as its user.
+  Future<void>? _authenticating;
+
+  /// The work of the listeners of [AngelWebSocket.onDisconnection] that the
+  /// request waits for before it is closed, as that of
+  /// `WebSocketController.onDisconnect`.
+  final List<Future<void>> _disconnecting = [];
+
+  /// Completes once the request is closed, after the socket has: of
+  /// [AngelWebSocket.closeClients], which waits for it.
+  Future<void>? _requestClosed;
+
+  /// The [AngelWebSocket.handleConnect] of the socket while it runs, before
+  /// the socket is handled: nothing listens to it yet, so
+  /// [AngelWebSocket.closeClients] closes it and its request itself.
+  Future<void>? _connecting;
+
+  /// The JWT the socket last signed in with, by an `authenticate` action,
+  /// or of its upgrade request.
+  AuthToken? _token;
+
+  /// Closes the socket once the JWT it is signed in with expires.
+  Timer? _expiry;
+
+  /// The IP address of the upgrade request, of [AngelWebSocket.handleRequest].
+  final String? _ip;
+
+  /// The IP address of the client, as of the upgrade request, which
+  /// `angel3_framework` before 10.5.0 closes once it is upgraded, after which
+  /// it gives `127.0.0.1`. Of a socket constructed without one, that of
+  /// [request].
+  String get ip => _ip ?? request.ip;
+
   /// Fired on any [WebSocketAction];
   Stream<WebSocketAction> get onAction => _onAction.stream;
 
@@ -46,16 +88,32 @@ class WebSocketContext {
   /// Fired when any data is sent through [channel].
   Stream get onData => _onData.stream;
 
+  /// [ip] is the IP address of the client, which should be read from
+  /// [request] before it is upgraded, as [AngelWebSocket.handleRequest]
+  /// does: once it is, [request] has none.
   WebSocketContext(
     this.channel,
     this.request,
     this.response, {
     this.serializer,
+    this._ip,
   });
 
-  /// Closes the underlying [StreamChannel].
-  Future close() async {
-    await channel.sink.close();
+  /// Closes the underlying [StreamChannel], with [closeCode] and
+  /// [closeReason] if it is a WebSocket: a code of `1000`, or of `3000` to
+  /// `4999`, as others are refused.
+  Future close([int? closeCode, String? closeReason]) async {
+    var sink = channel.sink;
+    // Closing the sink ends the channel's stream at once, without waiting
+    // for the client to answer: once the socket is handled, of
+    // AngelWebSocket.handleClient, its listener marks it closed then, before
+    // the `await` returns, so that nothing is sent to it meanwhile, whose
+    // sink would throw. [_markClosed] below is of a socket not handled.
+    if (sink is WebSocketSink) {
+      await sink.close(closeCode, closeReason);
+    } else {
+      await sink.close();
+    }
     _markClosed();
   }
 
@@ -63,6 +121,7 @@ class WebSocketContext {
   void _markClosed() {
     if (_closed) return;
     _closed = true;
+    _expiry?.cancel();
     _onClose.add(null);
     _onAction.close();
     _onAuthenticated.close();
@@ -79,6 +138,12 @@ class WebSocketContext {
         WebSocketEvent(eventName: eventName, data: data).toJson(),
       ),
     );
+  }
+
+  /// Sends [event], encoded already, unless the socket has closed.
+  void _sendEncoded(String event) {
+    if (_closed) return;
+    channel.sink.add(event);
   }
 
   /// Sends an error event.

@@ -158,6 +158,9 @@ class AngelHttp2
   }
 
   /// Fires when an HTTP/1.x request is received.
+  ///
+  /// It is of every server that [startServer] binds, as when a start that
+  /// failed is tried again, and ends once the driver is closed, or drained.
   Stream<HttpRequest> get onHttp1 => _onHttp1.stream;
 
   /// The default headers of HTTP/2 responses.
@@ -208,11 +211,42 @@ class AngelHttp2
     int? port,
   ]) async {
     var s = await serverGenerator(address ?? '127.0.0.1', port ?? 0);
-    var artificial = _artificial = _AngelHttp2ServerSocket(s, this);
-    for (var change in _http1Defaults) {
-      change(artificial.http1.defaultResponseHeaders);
+    try {
+      var artificial = _AngelHttp2ServerSocket(s, this);
+      for (var change in _http1Defaults) {
+        change(artificial.http1.defaultResponseHeaders);
+      }
+      return _artificial = artificial;
+    } catch (_) {
+      // Bound already, and no one else has it to close.
+      await s.close();
+      rethrow;
     }
-    return artificial;
+  }
+
+  /// Gives [request], of an HTTP/1 server of this driver, to [onHttp1]. With
+  /// no one to answer it, as once its listener has cancelled, its connection
+  /// is closed, rather than left waiting.
+  void _forwardHttp1(HttpRequest request) {
+    if (_onHttp1.hasListener && !_onHttp1.isClosed) {
+      _onHttp1.add(request);
+    } else {
+      request.response.deadline = Duration.zero;
+    }
+  }
+
+  /// Ends [onHttp1]. Not waited for, as it completes only once listened to.
+  void _endHttp1() => unawaited(_onHttp1.close());
+
+  bool _closeCalled = false;
+
+  @override
+  Future<void> close() {
+    var closing = super.close();
+    // A later call completes at once, while the first still drains.
+    if (_closeCalled) return closing;
+    _closeCalled = true;
+    return closing.whenComplete(_endHttp1);
   }
 
   Future<void>? _drainingHttp2;
@@ -220,7 +254,8 @@ class AngelHttp2
   /// Drains HTTP/1 requests too, which [allowHttp1] serves. Calling it again
   /// returns the same future.
   @override
-  Future<void> drain() => _drainingHttp2 ??= _drainHttp2();
+  Future<void> drain() =>
+      _drainingHttp2 ??= _drainHttp2().whenComplete(_endHttp1);
 
   Future<void> _drainHttp2() async {
     await _artificial?.close();
@@ -284,6 +319,23 @@ class AngelHttp2
     return Future.value();
   }
 
+  /// Resets the stream, as no response can be known to be valid on it, but
+  /// one the handler ended, through the stream of its response, which is
+  /// left to finish sending: a reset would drop the data still queued, as
+  /// under flow control.
+  @override
+  Future<void> endFailedDetachedResponse(
+    ServerTransportStream response,
+    Object error,
+  ) async {
+    if (Http2ResponseContext.endedByHandler(response)) return;
+    try {
+      response.terminate();
+    } catch (_) {
+      // Already ended.
+    }
+  }
+
   @override
   Future sendResponse(
     Socket request,
@@ -295,7 +347,8 @@ class AngelHttp2
     // An unbuffered Http2ResponseContext adds this itself when it sends its
     // headers; a buffered one is sent by the driver. The cookie goes on after
     // the response finalizers, which may be the first to read `req.session`.
-    if (!res.isBuffered || res is! Http2ResponseContext) {
+    // Of one its handler detached, nothing is run or sent (see super).
+    if (res.isDetached || !res.isBuffered || res is! Http2ResponseContext) {
       return super.sendResponse(
         request,
         response,
@@ -496,7 +549,9 @@ class _AngelHttp2ServerSocket extends Stream<SecureSocket>
   _AngelHttp2ServerSocket(this.socket, this.driver) {
     _fake = _FakeServerSocket(this);
     http1 = HttpServer.listenOn(_fake);
-    http1.pipe(driver._onHttp1);
+    // Not piped, which would close `onHttp1` with this server, where a start
+    // that failed may be tried again with another.
+    http1.listen(driver._forwardHttp1);
     _sub = socket.listen(
       (socket) {
         if (socket.selectedProtocol == null ||

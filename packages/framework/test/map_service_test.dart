@@ -345,4 +345,86 @@ void main() {
       expect(body['id'], 'abc');
     });
   });
+
+  group('a service made by map, over REST,', () {
+    late bool decoderFails;
+    late AngelHttp http;
+
+    setUp(() {
+      decoderFails = false;
+      var mapped = service.map<_Todo>(
+        _Todo.fromMap,
+        (todo) => decoderFails
+            ? throw FormatException('A bug of the app.')
+            : {'text': todo.text},
+      );
+      http = AngelHttp(Angel()..use('/todos', mapped));
+    });
+
+    Future<(int, String)> send(
+      String method,
+      String url, [
+      Object? body,
+    ]) async {
+      var rq = MockHttpRequest(method, Uri.parse(url))
+        ..headers.set('accept', 'application/json');
+      if (body != null) {
+        rq
+          ..headers.set('content-type', 'application/json')
+          ..write(json.encode(body));
+      }
+      await rq.close();
+      await http.handleRequest(rq);
+      return (
+        rq.response.statusCode,
+        await rq.response.transform(utf8.decoder).join(),
+      );
+    }
+
+    for (var (method, path) in [
+      ('POST', '/todos'),
+      ('POST', '/todos/0'),
+      ('PUT', '/todos/0'),
+      ('PATCH', '/todos/0'),
+    ]) {
+      test('answers $method $path of a body it cannot convert with a 400 '
+          'that tells why', () async {
+        var (status, body) = await send(method, path, {'done': true});
+        expect(status, 400);
+        expect(body, contains('Invalid request body: Missing required field'));
+        expect(texts(await service.index()), ['b', 'a', 'c']);
+      });
+    }
+
+    test('takes a body it can convert', () async {
+      var (status, body) = await send('POST', '/todos', {'text': 'z'});
+      expect(status, 201);
+      expect(json.decode(body), {'text': 'z'});
+    });
+
+    test('answers a stored record it cannot convert with a 500', () async {
+      await service.create({'done': true});
+      expect((await send('GET', '/todos')).$1, 500);
+      expect((await send('GET', '/todos/3')).$1, 500);
+    });
+
+    test('answers a decoder that fails with a 500', () async {
+      decoderFails = true;
+      expect((await send('POST', '/todos', {'text': 'z'})).$1, 500);
+    });
+  });
+}
+
+class _Todo {
+  final String text;
+
+  _Todo(this.text);
+
+  /// Fails as a generated serializer does.
+  factory _Todo.fromMap(Map<String, dynamic> map) => switch (map['text']) {
+    String text => _Todo(text),
+    _ => throw FormatException("Missing required field 'text' on Todo."),
+  };
+
+  Map<String, dynamic> toJson() => {'text': text};
 }

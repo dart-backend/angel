@@ -4,7 +4,7 @@
 
 ### Fixes in 10.2.1
 
-* **Column names:** The `name` of a `@Column`, as `@Column(name: 'pub') String? get publisher`, names the field's column: in the migration, the query's fields, the reading of rows, `where`, `values`, the fields of a join, and the default keys of relations. It was ignored, and the column was named after the field. The model's JSON keeps the field's name. A table created by an earlier version has the field's column: rename it in a migration, or leave out the `name`
+* **Column names:** `@Column(name: 'pub')` names the field's column in migrations and queries, where the name was ignored. The model's JSON still uses the field's name. If an earlier version created the table, its column has the field's name: rename it in a migration, or remove the `name`
 
 ## 10.2.0
 
@@ -17,13 +17,13 @@
 
 ### New in 10.1.0
 
-* **String primary keys:** The `id` of a `Model` of a column type that is not an integer, as `@Column(type: ColumnType.uuid, indexType: IndexType.primaryKey)`, is a key of that type: its migration declares it so, `where.id` is a `StringSqlExpressionBuilder`, `values.id` and `copyFrom` set it, and the foreign keys that refer to it are of its type and length, where it was a `serial` integer whatever its type (issue 91). Its `id` is not generated: give it on each insert. This version requires `angel3_orm` 10.3.0, of `ColumnType.uuid`
-* **JSON columns:** A field of a `@serializable` class that is not an ORM model, such as `ProfileEntity? get profile`, is stored as JSON: in a `jsonb` column, written with its serializer's `toMap` and read with its `fromMap`, of a map or of JSON text, as PostgreSQL, MySQL, MariaDB and SQLite give it. Its query's `where` has a `MapSqlExpressionBuilder` of it. A non-nullable one needs `angel3_serialize_generator` 10.1.0, which this version requires
+* **String primary keys:** The `id` of a `Model` may be of a type that is not an integer, as `@Column(type: ColumnType.uuid, indexType: IndexType.primaryKey)`, and foreign keys to it have its type (issue 91). Such an id is not generated: give it on each insert. Requires `angel3_orm` 10.3.0
+* **JSON columns:** A field of a `@serializable` class that is not an ORM model is stored as JSON, in a `jsonb` column, and can be queried with a `MapSqlExpressionBuilder`. Requires `angel3_serialize_generator` 10.1.0
 
 ### Fixes in 10.1.0
 
-* **Many-to-many:** Each side of a `@ManyToMany` is read by the column of the pivot's `@belongsTo` that refers to its table, as the pivot's migration names it of its field, as `owner_id` of `UserEntity get owner`, where the side of the model was the column of its class name, `user_id`, so that a field of another name failed with `no such column` when the relation was loaded. Of a pivot of a model and itself, its `foreignKey` tells its side, and the other is the other column, where both were the same. A pivot of no `@belongsTo` of a side, or of several without a `foreignKey`, and a `foreignKey` that is no column of the pivot, are errors of the generator. A pivot table of a migration written by hand whose columns are of the class names, not of the pivot's fields, needs its `foreignKey` given
-* **Defaults:** A `RawSql` default of a `@Column`, as `@Column(defaultValue: currentTimestamp)`, is SQL of the migration, as the README of `angel3_orm` says, where the build failed with `Invalid argument(s): RawSql` and generated no migration. Another object that is not a default is an error that names the field. A primary key's `RawSql` default, of `@Column` or `@SerializableField`, is refused with an error, as a key the database generates cannot be read back on MySQL and MariaDB: give it on each insert
+* **Many-to-many:** The columns of a pivot table are named after the pivot's fields, as `owner_id` of `UserEntity get owner`, where they were taken to be named after the classes. For a pivot of a model and itself, give the `foreignKey`; an ambiguous pivot is an error of the generator. A pivot table written by hand, with columns of the class names, needs its `foreignKey` given
+* **Defaults:** A `RawSql` default, as `@Column(defaultValue: currentTimestamp)`, is written into the migration, where the build failed. A primary key cannot have one: give the key on each insert
 * **JSON columns:** A `Map` or `List` field of a `jsonb` column is read of JSON text too, as MySQL, MariaDB and SQLite give it, where it was cast to a `Map` or a `List` and failed
 * **Queries:** The `expressionBuilders` of a query's `where` lists only the builders it has: a field of a type that has none, which is left out with a warning, made the generated code fail to compile, with "The getter ... isn't defined"
 
@@ -31,17 +31,17 @@
 
 ### Breaking changes in 10.0.0
 
-* **Breaking:** A many-to-many is loaded with a query of its pivot table and one of its other model, whose own relations are loaded too, except one back to a table being loaded, where it was joined through SQL, without them. A generated query no longer overrides `get`, `update`, `delete` or `canCompile` for its relations, and overrides `loadRelations` and `loadsRelations` instead
+* **Breaking:** A many-to-many is loaded with separate queries, not a join, and the relations of its items are loaded too. Generated queries override `loadRelations` and `loadsRelations`, no longer `get`, `update`, `delete` or `canCompile`
 * **Breaking:** The key of a relation in `QueryValues`, such as `authorId` of a `@BelongsTo Author author`, is nullable (`int?`), as the relation and its column may be null, where reading it before it was set threw a `TypeError`, and it could not be cleared
-* **Breaking:** The generator no longer uses `analyzer` internals, which broke every model with `@BelongsTo` on `analyzer` 14.5. `OrmBuildContext.effectiveFields` is a `List<OrmField>` (`ClassOrmField` or `RelationFieldImpl`), as are the arguments of `findPrimaryFieldInList`, `isSpecialId`, `findLocalField` and `findForeignField`. The generated code is unchanged by this
+* **Breaking:** The generator no longer uses `analyzer` internals, which broke models with `@BelongsTo` on `analyzer` 14.5. `OrmBuildContext.effectiveFields` is a `List<OrmField>`, as are the arguments of the functions that find fields. The generated code is unchanged by this
 
 ### Fixes in 10.0.0
 
-* **HasMany:** A `@HasMany` is loaded with one query for all the records (`WHERE key IN (...)`), after them, rather than joined, which gave a row per item, of every `@HasMany` multiplied together, and listed an item once per row of the others; a `@HasMany` of an item, or of a `@HasOne` or `@BelongsTo`, is loaded in turn, where one nested in a `@HasMany` was always empty. The query of a `@HasMany` (e.g. `query.todos`) is the one its items are loaded with, so its conditions and order apply to them
+* **HasMany:** A `@HasMany` is loaded with one query for all the records, rather than joined, which repeated rows and items. Nested ones are loaded too, where they were always empty. The conditions and order of its query (e.g. `query.todos`) apply to its items
 * **Select:** `parseRow` reads each column at its place in `fields`, so a query of some of them (`select`) no longer reads them from the wrong columns or past the end of the row
 * **Relations:** `parseRow` parses a `@HasOne` or `@BelongsTo` with the query joined, from the columns `Query.joinedRow` finds at runtime, where fixed offsets ignored the columns of nested joins
 * **Names:** Tables, foreign keys and migration classes keep their earlier names (`legacyModelName`), though `angel3_serialize_generator` now names generated classes otherwise: `_UserEntity` is still `user_entities`
-* **Column types:** A type given in `@Column` or `@PrimaryKey` is used, instead of one inferred from the Dart type; enums are inferred too. Migrations use the `ColumnType` constants, which the MySQL and MariaDB runners need, give `length` only to types that have one, and type a foreign key to a serial column as its integer
+* **Column types:** A type given in `@Column` or `@PrimaryKey` is used, instead of one inferred from the Dart type, and the types of enums are inferred. A foreign key to a serial column is an integer
 * **Precision:** The `precision` and `scale` of a `@Column` are used; `decimal` columns are created with `table.decimal`
 * **Relations:** `copyFrom` converts a related model's `String` id to its `int` column, and sets it only once the model has an id. A many-to-many uses its `through` class's table name, an explicit `foreignTable` works, and a relation whose name contains `Id` gets its where builder
 * **Docs:** The README tells how to install and use the package, and how to migrate from 9.x

@@ -11,7 +11,7 @@
 ### Breaking changes in 10.0.0
 
 * **Breaking:** Added `Migration.name`, which identifies a migration in the `migrations` table (default: its class name); override it to survive a rename or `--obfuscate`. A class that `implements Migration` must add it
-* **Breaking:** `MutableTable.changeColumnType` takes `length`, `precision` and `scale`, the column's constraints after the change (`isNullable`, `defaultValue`, `autoIncrement`, kept when not given), and on PostgreSQL `using`. Without a precision, a `numeric` or `decimal` is unbounded on PostgreSQL, where it was `numeric(17, 3)`, which rounded values. Implementations must add these parameters
+* **Breaking:** `MutableTable.changeColumnType` takes `length`, `precision`, `scale`, `isNullable`, `defaultValue` and `autoIncrement`, kept when not given, and on PostgreSQL `using`. Implementations must add these parameters. Without a precision, a `numeric` is unbounded on PostgreSQL, where it was `numeric(17, 3)`, which rounded values
 
 ### New in 10.0.0
 

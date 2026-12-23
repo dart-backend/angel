@@ -110,6 +110,13 @@ void main() {
       expect(got.headers['content-range'], 'bytes */10');
     });
 
+    test('a range of a number too large for an int is invalid', () async {
+      for (var range in ['99999999999999999999-', '0-99999999999999999999']) {
+        var got = await plain().get('/a.txt', {'range': 'bytes=$range'});
+        expect(got.status, 416);
+      }
+    });
+
     test('a range that ends before it starts is invalid', () async {
       var got = await plain().get('/a.txt', {'range': 'bytes=5-2'});
       expect(got.status, 416);

@@ -8,13 +8,12 @@ Angel3 authentication strategy for SAML 2.0 single sign-on, as a service provide
 
 ## Installation
 
-This package is not published on pub.dev yet. Depend on it from the repository, adding a `ref:` for a branch or a tag:
+Add the packages to your `pubspec.yaml`, and run `dart pub get`:
 
 ```yaml
 dependencies:
-  angel3_auth: ^10.0.0
-  angel3_auth_saml2: ^10.0.0
-
+  angel3_auth: ^10.3.0
+  angel3_auth_saml2: ^10.0.1
 ```
 
 ## How it works

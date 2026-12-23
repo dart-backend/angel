@@ -18,14 +18,11 @@ Shelf interop with Angel3. This package lets you run `package:shelf` handlers vi
 
 ## Installation
 
-This package is not published on pub.dev. Depend on it from the repository, adding a `ref:` for a branch or a tag:
+Add the package to your `pubspec.yaml`, and run `dart pub get`:
 
 ```yaml
 dependencies:
-  angel3_shelf:
-    git:
-      url: https://github.com/dart-backend/angel.git
-      path: packages/shelf
+  angel3_shelf: ^10.1.1
 ```
 
 ## Usage
@@ -67,6 +64,8 @@ void main() async {
 }
 ```
 
+A handler can hijack the request, as `package:shelf_web_socket` does for WebSockets. The Angel3 request then stays open until the hijacked connection closes, and its `shutdownHooks` run after that.
+
 ### Communicating with Angel with embedShelf
 
 You can communicate with Angel3:
@@ -87,7 +86,7 @@ handleRequest(shelf.Request request) {
 
 ### AngelShelf
 
-Angel3 brought about the generic `Driver` class, which is implemented by `AngelHttp`, `AngelHttp2`, etc., and provides the core infrastructure for request handling in Angel. `AngelShelf` is an implementation that wraps shelf requests and responses in their Angel equivalents. Using it is as simple using as using `AngelHttp`, or any other driver:
+Angel3 brought about the generic `Driver` class, which is implemented by `AngelHttp`, `AngelHttp2`, etc., and provides the core infrastructure for request handling in Angel. `AngelShelf` is an implementation that wraps shelf requests and responses in their Angel equivalents. Using it is as simple as using `AngelHttp`, or any other driver:
 
 ```dart
 // Create an AngelShelf driver.

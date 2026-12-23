@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:angel3_framework/angel3_framework.dart';
 import 'package:angel3_framework/http.dart';
+import 'package:http/http.dart' show MultipartFile, MultipartRequest;
 import 'package:test/test.dart';
 
 void main() {
@@ -72,4 +73,49 @@ void main() {
     ], port: server.port);
     expect(status, 400);
   });
+
+  test('an uploaded file that is not of the encoding it is read with is a '
+      '400', () async {
+    http.app.post('/upload', (req, res) async {
+      await req.parseBody();
+      return req.uploadedFiles!.single.readAsString();
+    });
+
+    Future<int> upload(List<int> bytes) async {
+      var request = MultipartRequest('POST', http.uri.resolve('/upload'))
+        ..files.add(MultipartFile.fromBytes('file', bytes, filename: 'a.txt'));
+      return (await request.send()).statusCode;
+    }
+
+    expect(await upload(utf8.encode('é')), 200);
+    expect(await upload([0xff, 0xfe]), 400);
+  });
+
+  for (var useZone in [true, false]) {
+    test('a multipart body with a malformed part header is a 400 that the '
+        'handler can catch, with useZone: $useZone', () async {
+      Object? caught;
+      var app = Angel()
+        ..post('/', (req, res) async {
+          try {
+            await req.parseBody();
+          } catch (e) {
+            caught = e;
+            rethrow;
+          }
+        });
+      var http = AngelHttp(app, useZone: useZone);
+      await http.startServer('127.0.0.1', 0);
+      addTearDown(http.close);
+      var client = HttpClient();
+      addTearDown(() => client.close(force: true));
+      var request = await client.postUrl(http.uri);
+      request.headers.set('content-type', 'multipart/form-data; boundary=x');
+      request.write('--x\r\nfoo\r\n');
+      var response = await request.close().timeout(const Duration(seconds: 5));
+      await response.drain<void>();
+      expect(response.statusCode, 400);
+      expect(caught, isA<AngelHttpException>());
+    });
+  }
 }

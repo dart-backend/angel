@@ -53,7 +53,7 @@ The framework is divided into several categories of packages:
 
 - **Language**: Dart
 - **Minimum SDK Version**: `>=3.14.0 <4.0.0`
-- **Monorepo Management**: Dart pub workspace + `melos` (`^8.9.0`)
+- **Monorepo Management**: Dart pub workspace + `melos` (`^8.11.0`)
 - **Code Generation**: `build_runner` with `source_gen`-based generators
 - **Shared utilities**: The `belatuk_*` packages (e.g. `belatuk_code_buffer`, `belatuk_combinator`, `belatuk_html_builder`, `belatuk_merge_map`, `belatuk_range_header`, `belatuk_symbol_table`) are published from a separate repository. The workspace resolves one version of each dependency for every package, so bump a shared dependency in all the packages that use it at once; one may also require another's new major (`belatuk_combinator` 6 needs `belatuk_code_buffer` 6). Since `belatuk_html_builder` 6, text and attribute values are HTML-escaped when rendered; since `belatuk_code_buffer` 6, `writeln()` with no line open adds a blank line, which renderers that end lines conditionally must allow for (see `jael3`'s `Renderer`).
 - **CI**: GitHub Actions (`.github/workflows/dart.yml`) checks only some packages: format, `dart analyze` and `dart test` for `container` and `framework`; format and `dart analyze` for `orm` and `orm_generator`; and the same plus `dart test` for `orm_postgres`, against a PostgreSQL service container. Other packages are not checked by CI, so run their tests locally.
@@ -77,7 +77,7 @@ The framework is divided into several categories of packages:
 
   Run the ORM tests with `dart test -j1`, as test files share tables.
 - **READMEs**: Code samples in a README must compile against the current API (e.g. route handlers take `(req, res)`, `AngelHttp` comes from `package:angel3_framework/http.dart`), and dependency snippets use the current version.
-- **Changelog**: Every user-facing change gets an entry in the affected package's `CHANGELOG.md`, written as plain-English statements about the package (not commit messages). Group a release's entries under `### Breaking changes in X.Y.Z` (each entry prefixed `**Breaking:**`), `### New in X.Y.Z` and `### Fixes in X.Y.Z`, in that order, omitting empty sections. Prefix each fix with a bold area label, e.g. `* **Services:** An invalid id is a 400`. See `packages/framework/CHANGELOG.md` (10.0.0) for the reference style. Commit messages use [Conventional Commits](https://www.conventionalcommits.org/) (`type(scope): description`, `!` for breaking changes).
+- **Changelog**: Every user-facing change gets an entry in the affected package's `CHANGELOG.md`, written as plain-English statements about the package (not commit messages). Group a release's entries under `### Breaking changes in X.Y.Z` (each entry prefixed `**Breaking:**`), `### New in X.Y.Z` and `### Fixes in X.Y.Z`, in that order, omitting empty sections. Prefix each fix with a bold area label, e.g. `* **Services:** An invalid id is a 400`. Keep each entry to a few short sentences, about 300 characters: what changed for users, what they must do to upgrade, and any limit or required version. Leave how it works internally to the doc comments, and describe changes since the last released version only, not fixes to features that are new in the same release. See `packages/framework/CHANGELOG.md` (10.0.0) for the reference style. Commit messages use [Conventional Commits](https://www.conventionalcommits.org/) (`type(scope): description`, `!` for breaking changes).
 
 ## Key Technical Debt and Future Roadmap
 

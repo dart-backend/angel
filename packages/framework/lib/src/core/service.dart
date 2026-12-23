@@ -2,11 +2,13 @@ library;
 
 import 'dart:async';
 
+import 'package:angel3_container/angel3_container.dart';
 import 'package:angel3_http_exception/angel3_http_exception.dart';
 import 'package:belatuk_merge_map/belatuk_merge_map.dart';
 import 'package:quiver/core.dart';
 
 import '../util.dart';
+import 'annotation_handlers.dart';
 import 'anonymous_service.dart';
 import 'hooked_service.dart' show HookedService;
 import 'map_service.dart' show MapService;
@@ -15,6 +17,7 @@ import 'request_context.dart';
 import 'response_context.dart';
 import 'routable.dart';
 import 'server.dart';
+import 'bad_request.dart';
 
 /// Indicates how the service was accessed.
 ///
@@ -119,26 +122,57 @@ class Service<Id, Data> extends Routable {
   void close() {}
 
   /// An optional [readData] function can be passed to handle non-map/non-json bodies.
+  ///
+  /// Without one, a service reads JSON only, or a body that a middleware set
+  /// with [RequestContext.bodyAsObject]; any other, as a form, is a 400. To
+  /// take forms, give a [readData] that reads [RequestContext.bodyAsMap],
+  /// whose values are then all strings. A form can be sent by a page of
+  /// another site without a CORS preflight, with the user's cookies, so
+  /// protect such a service against CSRF.
   Service({
     FutureOr<Data> Function(RequestContext, ResponseContext)? readData,
   }) {
     _readData = readData;
 
     _readData ??= (req, res) {
-      if (req.bodyAsObject is! Data) {
+      var body = req.bodyAsObject;
+      // No data, even if [Data] is nullable or `dynamic`.
+      if (body == null) {
+        var type = req.contentType;
         throw AngelHttpException.badRequest(
-          message:
-              'Invalid request body. Expected $Data; found ${req.bodyAsObject} instead.',
+          message: type.mimeType == 'application/json'
+              ? 'Invalid request body. Expected $Data; found null instead.'
+              : 'Invalid request body. Expected JSON, with the Content-Type '
+                    'application/json; found ${type.mimeType} instead.',
         );
-      } else {
-        return req.bodyAsObject as Data;
       }
+      if (body is! Data) {
+        throw AngelHttpException.badRequest(
+          message: 'Invalid request body. Expected $Data; found $body instead.',
+        );
+      }
+      return body as Data;
     };
   }
 
   FutureOr<Data> Function(RequestContext, ResponseContext)? _readData;
 
+  /// The data of a request's body, as [readData] reads it: a
+  /// [FormatException] that it fails with is of what the client sent, a 400.
+  Future<Data> _readBody(RequestContext req, ResponseContext res) async {
+    try {
+      return (await readData!(req, res))!;
+    } on AngelHttpException {
+      rethrow;
+    } on FormatException catch (e, st) {
+      Error.throwWithStackTrace(badRequestOf('request body', e, st), st);
+    }
+  }
+
   /// A [Function] that reads the request body and converts it into [Data].
+  ///
+  /// A [FormatException] that it fails with, as a serializer's of a missing
+  /// field, is answered with a 400, with its message.
   FutureOr<Data> Function(RequestContext, ResponseContext)? get readData =>
       _readData;
 
@@ -206,6 +240,16 @@ class Service<Id, Data> extends Routable {
   /// using two converter functions.
   ///
   /// Handy utility for handling data in a type-safe manner.
+  ///
+  /// The handlers of this service's annotations, as a `@RequireRole`, guard
+  /// the routes of the new one too: see [annotationHandlers]. Its [Hooks]
+  /// run too, once the new one is given to `app.use`.
+  ///
+  /// Without [readData], a request's body is read as this service reads it,
+  /// and given to [encoder]. A [FormatException] that it fails with then, as
+  /// a serializer's of a missing field, is of the client's body: it becomes
+  /// a 400 [AngelHttpException], which is a [FormatException] too. One of a
+  /// record of this service, or of [decoder], is not, and is left as it is.
   Service<Id, U> map<U>(
     U Function(Data) encoder,
     Data Function(U) decoder, {
@@ -213,30 +257,35 @@ class Service<Id, Data> extends Routable {
   }) {
     readData ??= (req, res) async {
       var inner = await this.readData!(req, res)!;
-      return encoder(inner);
+      return readClientInput('request body', () => encoder(inner));
     };
 
-    return AnonymousService<Id, U>(
+    var source = MappedSource<Id, Data>(this);
+    var mapped = AnonymousService<Id, U>(
       readData: readData,
       index: ([params]) {
-        return index(params).then((it) => it.map(encoder).toList());
+        return source.service
+            .index(params)
+            .then((it) => it.map(encoder).toList());
       },
       read: (id, [params]) {
-        return read(id, params).then(encoder);
+        return source.service.read(id, params).then(encoder);
       },
       create: (data, [params]) {
-        return create(decoder(data), params).then(encoder);
+        return source.service.create(decoder(data), params).then(encoder);
       },
       modify: (id, data, [params]) {
-        return modify(id, decoder(data), params).then(encoder);
+        return source.service.modify(id, decoder(data), params).then(encoder);
       },
       update: (id, data, [params]) {
-        return update(id, decoder(data), params).then(encoder);
+        return source.service.update(id, decoder(data), params).then(encoder);
       },
       remove: (id, [params]) {
-        return remove(id, params).then(encoder);
+        return source.service.remove(id, params).then(encoder);
       },
     );
+    mappedServices[mapped] = source;
+    return mapped;
   }
 
   /// Transforms an [id] (whether it is a String, num, etc.) into one acceptable by a service.
@@ -248,32 +297,34 @@ class Service<Id, Data> extends Routable {
   ///
   /// A `null` (or `'null'`) id becomes `'null'`, which only types that accept
   /// a [String] can hold; for others, and for ids that cannot be parsed as
-  /// [T], a [FormatException] is thrown (a 400 response over REST).
+  /// [T], a [FormatException] is thrown: a 400 [AngelHttpException] too, so
+  /// a 400 response over REST.
   static T parseId<T>(Object? id) {
+    Never invalid() => throw BadRequestFormatException('Invalid ID "$id".');
     if (id == null || id == 'null') {
       if ('null' is T) return 'null' as T;
-      throw FormatException('Invalid ID "null".');
+      invalid();
     } else if (_isType<T, String>()) {
       return id.toString() as T;
     } else if (_isType<T, int>()) {
-      return int.parse(id.toString()) as T;
+      return (int.tryParse(id.toString()) ?? invalid()) as T;
     } else if (_isType<T, bool>()) {
       if (id is bool) return id as T;
       return switch (id.toString()) {
         'true' => true,
         'false' => false,
-        _ => throw FormatException('Invalid ID "$id".'),
+        _ => invalid(),
       } as T;
     } else if (_isType<T, double>()) {
-      return double.parse(id.toString()) as T;
+      return (double.tryParse(id.toString()) ?? invalid()) as T;
     } else if (_isType<T, num>()) {
-      return num.parse(id.toString()) as T;
+      return (num.tryParse(id.toString()) ?? invalid()) as T;
     } else if (id is T) {
       return id as T;
     } else {
       // E.g. a path segment for a service whose ids are not strings or
       // numbers: a bad request (400), like the other types, not a TypeError.
-      throw FormatException('Invalid ID "$id".');
+      invalid();
     }
   }
 
@@ -289,227 +340,183 @@ class Service<Id, Data> extends Routable {
 
   bool _acceptsId(Object? id) => id is Id;
 
+  /// The handlers of the annotations of the class of [service], or with
+  /// [method] (`index`, `read`, `create`, `modify`, `update` or `remove`), of
+  /// that method of it, in the order its routes run them, those of the class
+  /// first; of a [HookedService], also those of the service it wraps. None
+  /// without reflection.
+  ///
+  /// Of [HandlerAnnotation]s, those of its superclasses, and of the methods it
+  /// overrides, too; of `@Middleware`, its own alone.
+  ///
+  /// For what lets clients call a service other than through its routes, as
+  /// `angel3_websocket` does: it runs them before the method, which they else
+  /// do not guard. Calls of server code are not guarded.
+  static List<RequestHandler> annotationHandlers(
+    Service service,
+    Reflector reflector, {
+    String? method,
+  }) => handlersOfService(service, reflector, method: method);
+
   /// Generates RESTful routes pointing to this class's methods.
   void addRoutes([Service? service]) {
     _addRoutesInner(service ?? this, bootstrappers);
   }
 
   void _addRoutesInner(Service service, Iterable<RequestHandler> handlerss) {
-    warnIfUndescribed(
-      app.container.reflector,
-      service.runtimeType,
-      app.logger,
-      '@Middleware and @Hooks annotations',
-      skip: const {Service, MapService, AnonymousService},
-    );
+    for (var layer in layersOf(service)) {
+      // One made by `map`, or a HookedService, has no annotations but those
+      // of the one it wraps.
+      if (layer is HookedService || mappedServices[layer] != null) continue;
+      warnIfUndescribed(
+        app.container.reflector,
+        layer.runtimeType,
+        app.logger,
+        '@Middleware, @Hooks and handler annotations',
+        skip: const {Service, MapService, AnonymousService},
+      );
+    }
     var restProvider = {'provider': Providers.rest};
     var handlers = List<RequestHandler>.from(handlerss);
 
-    // Add global middleware if declared on the instance itself
-    var before = getAnnotation<Middleware>(service, app.container.reflector);
+    // Those of the annotations of the service, then, below, of its method.
+    var reflector = app.container.reflector;
+    handlers.addAll(annotationHandlers(service, reflector));
 
-    if (before != null) handlers.addAll(before.handlers);
-
-    var indexMiddleware = getMethodAnnotation<Middleware>(
+    var indexMiddleware = annotationHandlers(
       service,
-      'index',
-      service.index,
-      app.container.reflector,
+      reflector,
+      method: 'index',
     );
-    get(
-      '/',
-      (req, res) {
-        return index(
+    get('/', (req, res) {
+      return index(
+        mergeMap([
+          {'query': req.queryParameters},
+          restProvider,
+          req.serviceParams,
+        ]),
+      );
+    }, middleware: [...handlers, ...indexMiddleware]);
+
+    var createMiddleware = annotationHandlers(
+      service,
+      reflector,
+      method: 'create',
+    );
+    post('/', (req, ResponseContext res) {
+      return req.parseBody().then((_) async {
+        return await create(
+          await _readBody(req, res),
           mergeMap([
             {'query': req.queryParameters},
             restProvider,
             req.serviceParams,
           ]),
-        );
-      },
-      middleware: [
-        ...handlers,
-        ...(indexMiddleware == null) ? [] : indexMiddleware.handlers.toList(),
-      ],
-    );
-
-    var createMiddleware = getMethodAnnotation<Middleware>(
-      service,
-      'create',
-      service.create,
-      app.container.reflector,
-    );
-    post(
-      '/',
-      (req, ResponseContext res) {
-        return req.parseBody().then((_) async {
-          return await create(
-            (await readData!(req, res))!,
-            mergeMap([
-              {'query': req.queryParameters},
-              restProvider,
-              req.serviceParams,
-            ]),
-          ).then((r) {
-            res.statusCode = 201;
-            return r;
-          });
+        ).then((r) {
+          res.statusCode = 201;
+          return r;
         });
-      },
-      middleware: [
-        ...handlers,
-        ...(createMiddleware == null) ? [] : createMiddleware.handlers.toList(),
-      ],
-    );
+      });
+    }, middleware: [...handlers, ...createMiddleware]);
 
-    var readMiddleware = getMethodAnnotation<Middleware>(
+    var readMiddleware = annotationHandlers(service, reflector, method: 'read');
+
+    get('/:id', (req, res) {
+      return read(
+        service._parseId(req.params['id']),
+        mergeMap([
+          {'query': req.queryParameters},
+          restProvider,
+          req.serviceParams,
+        ]),
+      );
+    }, middleware: [...handlers, ...readMiddleware]);
+
+    var modifyMiddleware = annotationHandlers(
       service,
-      'read',
-      service.read,
-      app.container.reflector,
+      reflector,
+      method: 'modify',
     );
 
-    get(
-      '/:id',
-      (req, res) {
-        return read(
+    patch('/:id', (req, res) {
+      return req.parseBody().then((_) async {
+        return await modify(
           service._parseId(req.params['id']),
+          await _readBody(req, res),
           mergeMap([
             {'query': req.queryParameters},
             restProvider,
             req.serviceParams,
           ]),
         );
-      },
-      middleware: [
-        ...handlers,
-        ...(readMiddleware == null) ? [] : readMiddleware.handlers.toList(),
-      ],
-    );
+      });
+    }, middleware: [...handlers, ...modifyMiddleware]);
 
-    var modifyMiddleware = getMethodAnnotation<Middleware>(
+    var updateMiddleware = annotationHandlers(
       service,
-      'modify',
-      service.modify,
-      app.container.reflector,
+      reflector,
+      method: 'update',
     );
-
-    patch(
-      '/:id',
-      (req, res) {
-        return req.parseBody().then((_) async {
-          return await modify(
-            service._parseId(req.params['id']),
-            (await readData!(req, res))!,
-            mergeMap([
-              {'query': req.queryParameters},
-              restProvider,
-              req.serviceParams,
-            ]),
-          );
-        });
-      },
-      middleware: [
-        ...handlers,
-        ...(modifyMiddleware == null) ? [] : modifyMiddleware.handlers.toList(),
-      ],
-    );
-
-    var updateMiddleware = getMethodAnnotation<Middleware>(
-      service,
-      'update',
-      service.update,
-      app.container.reflector,
-    );
-    post(
-      '/:id',
-      (req, res) {
-        return req.parseBody().then((_) async {
-          return await update(
-            service._parseId(req.params['id']),
-            (await readData!(req, res))!,
-            mergeMap([
-              {'query': req.queryParameters},
-              restProvider,
-              req.serviceParams,
-            ]),
-          );
-        });
-      },
-      middleware: [
-        ...handlers,
-        ...(updateMiddleware == null) ? [] : updateMiddleware.handlers.toList(),
-      ],
-    );
-
-    put(
-      '/:id',
-      (req, res) {
-        return req.parseBody().then((_) async {
-          return await update(
-            service._parseId(req.params['id']),
-            (await readData!(req, res))!,
-            mergeMap([
-              {'query': req.queryParameters},
-              restProvider,
-              req.serviceParams,
-            ]),
-          );
-        });
-      },
-      middleware: [
-        ...handlers,
-        ...(updateMiddleware == null) ? [] : updateMiddleware.handlers.toList(),
-      ],
-    );
-
-    var removeMiddleware = getMethodAnnotation<Middleware>(
-      service,
-      'remove',
-      service.remove,
-      app.container.reflector,
-    );
-    delete(
-      '/',
-      (req, res) {
-        // "Remove all" is requested with the id 'null' (see [parseId]), which
-        // only String ids can carry. Check the wrapped [service]: a
-        // HookedService created by `app.use` usually has a `dynamic` Id.
-        if (!service._acceptsId('null')) {
-          throw AngelHttpException.methodNotAllowed();
-        }
-        return remove(
-          'null' as Id,
-          mergeMap([
-            {'query': req.queryParameters},
-            restProvider,
-            req.serviceParams,
-          ]),
-        );
-      },
-      middleware: [
-        ...handlers,
-        ...(removeMiddleware == null) ? [] : removeMiddleware.handlers.toList(),
-      ],
-    );
-
-    delete(
-      '/:id',
-      (req, res) {
-        return remove(
+    post('/:id', (req, res) {
+      return req.parseBody().then((_) async {
+        return await update(
           service._parseId(req.params['id']),
+          await _readBody(req, res),
           mergeMap([
             {'query': req.queryParameters},
             restProvider,
             req.serviceParams,
           ]),
         );
-      },
-      middleware: [
-        ...handlers,
-        ...(removeMiddleware == null) ? [] : removeMiddleware.handlers.toList(),
-      ],
+      });
+    }, middleware: [...handlers, ...updateMiddleware]);
+
+    put('/:id', (req, res) {
+      return req.parseBody().then((_) async {
+        return await update(
+          service._parseId(req.params['id']),
+          await _readBody(req, res),
+          mergeMap([
+            {'query': req.queryParameters},
+            restProvider,
+            req.serviceParams,
+          ]),
+        );
+      });
+    }, middleware: [...handlers, ...updateMiddleware]);
+
+    var removeMiddleware = annotationHandlers(
+      service,
+      reflector,
+      method: 'remove',
     );
+    delete('/', (req, res) {
+      // "Remove all" is requested with the id 'null' (see [parseId]), which
+      // only String ids can carry. Check the wrapped [service]: a
+      // HookedService created by `app.use` usually has a `dynamic` Id.
+      if (!service._acceptsId('null')) {
+        throw AngelHttpException.methodNotAllowed();
+      }
+      return remove(
+        'null' as Id,
+        mergeMap([
+          {'query': req.queryParameters},
+          restProvider,
+          req.serviceParams,
+        ]),
+      );
+    }, middleware: [...handlers, ...removeMiddleware]);
+
+    delete('/:id', (req, res) {
+      return remove(
+        service._parseId(req.params['id']),
+        mergeMap([
+          {'query': req.queryParameters},
+          restProvider,
+          req.serviceParams,
+        ]),
+      );
+    }, middleware: [...handlers, ...removeMiddleware]);
 
     // REST compliance
     put('/', (req, res) => throw AngelHttpException.notFound());

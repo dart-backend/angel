@@ -37,7 +37,13 @@ Future<Map<String, dynamic>> _paramsOf(
   bool refuseRepeated = true,
 }) async {
   if (!body) {
-    _refuseRepeated(req.uri?.queryParametersAll ?? const {});
+    Map<String, List<String>> all;
+    try {
+      all = req.uri?.queryParametersAll ?? const {};
+    } on FormatException catch (e) {
+      throw _malformedQuery(e.message);
+    }
+    _refuseRepeated(all);
     return req.queryParameters;
   }
   try {
@@ -70,6 +76,15 @@ void _refuseRepeated(Map<String, List<String>> all) {
     }
   }
 }
+
+AuthorizationException _malformedQuery(String reason) => AuthorizationException(
+  ErrorResponse(
+    ErrorResponse.invalidRequest,
+    'The query of the request cannot be read: $reason',
+    '',
+  ),
+  statusCode: 400,
+);
 
 AuthorizationException _malformedBody(String reason) => AuthorizationException(
   ErrorResponse(
@@ -422,7 +437,8 @@ abstract class AuthorizationServer<Client, User> {
           ]);
         }
       }
-      if (req.uri?.queryParameters.containsKey('access_token') == true) {
+      // A query that cannot be decoded is a 400, of req.queryParameters.
+      if (req.queryParameters.containsKey('access_token')) {
         logger.warning(
           'An access token was given in the query of a request, where it '
           'may be logged; it is not read (RFC 6750 §2.3).',

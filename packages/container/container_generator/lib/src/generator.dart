@@ -25,6 +25,51 @@ class StaticReflectionGenerator extends Generator {
     inPackage: 'angel3_container',
   );
 
+  /// The annotations that add a middleware to the routes of a controller,
+  /// as `angel3_auth`'s `@RequireRole`: those of a superclass apply to its
+  /// subclasses.
+  static const _handlerAnnotation = TypeChecker.typeNamedLiterally(
+    'HandlerAnnotation',
+    inPackage: 'angel3_framework',
+  );
+
+  /// The annotation that adds middleware of functions, which the framework
+  /// applies to the routes of a [_controller] as it does a
+  /// [_handlerAnnotation].
+  static const _middleware = TypeChecker.typeNamedLiterally(
+    'Middleware',
+    inPackage: 'angel3_framework',
+  );
+
+  /// `@Hooks`, of a service.
+  static const _hooks = TypeChecker.typeNamedLiterally(
+    'Hooks',
+    inPackage: 'angel3_framework',
+  );
+
+  /// A service, whose methods the framework routes to, also those it inherits.
+  static const _service = TypeChecker.typeNamedLiterally(
+    'Service',
+    inPackage: 'angel3_framework',
+  );
+
+  static const _controller = TypeChecker.typeNamedLiterally(
+    'Controller',
+    inPackage: 'angel3_framework',
+  );
+
+  /// Keeps a controller method, and those that override it, off the routes,
+  /// but an override with an [_expose] of its own.
+  static const _noExpose = TypeChecker.typeNamedLiterally(
+    'NoExpose',
+    inPackage: 'angel3_framework',
+  );
+
+  static const _expose = TypeChecker.typeNamedLiterally(
+    'Expose',
+    inPackage: 'angel3_framework',
+  );
+
   @override
   Future<String?> generate(LibraryReader library, BuildStep buildStep) async {
     var classes = <ClassElement>[];
@@ -141,13 +186,21 @@ class StaticReflectionGenerator extends Generator {
       for (var method in clazz.methods)
         if (!method.isStatic && !method.isPrivate && !method.isOperator) method,
     ];
-    if (methods.isNotEmpty) {
-      var described = [
-        for (var method in methods)
-          await _function(method, method.formalParameters, buildStep),
-      ];
-      fields.add('methods: [${described.join(', ')}]');
-    }
+    var functions = [
+      for (var method in methods)
+        await _function(
+          method,
+          method.formalParameters,
+          buildStep,
+          inherited: await _inheritedAnnotations(
+            clazz,
+            buildStep,
+            method: method,
+          ),
+        ),
+      ...await _inheritedServiceMethods(clazz, buildStep),
+    ];
+    if (functions.isNotEmpty) fields.add('methods: [${functions.join(', ')}]');
 
     // The superclasses the library can name, whose declarations it inherits,
     // such as the `@ExposeWs` methods of a base controller.
@@ -162,6 +215,14 @@ class StaticReflectionGenerator extends Generator {
     ];
     if (supertypes.isNotEmpty) {
       fields.add('supertypes: [${supertypes.join(', ')}]');
+    }
+
+    // The handler annotations of the superclasses and mixins, which apply to the routes
+    // of the class too: of those the reflector does not describe, as a
+    // mixin, or a generic or a private base controller, they would be lost.
+    var inherited = await _inheritedAnnotations(clazz, buildStep);
+    if (inherited.isNotEmpty) {
+      fields.add('inheritedAnnotations: [${inherited.join(', ')}]');
     }
 
     // The public instance members, declared or inherited, by name: those of
@@ -237,12 +298,14 @@ class StaticReflectionGenerator extends Generator {
   Future<String> _function(
     Element function,
     List<FormalParameterElement> parameters,
-    BuildStep buildStep,
-  ) async {
+    BuildStep buildStep, {
+    List<String> inherited = const [],
+  }) async {
     var annotations = await _annotations(function, buildStep);
     return "StaticReflectedFunction('${_escape(function.name!)}', "
         '${await _parameters(parameters, buildStep)}'
-        '${annotations == '[]' ? '' : ', annotations: $annotations'})';
+        '${annotations == '[]' ? '' : ', annotations: $annotations'}'
+        '${inherited.isEmpty ? '' : ', inheritedAnnotations: [${inherited.join(', ')}]'})';
   }
 
   Future<String> _parameters(
@@ -285,6 +348,233 @@ class StaticReflectionGenerator extends Generator {
       expressions.add(source);
     }
     return '[${expressions.join(', ')}]';
+  }
+
+  /// The superclasses of [clazz], but `Object`, and the mixins that it and
+  /// they apply, nearest first, each with whether it is a mixin.
+  static Iterable<(InterfaceElement, bool)> _ancestors(
+    ClassElement clazz,
+  ) sync* {
+    InterfaceElement? element = clazz;
+    while (element != null) {
+      for (var mixin in element.mixins.reversed) {
+        yield (mixin.element, true);
+      }
+      var supertype = element.supertype;
+      if (supertype == null || supertype.isDartCoreObject) return;
+      element = supertype.element;
+      yield (element, false);
+    }
+  }
+
+  /// The [HandlerAnnotation]s, and of a controller the `@Middleware`s, which
+  /// the framework does not inherit elsewhere, of the superclasses of [clazz], and of the
+  /// mixins that it and they apply (see [_ancestors]), farthest first, as
+  /// expressions of its library, which the framework applies to its
+  /// routes, as those of its own annotations.
+  ///
+  /// Of every one, so that one the reflector does not describe, as a
+  /// generic, a private, or one not `@injectable`, keeps them. One that
+  /// [clazz]'s library cannot write, as of a name it does not import, fails
+  /// the build, as the routes would be served without its middleware; but
+  /// of a superclass the reflector describes, which keeps it, it is left out.
+  /// It describes no mixin.
+  ///
+  /// With [method], of a method of [clazz], those of the methods of the
+  /// superclasses and mixins that it overrides instead, which the framework applies to
+  /// its route, and their `@noExpose`, which keeps it from being one, unless
+  /// it has an `@Expose`.
+  Future<List<String>> _inheritedAnnotations(
+    ClassElement clazz,
+    BuildStep buildStep, {
+    MethodElement? method,
+  }) async {
+    var library = clazz.library;
+    var isController = _controller.isAssignableFrom(clazz);
+    var unexposable = method != null && !_expose.hasAnnotationOf(method);
+    var perClass = <List<String>>[];
+    for (var (base, isMixin) in _ancestors(clazz)) {
+      Element annotated = base;
+      if (method != null) {
+        var overridden = base.methods.where(
+          (m) => m.name == method.name && !m.isStatic,
+        );
+        if (overridden.isEmpty) continue;
+        annotated = overridden.first;
+      }
+      var expressions = await _handlerExpressions(
+        annotated,
+        clazz,
+        base,
+        buildStep,
+        (type) =>
+            _handlerAnnotation.isAssignableFromType(type) ||
+            (isController && _middleware.isAssignableFromType(type)) ||
+            (unexposable && _noExpose.isAssignableFromType(type)),
+        described: _describes(base, isMixin, library),
+        of: method == null
+            ? '${base.name}, which ${clazz.name} '
+                  '${isMixin ? 'mixes in' : 'extends'}'
+            : '${base.name}.${method.name}, which ${clazz.name}.'
+                  '${method.name} overrides',
+        routes: method == null
+            ? 'the routes of ${clazz.name}'
+            : 'the route of ${clazz.name}.${method.name}',
+        element: method ?? clazz,
+      );
+      perClass.add(expressions);
+    }
+    return [for (var expressions in perClass.reversed) ...expressions];
+  }
+
+  /// Whether the reflector describes [base], an ancestor of a class of
+  /// [library] (see [_ancestors]), with generated data of its own.
+  static bool _describes(
+    InterfaceElement base,
+    bool isMixin,
+    LibraryElement library,
+  ) =>
+      !isMixin &&
+      base.typeParameters.isEmpty &&
+      !base.isPrivate &&
+      _nameable(base, library) != null &&
+      _injectable.hasAnnotationOf(base);
+
+  /// The annotations of [annotated], which is [base] or a method of it, whose
+  /// type [applies], as expressions of the library of [clazz].
+  ///
+  /// One that the library cannot write fails the build, with an error that
+  /// names it as one [of] the base, and the [routes] that would be served
+  /// without it; or is left out if [base] is [described], so that its own
+  /// data has it.
+  Future<List<String>> _handlerExpressions(
+    Element annotated,
+    ClassElement clazz,
+    InterfaceElement base,
+    BuildStep buildStep,
+    bool Function(DartType type) applies, {
+    required bool described,
+    required String of,
+    required String routes,
+    required Element element,
+  }) async {
+    var library = clazz.library;
+    var node = await buildStep.resolver.astNodeFor(
+      annotated.firstFragment,
+      resolve: true,
+    );
+    var metadata = switch (node) {
+      AnnotatedNode(:var metadata) => metadata,
+      _ => const <Annotation>[],
+    };
+    var expressions = <String>[];
+    for (var annotation in metadata) {
+      var type = annotation.elementAnnotation?.computeConstantValue()?.type;
+      if (type == null || !applies(type)) continue;
+      var source = base.library == library
+          ? _qualifiedSource(annotation)
+          : _sourceIn(annotation, library);
+      if (source != null) {
+        expressions.add(source);
+      } else if (!described) {
+        throw InvalidGenerationSourceError(
+          '${annotation.toSource()}, an annotation of $of, names what this '
+          'library does not import, so the generated code cannot apply it '
+          'to $routes, which would then be served without it. Import what '
+          'it names in this library, as ${base.name}\'s library does.',
+          element: element,
+        );
+      }
+    }
+    return expressions;
+  }
+
+  /// The methods of a service that the framework routes to.
+  static const _serviceMethods = [
+    'index',
+    'read',
+    'create',
+    'modify',
+    'update',
+    'remove',
+  ];
+
+  /// Descriptions of the methods that [clazz], a service, inherits without
+  /// overriding them, and the framework routes to, whose annotations guard
+  /// their routes: of a superclass or mixin that the reflector does not
+  /// describe, they would be lost. Only their annotations are described.
+  Future<List<String>> _inheritedServiceMethods(
+    ClassElement clazz,
+    BuildStep buildStep,
+  ) async {
+    if (!_service.isAssignableFrom(clazz)) return const [];
+    var functions = <String>[];
+    for (var name in _serviceMethods) {
+      if (clazz.methods.any((m) => m.name == name && !m.isStatic)) continue;
+      List<String>? own;
+      var perClass = <List<String>>[];
+      for (var (base, isMixin) in _ancestors(clazz)) {
+        var described = _describes(base, isMixin, clazz.library);
+        // Its own data describes the method, or the one that it inherits.
+        if (described && own == null) break;
+        var method = base.methods
+            .where((m) => m.name == name && !m.isStatic)
+            .firstOrNull;
+        if (method == null) continue;
+        // The one that runs, whose `@Middleware`s and `@Hooks` apply too.
+        var runs = own == null && !method.isAbstract;
+        var expressions = await _handlerExpressions(
+          method,
+          clazz,
+          base,
+          buildStep,
+          (type) =>
+              _handlerAnnotation.isAssignableFromType(type) ||
+              (runs &&
+                  (_middleware.isAssignableFromType(type) ||
+                      _hooks.isAssignableFromType(type))),
+          described: described,
+          of: '${base.name}.$name, which ${clazz.name} inherits',
+          routes: 'the route of ${clazz.name}.$name',
+          element: clazz,
+        );
+        if (runs) {
+          own = expressions;
+        } else {
+          perClass.add(expressions);
+        }
+      }
+      var inherited = [for (var e in perClass.reversed) ...e];
+      if (own == null || (own.isEmpty && inherited.isEmpty)) continue;
+      functions.add(
+        "StaticReflectedFunction('$name', const []"
+        '${own.isEmpty ? '' : ', annotations: [${own.join(', ')}]'}'
+        '${inherited.isEmpty ? '' : ', inheritedAnnotations: [${inherited.join(', ')}]'})',
+      );
+    }
+    return functions;
+  }
+
+  /// [annotation], of another library, as an expression of [library], with
+  /// every name it uses as [library] writes it; or `null` if [library] cannot
+  /// write one, as it does not import it, or it is private.
+  static String? _sourceIn(Annotation annotation, LibraryElement library) {
+    var names = _TopLevelNames();
+    annotation.accept(names);
+    var result = annotation.toSource();
+    var start = annotation.offset;
+    // From the end, so the offsets of earlier names stay valid.
+    for (var (offset, end, element) in names.references.reversed) {
+      if (element == null) return null;
+      var name = _nameable(element, library);
+      if (name == null) return null;
+      var at = offset - start;
+      result =
+          '${result.substring(0, at)}$name${result.substring(end - start)}';
+    }
+    // Without the leading `@`.
+    result = result.substring(1);
+    return annotation.arguments == null ? result : 'const $result';
   }
 
   /// The annotation as an expression: its constant, or a `const` constructor
@@ -475,6 +765,73 @@ String reflectionVariableName(String path) {
 
 /// Finds the static class members a node names without their class, with the
 /// class name to qualify each with.
+/// The names of top-level declarations that a node uses, with the import
+/// prefix they are written with, if any: each as its offset, its end and
+/// what it names (`null` if that is unknown).
+class _TopLevelNames extends RecursiveAstVisitor<void> {
+  final references = <(int, int, Element?)>[];
+
+  static bool _isTopLevel(Element? element) =>
+      element != null && element.enclosingElement is LibraryElement;
+
+  @override
+  void visitPrefixedIdentifier(PrefixedIdentifier node) {
+    if (node.prefix.element is PrefixElement) {
+      references.add((node.offset, node.end, node.identifier.element));
+      return;
+    }
+    super.visitPrefixedIdentifier(node);
+  }
+
+  @override
+  void visitNamedType(NamedType node) {
+    var prefix = node.importPrefix;
+    if (prefix != null) {
+      references.add((prefix.offset, node.name.end, node.element));
+    } else if (_isTopLevel(node.element)) {
+      references.add((node.name.offset, node.name.end, node.element));
+    }
+    node.typeArguments?.accept(this);
+  }
+
+  @override
+  void visitSimpleIdentifier(SimpleIdentifier node) {
+    var element = node.element;
+    // The name of an annotation, as `@A()`, names its class; not its
+    // constructor's name, as of `@A.named()`, written after it.
+    var parent = node.parent;
+    if (element is ConstructorElement &&
+        parent is Annotation &&
+        parent.constructorName == node) {
+      return;
+    }
+    if (element is ConstructorElement && parent is Annotation) {
+      element = element.enclosingElement;
+    }
+    if (_isTopLevel(element)) {
+      references.add((node.offset, node.end, element));
+    } else if (element
+        case ExecutableElement(
+          isStatic: true,
+          enclosingElement: InterfaceElement(),
+        )
+        when !_isQualified(node)) {
+      // A static member written without its class, inside it.
+      return references.add((node.offset, node.end, null));
+    }
+    super.visitSimpleIdentifier(node);
+  }
+
+  static bool _isQualified(SimpleIdentifier node) {
+    var parent = node.parent;
+    return (parent is PrefixedIdentifier && parent.identifier == node) ||
+        (parent is PropertyAccess && parent.propertyName == node) ||
+        (parent is MethodInvocation &&
+            parent.methodName == node &&
+            parent.target != null);
+  }
+}
+
 class _StaticReferences extends RecursiveAstVisitor<void> {
   final references = <(int, String)>[];
 

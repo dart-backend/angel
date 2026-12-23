@@ -1,5 +1,5 @@
 name: angel3_container_generator
-version: 10.1.0
+version: 10.1.1
 description: Generates the reflection data Angel3's container needs to construct @injectable classes, so it works without dart:mirrors (e.g. in AOT-compiled apps).
 homepage: https://angel3-framework.web.app/
 repository: https://github.com/dart-backend/angel/
@@ -10,7 +10,7 @@ environment:
   sdk: '>=3.14.0 <4.0.0'
 dependencies:
   analyzer: ^14.0.0
-  angel3_container: ^10.0.0
+  angel3_container: ^10.2.0
   build: ^5.0.0
   path: ^1.9.0
   source_gen: ^4.0.0

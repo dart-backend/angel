@@ -3,6 +3,7 @@ import 'package:angel3_framework/angel3_framework.dart';
 import 'package:angel3_framework/http.dart';
 import 'package:logging/logging.dart';
 
+/// The server that `example/client/example_client.dart` signs in to.
 void main() async {
   const Map<String, String> user = {'username': 'foo', 'password': 'bar'};
   var localOpts = AngelAuthOptions<Map<String, String>>(
@@ -21,7 +22,8 @@ void main() async {
       return user;
     }
 
-    return {};
+    // Of no user: a 401.
+    return null;
   }, allowBasic: false);
 
   app.post('/auth/local', auth.authenticate('local', localOpts));
@@ -36,4 +38,5 @@ void main() async {
     });
 
   await http.startServer('127.0.0.1', 3000);
+  print('Listening at ${http.uri}');
 }

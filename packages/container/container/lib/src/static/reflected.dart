@@ -79,8 +79,12 @@ class StaticReflectedClass extends ReflectedClass {
   @override
   final List<Type> supertypes;
 
-  /// [annotations] are the class's, as values; [methods] its public instance
-  /// methods, as [declarations].
+  @override
+  final List<ReflectedInstance> inheritedAnnotations;
+
+  /// [annotations] are the class's, as values, and [inheritedAnnotations]
+  /// those of its superclasses not among [supertypes], as values too;
+  /// [methods] its public instance methods, as [declarations].
   StaticReflectedClass(
     String name,
     Type reflectedType, {
@@ -89,8 +93,12 @@ class StaticReflectedClass extends ReflectedClass {
     this.getMember,
     this.supertypes = const [],
     List<Object> annotations = const [],
+    List<Object> inheritedAnnotations = const [],
     List<StaticReflectedFunction> methods = const [],
-  }) : super(
+  }) : inheritedAnnotations = [
+         for (var a in inheritedAnnotations) StaticReflectedInstance.of(a),
+       ],
+       super(
          name,
          const [],
          [for (var a in annotations) StaticReflectedInstance.of(a)],
@@ -130,12 +138,21 @@ class StaticReflectedClass extends ReflectedClass {
 /// A [ReflectedFunction] that describes a function or method, but cannot be
 /// invoked.
 class StaticReflectedFunction extends ReflectedFunction {
-  /// [annotations] are the function's, as values.
+  @override
+  final List<ReflectedInstance> inheritedAnnotations;
+
+  /// [annotations] are the function's, as values, and [inheritedAnnotations]
+  /// those of the methods it overrides that [ReflectedClass.supertypes] does
+  /// not describe, as values too.
   StaticReflectedFunction(
     String name,
     List<ReflectedParameter> parameters, {
     List<Object> annotations = const [],
-  }) : super(
+    List<Object> inheritedAnnotations = const [],
+  }) : inheritedAnnotations = [
+         for (var a in inheritedAnnotations) StaticReflectedInstance.of(a),
+       ],
+       super(
          name,
          const [],
          [for (var a in annotations) StaticReflectedInstance.of(a)],

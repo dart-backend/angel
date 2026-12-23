@@ -15,11 +15,31 @@ class _User {
   Map<String, dynamic> toJson() => {'handle': handle};
 }
 
+String _requiredEnv(String name) {
+  var value = Platform.environment[name];
+  if (value == null || value.isEmpty) {
+    stderr.writeln('Set $name to that of your Twitter app.');
+    exit(64);
+  }
+  return value;
+}
+
+/// Signs users in with the Twitter app of the environment, whose callback URL is
+/// `http://localhost:3000/auth/twitter/callback`:
+///
+/// ```sh
+/// TWITTER_CLIENT_ID=... TWITTER_CLIENT_SECRET=... dart run example/example.dart
+/// ```
 void main() async {
+  var clientId = _requiredEnv('TWITTER_CLIENT_ID');
+  var clientSecret = _requiredEnv('TWITTER_CLIENT_SECRET');
+
   var app = Angel();
   var http = AngelHttp(app);
   var auth = AngelAuth<_User>(
-    jwtKey: 'AUTH_TWITTER_SECRET',
+    // So that JWTs stay valid across restarts; by default, a random key of
+    // each run.
+    jwtKey: Platform.environment['JWT_KEY'],
     allowCookie: false,
     serializer: (user) async => user.handle,
     deserializer: (screenName) async {
@@ -31,12 +51,8 @@ void main() async {
 
   auth.strategies['twitter'] = TwitterStrategy(
     ExternalAuthOptions(
-      clientId:
-          Platform.environment['TWITTER_CLIENT_ID'] ??
-          'qlrBWXneoSYZKS2bT4TGHaNaV',
-      clientSecret:
-          Platform.environment['TWITTER_CLIENT_SECRET'] ??
-          'n2oA0ZtR7TzYincpMYElRpyYovAQlhYizTkTm2x5QxjH6mLVyE',
+      clientId: clientId,
+      clientSecret: clientSecret,
       redirectUri:
           Platform.environment['TWITTER_REDIRECT_URI'] ??
           'http://localhost:3000/auth/twitter/callback',

@@ -13,7 +13,7 @@ In your `pubspec.yaml`:
 
 ```yaml
 dev_dependencies:
-  angel3_test: ^10.0.0
+  angel3_test: ^10.1.1
 ```
 
 ## Usage
@@ -54,6 +54,10 @@ ws.service('api/users').onCreated.listen(...);
 ws.onData.listen(...);
 ```
 
+### Startup and shutdown hooks
+
+`connectTo` runs the app's `startupHooks`, and those of the apps mounted on it. `client.close()` runs their `shutdownHooks` and closes the app, as a server does, and fails if one of the hooks fails. A closed app cannot be started again, so make a new one for each test, as in `setUp` above.
+
 ### Matchers
 
 Several `Matcher`s are bundled with this package, and run on any `package:http` `Response`, not just those returned by Angel.
@@ -67,7 +71,7 @@ test('foo', () async {
         hasContentType(ContentType.json),
         hasContentType('application/json'),
         hasHeader('server'), // Assert header present
-        hasHeader('server', 'angel'), // Assert header present with value
+        hasHeader('server', 'Angel3'), // Assert header present with value
         hasHeader('foo', ['bar', 'baz']), // ... Or multiple values
         hasBody(), // Assert non-empty body
         hasBody('{"foo":"bar"}') // Assert specific body

@@ -13,7 +13,7 @@ In your `pubspec.yaml` file:
 
 ```yaml
 dependencies:
-  angel3_paginate: ^10.0.0
+  angel3_paginate: ^10.1.0
 ```
 
 ## Usage

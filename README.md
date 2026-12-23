@@ -19,6 +19,8 @@ The available features in Angel3 include:
 
 * OAuth2 Authentication, as a client and as an OAuth 2.0 / 2.1 authorization server
 * OpenID Connect Provider
+* SAML 2.0 single sign-on, as a service provider
+* Role and permission based access control, for routes, controllers and services
 * Mutual TLS (mTLS) client certificates, and certificate-bound OAuth2 tokens (RFC 8705)
 * WebSocket
 * HTTP/2
@@ -56,7 +58,7 @@ They can broadly be categorized as follows:
    * mongo, rethinkdb, sembast: Specialized services for MongoDB, RethinkDB, and Sembast (a NoSQL local database).
    * file_service: A service that persists data to a JSON file, for development.
 3. Authentication & Security
-   * auth: Core authentication abstractions and strategies (local, token-based).
+   * auth: Core authentication abstractions and strategies (local, token-based), with roles and permissions.
    * auth_client & auth_server: Out-of-the-box support for OAuth2 authentication flows, as a client and as a server. The server follows OAuth 2.1 (PKCE by default, no implicit grant), with token introspection, revocation, dynamic client registration and mutual TLS.
    * oidc_server: An OpenID Connect Provider built on auth_server: ID tokens, a JWKS endpoint, discovery, UserInfo and logout.
    * auth_twitter: Authentication with Twitter OAuth 1.0a.
@@ -103,12 +105,11 @@ Branch: `master`
 
 ### Release Notes (version: 10.0.0)
 
-* New packages: `angel3_oidc_server`, an OpenID Connect Provider on top of `angel3_auth_server`,
+* New packages: `angel3_oidc_server`, an OpenID Connect Provider on top of `angel3_auth_server`
 * Framework: graceful shutdown, in which requests in progress finish before the shutdown hooks run; malformed requests are a 400 instead of a 500
 * ORM: `@HasMany` and `@ManyToMany` are loaded with a query each instead of joins, nested transactions use savepoints on PostgreSQL.
 * ORM: MySQL and MariaDB switch to using the `mysql_dart` driver
-* ORM: Requires PostgreSQL 16 or later, MySQL 8 or later, or MariaDB 10.2 or later
-* ORM: SQLite support with `angel3_orm_sqlite:10.1.0`
+* ORM: Requires PostgreSQL 14 or later, MySQL 8 or later, or MariaDB 10.2 or later
 * Security: Added CSRF protection (`CsrfFilter`) to `angel3_security`
 * Security: JWTs expire after a day by default and expired ones are no longer revived (`angel3_auth`)
 * Security: Added PKCE verifier to OAuth2 login
@@ -120,18 +121,29 @@ Branch: `master`
 
 ### Release Notes (since 10.0.0)
 
-Minor releases of single packages, listed in full in each `CHANGELOG.md`:
+Releases of single packages, listed in full in each package's `CHANGELOG.md`:
 
+* New package `angel3_orm_sqlite`: SQLite support for the ORM
 * New package `angel3_openapi`: OpenAPI 3.1 documents of the routes and services, with a Swagger UI page
 * New package `angel3_prometheus`: Prometheus metrics of the requests and the process, with a port for each instance of `angel3_production`
-* Support Mutual TLS(RFC 8705)
+* New package `angel3_auth_saml2`: SAML 2.0 single sign-on, as a service provider
+* Mutual TLS, with client certificates and certificate-bound OAuth2 tokens (RFC 8705)
 * Performance improvements for `angel3_framework:10.3.0` and `angel3_route:10.2.0`
-* ORM: Support UUID as primary key
+* ORM: Requires PostgreSQL 16 or later
+* ORM: UUID primary keys, JSON columns of `@serializable` classes, SQLite migrations, and a database for each tenant
+
+### Coming in the next release
+
+These changes are in this repository, but not on pub.dev yet. `angel3_framework` 10.5.0 and `angel3_auth` 10.3.0 have breaking changes: read the change logs of the [framework](packages/framework/CHANGELOG.md) and of [auth](packages/security/auth/CHANGELOG.md) before upgrading.
+
+* Roles and permissions in `angel3_auth`, as with `requireRole`, `@RequireRole` and `restrictToOwner`
+* Framework: mounted apps start and close with the app they are mounted on, and annotations of your own can add a middleware to a controller
+* Security: in production, the text of unexpected errors is not sent to the client, and the fields that `validate` removes no longer reach a service
+* WebSocket: sockets are signed in with the JWT of their upgrade request, and refused once it expires
 
 ### What is in the pipeline?
 
 * Performance optimization
-* Out of the box SAML2 support
 * Expand ORM to support
   * SQL Server
   * Oracle DB
@@ -252,7 +264,7 @@ If you are interested in contributing to Angel3 framework please check out the [
 
 3. Download and install [Dart](https://dart.dev/get-dart). Minimum 3.14.0.
 
-4. Install `melos` 8.9 or later
+4. Install `melos` 8.11 or later
 
    ```bash
    dart pub global activate melos

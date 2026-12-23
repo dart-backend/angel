@@ -75,13 +75,21 @@ class RedirectMessage {
     if (rawQuery.length > maxLength) {
       throw Saml2Exception('The message is too long.');
     }
+    String decode(String value) {
+      try {
+        return Uri.decodeQueryComponent(value);
+      } on ArgumentError {
+        throw Saml2Exception('The query is not URL-encoded.');
+      } on FormatException {
+        throw Saml2Exception('The query is not UTF-8.');
+      }
+    }
+
     final raw = <String, String>{};
     for (final pair in rawQuery.split('&')) {
       if (pair.isEmpty) continue;
       final equals = pair.indexOf('=');
-      final key = Uri.decodeQueryComponent(
-        equals < 0 ? pair : pair.substring(0, equals),
-      );
+      final key = decode(equals < 0 ? pair : pair.substring(0, equals));
       if (const {
             'SAMLRequest',
             'SAMLResponse',
@@ -96,14 +104,6 @@ class RedirectMessage {
     }
     final encoded = raw[parameter];
     if (encoded == null) throw Saml2Exception('The query has no $parameter.');
-
-    String decode(String value) {
-      try {
-        return Uri.decodeQueryComponent(value);
-      } on ArgumentError {
-        throw Saml2Exception('The query is not URL-encoded.');
-      }
-    }
 
     final Uint8List deflated;
     try {

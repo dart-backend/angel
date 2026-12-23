@@ -11,6 +11,8 @@ import 'package:angel3_route/string_util.dart';
 import 'package:uuid/uuid.dart';
 import 'package:meta/meta.dart';
 
+import 'http2_response_context.dart';
+
 class Http2RequestContext extends RequestContext<ServerTransportStream?> {
   final StreamController<List<int>> _body = StreamController();
   @override
@@ -42,7 +44,7 @@ class Http2RequestContext extends RequestContext<ServerTransportStream?> {
     var req = Http2RequestContext._(app.container.createChild())
       ..app = app
       .._socket = socket
-      .._stream = stream;
+      .._stream = Http2ResponseContext.endNoting(stream);
     if (socket is SecureSocket) {
       try {
         req._clientCertificate = socket.peerCertificate;
@@ -255,7 +257,8 @@ class Http2RequestContext extends RequestContext<ServerTransportStream?> {
   @override
   List<Cookie> get cookies => _cookies;
 
-  /// The underlying HTTP/2 [ServerTransportStream].
+  /// The underlying HTTP/2 [ServerTransportStream], the same as the
+  /// [Http2ResponseContext.stream] of the response.
   ServerTransportStream? get stream => _stream;
 
   @override

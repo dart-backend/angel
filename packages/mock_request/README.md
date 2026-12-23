@@ -17,7 +17,7 @@ In your `pubspec.yaml`:
 
 ```yaml
 dev_dependencies:
-  angel3_mock_request: ^10.0.0
+  angel3_mock_request: ^10.1.0
 ```
 
 ## Usage

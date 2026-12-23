@@ -16,8 +16,12 @@ export 'angel3_websocket.dart';
 
 /// Queries an Angel server via WebSockets.
 class WebSockets extends BaseWebSocketClient {
-  WebSockets(String baseUrl, {super.reconnectOnClose, super.reconnectInterval})
-    : super(http.IOClient(), baseUrl);
+  WebSockets(
+    String baseUrl, {
+    super.reconnectOnClose,
+    super.reconnectInterval,
+    super.reconnectTimeout,
+  }) : super(http.IOClient(), baseUrl);
 
   @override
   Stream<String> authenticateViaPopup(

@@ -35,7 +35,7 @@ In your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  angel3_html: ^10.0.0
+  angel3_html: ^10.1.0
 ```
 
 ## Usage

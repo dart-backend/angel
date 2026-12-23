@@ -1,5 +1,12 @@
 # Change Log
 
+## 10.4.0
+
+### New in 10.4.0
+
+* **Router factories:** A subclass of `Router` can override `createChain` and `createGroup` to choose the routers that `chain`, `group` and `groupAsync` make
+* **Change count:** `Router.changeCount` counts the routes and routers added to any router, so that what is worked out from a tree of routers, as `angel3_framework` does for each request, can be kept until it changes
+
 ## 10.3.0
 
 ### Changes in 10.3.0
@@ -12,12 +19,12 @@
 
 * **Browser:** An app that imports `package:angel3_route/browser.dart` compiles to JavaScript, where the web compilers failed with `Function converted via 'toJS' contains invalid types in its function signature` (in `prepareAnchors` and the hash router's `listen`)
 * **Hash routing:** The hash router listens for `hashchange`, so it resolves the route when the hash changes, where it listened for an event named `hash`, which browsers never fire, and resolved the route only once, when it started
-* **Links:** `prepareAnchors` routes the clicks of the links that have an `href` attribute, and no `download` or `target` attribute or `rel="external"`, and goes to their `href` as written, as `/a`. It took over every link that was not `rel="external"`, by checking the JavaScript properties of the link, which every link has, in place of its attributes, and went to the link's absolute URL, which the router did not resolve. A link is prepared once, and marked with a `dynamic` attribute
+* **Links:** `prepareAnchors` leaves alone links without an `href`, or with `download`, `target` or `rel="external"`, where it took over nearly every link. It goes to the `href` as written, such as `/a`, not to the absolute URL, which the router did not resolve
 * **Push state:** The back and forward buttons resolve the route of the history entry, which the push state router saves as a JavaScript object, where it saved a boxed Dart object, which `handleState` did not read, so it resolved no route. `handleState` takes the entry's state as a `JSAny?`
 * **Listening:** `BrowserRouter(listen: true)` starts listening, where it threw `Bad state: The router is already listening for page changes`, as it called `listen` twice
 * **Push state:** A page without a `<base href>` throws the `StateError` that says so, where it threw a null check error
 * **Push state:** Going to a path without a route, as a link's, or back to a history entry whose path has no route, changes the location and resolves nothing, as with the hash router, where it threw `Bad state: No element`
-* **Parameters:** Going to the same route with other parameters, as from `/user/1` to `/user/2`, fires `onResolve` and `onRoute`, where the routers ignored it. The push state router saves the path in the history entry, where it saved the route's, as `/user/:id`, so going back restores the entry's parameters
+* **Parameters:** Going to the same route with other parameters, as from `/user/1` to `/user/2`, fires `onResolve` and `onRoute`. With the push state router, going back restores the parameters
 * **Example:** The push state example's `<base href>` is `/push_state/`, so its page loads its script from `push_state/`, where it looked for it at the root of the site
 
 ## 10.2.0
@@ -28,9 +35,9 @@
 
 ### Fixes in 10.2.0
 
-* **Matching:** A route is matched with a single `RegExp`, compiled once, instead of its parser, so a path that is not in the router's cache, such as one with a new parameter value, resolves 2 to 6 times faster. It matches exactly as the parser does: each segment takes the first match of its pattern, without backtracking into an earlier one. A route whose inline pattern has a backreference or a named group, or whose wildcard has a group, escape or `|` beside it, is still matched with its parser
+* **Matching:** A route is matched with a single `RegExp`, so that a path not in the router's cache resolves 2 to 6 times faster. What matches is unchanged
 * **Caching:** The cache of `enableCache` is an `LruMap`. Evicting from it took time that grew with the paths evicted before (about 1.9 µs a resolution, once it was full of distinct paths), and now takes constant time; a cached path is also found faster, as it is no longer removed and added again
-* **Paths:** `stripStraySlashes` no longer throws a `RangeError` on an empty string, and is about 40 times faster (40 ns, against 1.6 µs for the `RegExp` it replaces, on a path such as `/user/42`). `stripStray` and `stripRegexStraySlashes` strip a needle of more than one character, such as `\/`, which they did not
+* **Paths:** `stripStraySlashes` no longer throws on an empty string, and is about 40 times faster. `stripStray` and `stripRegexStraySlashes` strip needles of more than one character
 
 ## 10.1.0
 
@@ -41,13 +48,13 @@
 ### Fixes in 10.1.0
 
 * **Names:** A route keeps its `name` in the routes of a group or a mounted router, and of `flatten`, so `navigate` finds a named route of a group, where the name was dropped
-* **Performance:** A route is matched against a path only if the path starts with the constant segments that begin the route, as `users/` of `/users/:id`, so resolving a path no longer parses every route. With 122 routes, resolving `/` takes 13 µs where it took 2.3 ms, which an app pays on every request outside production, where resolutions are not cached
+* **Performance:** Resolving a path no longer parses every route. With 122 routes, resolving `/` takes 13 µs, not 2.3 ms, which an app pays on every request outside production
 
 ## 10.0.1
 
 ### Fixes in 10.0.1
 
-* **Performance:** `Router.routes` keeps the routes of mounted routers, such as those of a `group`, until a route is added to the router or to one mounted in it, where it made new ones, so their path parsers were compiled again, on every resolution. Resolving a request in a router of route groups is about 20 times faster outside production mode, as fast as with the same routes added without a group. The list it returns is unmodifiable
+* **Performance:** Resolving a request with route groups is about 20 times faster outside production mode. The list that `Router.routes` returns is unmodifiable
 
 ## 10.0.0
 

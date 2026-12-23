@@ -118,6 +118,12 @@ void main() {
     expect(response, hasStatus(401));
   });
 
+  test('a query that cannot be decoded is a 400', () async {
+    // Not UTF-8.
+    var response = await get('/me?x=%ff');
+    expect(response, hasStatus(400));
+  });
+
   test('an unknown token is invalid_token', () async {
     expectRefused(
       await get('/me', authorization: 'Bearer nope'),

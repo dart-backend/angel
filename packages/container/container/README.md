@@ -13,7 +13,7 @@ In your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  angel3_container: ^10.0.0
+  angel3_container: ^10.2.0
 ```
 
 ## Usage
@@ -72,6 +72,8 @@ This package does not use `dart:mirrors`. Pick a `Reflector` backend:
 * `EmptyReflector` or `ThrowingReflector`, from this package, when everything is registered explicitly
 
 Before 10.0.0, `MirrorsReflector` was imported from `package:angel3_container/mirrors.dart`. Add `angel3_container_mirrors` to your dependencies and import `package:angel3_container_mirrors/angel3_container_mirrors.dart` instead.
+
+A `Reflector` of your own can list the annotations of superclasses, and of overridden methods, that it does not describe itself in `ReflectedClass.inheritedAnnotations` and `ReflectedFunction.inheritedAnnotations`. Angel3 applies those of controllers to their routes. `StaticReflectedClass` and `StaticReflectedFunction` take them as arguments, and `angel3_container_generator` fills them in.
 
 ### With Angel3
 

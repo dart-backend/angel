@@ -10,7 +10,15 @@ import 'default_headers.dart';
 import 'http2_request_context.dart';
 
 class Http2ResponseContext extends ResponseContext<ServerTransportStream> {
+  /// The stream of the response, and of its request: the one it was made
+  /// with, but that it notes
+  /// when it is ended, by `outgoingMessages.close()` or a message of
+  /// `endStream`, whichever way it is reached, so that a driver lets a
+  /// detached response that its handler ended, then failed, finish sending.
   final ServerTransportStream stream;
+
+  /// The stream the response was made with, under [stream].
+  final ServerTransportStream _raw;
 
   @override
   ServerTransportStream get rawResponse => stream;
@@ -36,10 +44,11 @@ class Http2ResponseContext extends ResponseContext<ServerTransportStream> {
 
   Http2ResponseContext(
     Angel? app,
-    this.stream,
+    ServerTransportStream stream,
     this._req, {
     @internal this.defaultHeaders,
-  }) {
+  }) : _raw = stream is _EndNotingStream ? stream._stream : stream,
+       stream = endNoting(stream) {
     this.app = app;
     _targetUri = _req?.uri;
   }
@@ -54,11 +63,37 @@ class Http2ResponseContext extends ResponseContext<ServerTransportStream> {
   /// Returns a [List] of all resources that have [push]ed to the client.
   List<Http2ResponseContext> get pushes => List.unmodifiable(_pushes);
 
+  /// [stream], to which the handler writes the response itself. Ending it,
+  /// through this, [stream] or [rawResponse], which are the same, lets a
+  /// driver finish sending it if the handler then fails.
   @override
   ServerTransportStream detach() {
     _isDetached = true;
     return stream;
   }
+
+  /// The streams that were ended through their [endNoting].
+  static final Expando<bool> _ended = Expando('ended');
+
+  static final Expando<_EndNotingStream> _endNoting = Expando('endNoting');
+
+  /// [stream], but that it notes when it is ended (see [endedByHandler]): the
+  /// same one each time, which a request and its response share.
+  @internal
+  static ServerTransportStream endNoting(ServerTransportStream stream) =>
+      stream is _EndNotingStream
+      ? stream
+      : _endNoting[stream] ??= _EndNotingStream(stream);
+
+  /// Whether [stream], as the driver made it, was ended through the [stream]
+  /// of its response or of its request, as by the handler of a detached
+  /// response.
+  @internal
+  static bool endedByHandler(ServerTransportStream stream) =>
+      _ended[stream] ?? false;
+
+  @override
+  bool get isDetached => _isDetached;
 
   @override
   RequestContext? get correspondingRequest => _req;
@@ -134,7 +169,7 @@ class Http2ResponseContext extends ResponseContext<ServerTransportStream> {
     }
 
     stream.sendHeaders(headers);
-    _sentHeaders[stream] = true;
+    _sentHeaders[_raw] = true;
     return _streamInitialized = true;
   }
 
@@ -344,4 +379,76 @@ class _StreamDataSink implements Sink<List<int>> {
 
   @override
   void close() {}
+}
+
+/// The [Http2ResponseContext.stream] of [_stream]: [_stream] itself, but
+/// that it notes when it is ended.
+class _EndNotingStream extends ServerTransportStream {
+  final ServerTransportStream _stream;
+
+  @override
+  late final StreamSink<StreamMessage> outgoingMessages = _EndingSink(
+    _stream.outgoingMessages,
+    () => Http2ResponseContext._ended[_stream] = true,
+  );
+
+  _EndNotingStream(this._stream);
+
+  @override
+  int get id => _stream.id;
+
+  @override
+  Stream<StreamMessage> get incomingMessages => _stream.incomingMessages;
+
+  @override
+  set onTerminated(void Function(int?) value) => _stream.onTerminated = value;
+
+  @override
+  void terminate() => _stream.terminate();
+
+  @override
+  bool get canPush => _stream.canPush;
+
+  @override
+  ServerTransportStream push(List<Header> requestHeaders) =>
+      _stream.push(requestHeaders);
+}
+
+/// [_sink], which calls [_onEnd] once a message of `endStream` is added to
+/// it, or it is closed, unless [_sink] refuses that, as while a stream is
+/// added. Of a stream added, a message is noted as [_sink] takes it.
+class _EndingSink implements StreamSink<StreamMessage> {
+  final StreamSink<StreamMessage> _sink;
+  final void Function() _onEnd;
+
+  _EndingSink(this._sink, this._onEnd);
+
+  StreamMessage _noted(StreamMessage message) {
+    if (message.endStream) _onEnd();
+    return message;
+  }
+
+  @override
+  void add(StreamMessage event) {
+    _sink.add(event);
+    _noted(event);
+  }
+
+  @override
+  void addError(Object error, [StackTrace? stackTrace]) =>
+      _sink.addError(error, stackTrace);
+
+  @override
+  Future addStream(Stream<StreamMessage> stream) =>
+      _sink.addStream(stream.map(_noted));
+
+  @override
+  Future close() {
+    var closed = _sink.close();
+    _onEnd();
+    return closed;
+  }
+
+  @override
+  Future get done => _sink.done;
 }

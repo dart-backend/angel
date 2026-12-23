@@ -16,11 +16,11 @@
       var ws = new WebSocket(url);
       window.ws = ws;
       ws.onmessage = function(msg) {
-        console.info(JSON.parse(JSON.parse(msg.data).data));
+        console.info(JSON.parse(msg.data));
       };
 
       window.sendWs = function(msg) {
-        var data = { type: "ping", data: msg };
+        var data = { eventName: "ping", data: { message: msg } };
         ws.send(JSON.stringify(data));
       };
 

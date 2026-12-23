@@ -5,6 +5,7 @@ import 'package:angel3_route/angel3_route.dart';
 import 'package:logging/logging.dart';
 
 import '../util.dart';
+import 'annotation_handlers.dart';
 import 'env.dart';
 import 'hostname_parser.dart';
 import 'request_context.dart';
@@ -137,7 +138,16 @@ class HostnameRouter {
         }
         var pipeline = MiddlewarePipeline<RequestHandler>(resolved);
         // print('Pipeline: $pipeline');
-        for (var handler in pipeline.handlers) {
+        var reflectors = reflectorsOf(app);
+        var handlers = [
+          for (var result in pipeline.routingResults)
+            ...withAnnotationHandlers(result.allHandlers, reflectors),
+        ];
+        // For the functions given to `ioc`, wherever they run: the app of
+        // the request stays the one that serves this router, whose reflectors
+        // may not describe them.
+        hostFor(req, reflectors);
+        for (var handler in handlers) {
           // print(handler);
           // Avoid stack overflow.
           if (handler == handleRequest) {

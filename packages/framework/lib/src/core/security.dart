@@ -47,7 +47,9 @@ final class SecurityRequirement {
 
   /// The roles a request's user must have, as alternatives: the user must
   /// have every role of at least one of them. The default, one empty
-  /// alternative, requires none.
+  /// alternative, requires none, as does an empty list, which documents of
+  /// an API, such as those of `angel3_openapi`, list as the default: a
+  /// requirement that no user meets is not one of roles.
   ///
   /// `[['admin']]` requires `admin`, `[['analyst'], ['admin']]` either, and
   /// `[['a', 'b']]` both. OpenAPI 3.1 lists them in each operation's
@@ -56,9 +58,20 @@ final class SecurityRequirement {
   final List<List<String>> roles;
 
   /// The status of the response to an authenticated request whose user does
-  /// not have the [roles], or `null` if the requirement has no roles or
-  /// [description] to check.
-  final int? forbiddenStatus;
+  /// not have the [roles], or does not meet the [description]: the one
+  /// given, or else `403` if the requirement checks either, or `null` if it
+  /// has no roles or [description] to check.
+  int? get forbiddenStatus => _forbiddenStatus ?? (_checksUser ? 403 : null);
+
+  final int? _forbiddenStatus;
+
+  /// Whether the requirement checks more of a user than that the request is
+  /// authenticated: it has a [description], or [roles] of which every
+  /// alternative names one.
+  bool get _checksUser =>
+      description != null ||
+      (roles.isNotEmpty &&
+          roles.every((alternative) => alternative.isNotEmpty));
 
   /// What a request must meet beyond its [roles], in words, for a check that
   /// roles cannot describe, such as one on the time of day.
@@ -68,7 +81,7 @@ final class SecurityRequirement {
     this.schemes, {
     this.status = 401,
     this.roles = const [[]],
-    this.forbiddenStatus,
+    this._forbiddenStatus,
     this.description,
   });
 

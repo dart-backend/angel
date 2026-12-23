@@ -27,7 +27,7 @@ In your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  angel3_file_service: ^10.0.0
+  angel3_file_service: ^10.1.0
 ```
 
 ## Usage
@@ -57,7 +57,7 @@ The breaking changes of each release are listed in the [CHANGELOG](CHANGELOG.md)
   var service = JsonFileService(file, store: store);
   // ...
   await service.close();
-  await store.close();
+  store.close();
   ```
 
 * Requires `angel3_framework` 10.

@@ -18,11 +18,11 @@ In your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  angel3_orm: ^10.1.0
-  angel3_serialize: ^10.0.0
-  angel3_migration: ^10.0.0
+  angel3_orm: ^10.4.0
+  angel3_serialize: ^10.1.0
+  angel3_migration: ^10.1.0
 dev_dependencies:
-  angel3_orm_generator: ^10.0.0
+  angel3_orm_generator: ^10.2.1
   build_runner: ^2.4.0
 ```
 
@@ -58,6 +58,21 @@ Run the following command to generate the required `.g.dart` files for Angel3 OR
 ```bash
     dart run build_runner build
 ```
+
+## Column names
+
+A column is named after its field, in snake case. To give it another name, as that of an existing table, use `@Column(name: ...)`:
+
+```dart
+@serializable
+@orm
+abstract class BookEntity extends Model {
+  @Column(name: 'pub')
+  String? get publisher;
+}
+```
+
+Migrations and queries use `pub`, and the model's JSON still uses the field's name. Versions before 10.2.1 ignored the `name`: if one of them created the table, rename its column in a migration, or remove the `name`.
 
 ## String primary keys
 

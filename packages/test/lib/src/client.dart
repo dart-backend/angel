@@ -35,15 +35,19 @@ Future<TestClient> connectTo(
     app.configuration.putIfAbsent('testMode', () => true);
   }
 
-  for (var plugin in app.startupHooks) {
+  // Of the apps mounted on it too, each with its own app, as a driver
+  // runs them.
+  if (app.startupHooks.isNotEmpty || app.children.isNotEmpty) {
     print('Load plugins');
-    await plugin(app);
   }
+  var start = await app.runStartupHooks();
   return TestClient(
-    app,
-    autoDecodeGzip: autoDecodeGzip != false,
-    useZone: useZone,
-  )..session.addAll(initialSession ?? {});
+      app,
+      autoDecodeGzip: autoDecodeGzip != false,
+      useZone: useZone,
+    )
+    .._start = start
+    ..session.addAll(initialSession ?? {});
 }
 
 /// An `angel_client` that sends mock requests to a server, rather than actual HTTP transactions.
@@ -64,26 +68,56 @@ class TestClient extends client.BaseAngelClient {
 
   late AngelHttp _http;
 
+  /// The start that [connectTo] made, which [close] stops.
+  AppStart? _start;
+
+  /// The start of the server that [websocket] binds, which calls made
+  /// meanwhile share: a driver starts one server.
+  Future<void>? _serving;
+
   TestClient(this.server, {this.autoDecodeGzip = true, bool useZone = false})
     : super(http.IOClient(), '/') {
     _http = AngelHttp(server, useZone: useZone);
   }
 
+  /// Closes the client, then the server as a driver does: the shutdown hooks
+  /// of it and of the apps mounted on it, then the app, even if a hook
+  /// fails, whose error is then rethrown. The server that [websocket] bound
+  /// is closed first, so that its port is free.
+  ///
+  /// Of a client of [connectTo], it stops the start that [connectTo] made;
+  /// of one made otherwise, the latest start of the server.
   @override
   Future close() async {
     await super.close();
     await Future.wait(_services.map((s) => s.close()));
     _services.clear();
-    await server.close();
+    // Its start, which leaves the app to the client's.
+    if (_http.server != null) await _http.close();
+    if (_start case var start?) {
+      await server.stop(start: start);
+    } else {
+      await server.stop();
+    }
   }
 
   /// Opens a WebSockets connection to the server. This will automatically bind the server
   /// over HTTP, if it is not already listening. Unfortunately, WebSockets cannot be mocked (yet!).
+  ///
+  /// Calls made at once share one server; if binding it fails, the next call
+  /// tries again.
   Future<client.WebSockets> websocket({
     String path = '/ws',
     Duration? timeout,
   }) async {
-    if (_http.server == null) await _http.startServer();
+    await (_serving ??= _http.startServer().then<void>(
+      (_) {},
+      onError: (Object e, StackTrace st) {
+        // So that a later call tries again, as the driver lets it.
+        _serving = null;
+        Error.throwWithStackTrace(e, st);
+      },
+    ));
     var url = _http.uri.replace(scheme: 'ws', path: path);
     var ws = _MockWebSockets(this, url.toString());
     await ws.connect(timeout: timeout);

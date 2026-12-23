@@ -13,7 +13,7 @@ In your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  angel3_jinja: ^10.0.0
+  angel3_jinja: ^10.1.0
 ```
 
 ## Usage

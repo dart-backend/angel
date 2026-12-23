@@ -104,6 +104,8 @@ class NullService extends Service<String, Map<String, dynamic>?> {
 
 Post setOwner(Post post, Object id) => Post(post.id, '$id');
 
+Type typeOf<T>() => T;
+
 /// A user type that knows no roles, for `authoritiesOf`.
 class Plain {
   final String id;
@@ -496,6 +498,46 @@ void main() {
     expect(await roles(), {'editor'});
   });
 
+  test('userType is the User type argument', () {
+    expect(
+      AngelAuth<Map<String, String>?>(
+        jwtKey: 'key',
+        serializer: (u) => '',
+        deserializer: (id) => null,
+      ).userType,
+      typeOf<Map<String, String>?>(),
+    );
+    expect(Site().auth.userType, User);
+  });
+
+  test('requireAuthentication of throwError: false throws an error that is '
+      'not a 401', () async {
+    var app = Angel();
+    var http = AngelHttp(app);
+    var auth = AngelAuth<User>(
+      jwtKey: 'key',
+      serializer: (user) => user.id,
+      // A database that is down.
+      deserializer: (id) => throw AngelHttpException(statusCode: 503),
+      enforceIp: false,
+    );
+    await app.configure(auth.configureServer);
+    // Called as a function, of `throwError: false`.
+    Function check = requireAuthentication<User>();
+    app.get('/optional', (req, res) async {
+      return {'ok': await check(req, res, throwError: false)};
+    });
+    var rq = MockHttpRequest('GET', Uri.parse('/optional'));
+    rq.headers.add(
+      'authorization',
+      'Bearer ${AuthToken(userId: 'bob').serialize(auth.hmac)}',
+    );
+    await rq.close();
+    await http.handleRequest(rq);
+    await rq.response.drain<void>();
+    expect(rq.response.statusCode, 503);
+  });
+
   group('one AngelAuth per app', () {
     test('a second one throws, of any User type', () async {
       var site = Site();
@@ -599,6 +641,23 @@ void main() {
       await open.create({'title': 'Alice\'s', 'authorId': 'alice'});
       await open.create({'title': 'Bob\'s', 'authorId': 'bob'});
       var got = await site.send('GET', '/open', as: 'bob');
+      expect(got.status, 200);
+      expect((got.body as List).map((p) => (p as Map)['title']), ['Bob\'s']);
+    });
+
+    test('restrictToOwner drops others\' records that an after hook lists, of '
+        'a call canceled without a result', () async {
+      var cached = site.app.use('/cached', MapService()) as HookedService;
+      cached
+        ..beforeAll(restrictToOwner(field: 'authorId', idOf: (User u) => u.id))
+        ..beforeIndexed.listen((e) => e.cancel())
+        ..afterIndexed.listen(
+          (e) => e.result = [
+            {'title': 'Alice\'s', 'authorId': 'alice'},
+            {'title': 'Bob\'s', 'authorId': 'bob'},
+          ],
+        );
+      var got = await site.send('GET', '/cached', as: 'bob');
       expect(got.status, 200);
       expect((got.body as List).map((p) => (p as Map)['title']), ['Bob\'s']);
     });

@@ -115,7 +115,7 @@ To sign a user in from your own code, use `login` with an `AuthToken` you have v
 
 A handler gets the request's user with `req.container!.makeAsync<User>()`.
 
-- **`requireAuthentication<User>()`** refuses a request without a user with a 401 and a `WWW-Authenticate: Bearer` challenge. Called with `throwError: false`, it returns `false` instead.
+- **`requireAuthentication<User>()`** refuses a request without a user with a 401 and a `WWW-Authenticate: Bearer` challenge. Called with `throwError: false`, it returns `false` instead, for no JWT or one that isn't valid; another error, as a 503 from a deserializer whose database is down, is still thrown.
 - **`forceBasicAuth<User>()`** answers a request with no JWT with a 401 and a `WWW-Authenticate: Basic` challenge, so a browser asks for a username and password. Its realm is `angel3_auth` by default; pass `realm` for another one.
 - **An invalid JWT**, such as one that has expired, one of another IP address with `enforceIp`, or one whose user no longer exists, gets a 401 from both.
 - **API documents.** Both are tagged with a `SecurityRequirement` of `angel3_framework`, so the OpenAPI documents of `angel3_openapi` list the security of the routes they protect, of `chain` too.
@@ -226,10 +226,13 @@ An app has one `AngelAuth`, of one `User` type: a second one throws in `configur
 
 ### Logging out
 
-`logout` expires the `token` cookie, tells `onLogout`, and redirects to `successRedirect` if you give one. No handler after it runs once it has redirected.
+`logout` expires the `token` cookie, tells `onLogout` of the request's user, of its JWT, and redirects to `successRedirect` if you give one. No handler after it runs once it has redirected. Without a `successRedirect`, it goes on to the handlers after it, which answer the request; on a route of its own, it would answer 404.
 
 ```dart
 app.post('/auth/logout', auth.logout(AngelAuthOptions(successRedirect: '/')));
+
+// Or, answering of a handler after it:
+app.post('/api/logout', chain([auth.logout(), (req, res) => {'ok': true}]));
 ```
 
 A JWT is not revoked. A copy of it stays valid until it expires.

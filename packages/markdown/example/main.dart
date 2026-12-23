@@ -20,7 +20,8 @@ Future<Angel> createServer() async {
   var fs = LocalFileSystem();
   await app.configure(
     markdown(
-      fs.directory('views'),
+      // The views beside this file, whatever directory it is run from.
+      fs.directory(Platform.script.resolve('views')),
       template: (content, locals) {
         // Locals are not escaped here, as they are in the Markdown.
         var title = htmlEscape.convert('${locals['title'] ?? 'Example Site'}');

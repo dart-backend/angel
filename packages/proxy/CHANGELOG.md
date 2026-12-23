@@ -1,5 +1,12 @@
 # Change Log
 
+## 10.1.1
+
+### Fixes in 10.1.1
+
+* **WebSockets:** The request of a proxied WebSocket is closed once both sockets are, so that its `shutdownHooks` run, and it no longer stays in memory
+* **WebSockets:** If the remote cannot be reached, the next handlers run with `recoverFromDead`, as for an HTTP request; otherwise it is a `502`, or a `504` after `timeout`. The client's socket was left open, without an answer. A socket that fails now closes the other
+
 ## 10.1.0
 
 ### Changes in 10.1.0

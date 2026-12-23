@@ -2,11 +2,64 @@
 
 ## 10.5.0
 
+### Breaking changes in 10.5.0
+
+* **Breaking:** A handler that `detach`es a response must call `req.close()` once it is done with the request; otherwise the request stays in memory and its `shutdownHooks` never run. The request used to be closed as soon as the handlers returned, while a WebSocket, for example, could still be using it. If the handler fails after detaching, the request is closed for it. `angel3_websocket` 10.2.0, and `angel3_proxy` and `angel3_shelf` 10.1.1, follow this rule
+* **Breaking:** An app that is closing or closed, or that is closed while its startup hooks run, cannot be started: `startServer` and `Angel.runStartupHooks` fail with a `StateError`. Make a new app instead
+* **Breaking:** A driver serves one server: calling `startServer` again while it starts, or once it has started, is a `StateError`. It used to bind a second server and lose track of the first. Make another driver for another server. A start that failed to bind, or in a startup hook, may be tried again
+* **Breaking:** A mounted app starts and closes with the app it is mounted on: its startup and shutdown hooks run, and its services close, where none of that happened. Remove any code that does it itself. `Angel.close` of an app that a running app serves leaves it open: close the running app instead
+* **Breaking:** An app served by several drivers closes, and runs its shutdown hooks, with the last of them, where it did with the first. Close each driver yourself, not in a shutdown hook of the app, which would never run. A driver that leaves the app open logs it
+* **Breaking:** `Angel.close`, and so a driver's `close`, fails if a service fails to close. The error used to go uncaught
+* **Breaking:** `Angel.children` also lists the apps mounted through `chain`, `group` or a router of your own, not only through `mount`
+* **Breaking:** Routes added by a controller's `configureRoutes` run the same middleware as the routes of its methods: that of the class's `@Expose` (or `Controller.expose`), the handlers of the class's annotations, then `Controller.middleware`. They ran none of it before. Each runs once per request. If `configureRoutes` adds that middleware itself, remove it, or it runs twice
+* **Breaking:** The controller's middleware also runs before middleware that `configureRoutes` adds, such as `routable.all('*', loadUser)`, which ran first on the routes of its methods. If the controller's middleware needs what that one sets, as a guard needs the user, put it first in `Controller.middleware`, or in the `middleware` of the class's `@Expose` to run before its annotations
+* **Breaking:** A wildcard route added by `configureRoutes`, such as `routable.all('*', ...)`, therefore runs the controller's middleware for every request under the controller's path, including requests that other routes serve. A warning is logged. Add middleware meant for other routes to the app instead, with `app.all` or `app.fallback`
+* **Breaking:** A controller method that overrides a `@noExpose` one is no longer a route, as the method it overrides is not one. Add an `@Expose` to the override to make it a route. With a `StaticReflector`, regenerate the reflection data with `angel3_container_generator` 10.1.1
+* **Breaking:** A `FormatException` in a handler is a `500`, with its message hidden in production; it was a `400` that sent the message to the client. Client input that the framework reads itself is still a `400`: bodies (including those converted by a service's `readData`, `deserializeBody`, `decodeBody` or the `encoder` of `Service.map`, but not its `decoder`), queries, ids read by `Service.parseId`, and files read by `UploadedFile.readAsString`. For other input, throw `AngelHttpException.badRequest`
+* **Breaking:** A handler with several `match` parameters, as `@Header('x-key', match: 'secret')`, runs only if all of them match. It ran if any one did, so a request with the wrong secret could get through. Otherwise the request goes on to the next handler, also if a value is missing, which could be a `400`
+* **Breaking:** `@Middleware` on a controller, on a controller method or on a function given to `ioc` runs its handlers. It was ignored without a warning, so a guard there let every request through. Like `HandlerAnnotation`s, those of a class or mixin also guard its subclasses, and those of a method its overrides. With a `StaticReflector`, regenerate the reflection data with `angel3_container_generator` 10.1.1
+* **Breaking:** `@Middleware` on a handler applies however its route is added: also through `chain`, `group`, a `Routable` or `Router` mounted on the app or on an app mounted on it, or a controller's `configureRoutes`. It applied only to routes added to the app itself, and the others were served without it. All the `@Middleware`s of a handler or service run, not only the first, also of a service already wrapped in a `HookedService`
+* **Breaking:** `@Hooks` on a service or one of its methods runs once the service is given to `app.use`. It was ignored, without a warning, unless `HookedService.addHooks` was called, so an access check there let every request through. Calling `addHooks` yourself still works, and does not run the hooks twice. With a `StaticReflector`, the service must be `@injectable`
+* **Breaking:** The `after` hooks of an `index` that a `before` hook canceled always get a list: an empty one if there is no result, where they got `null`. A result that is not a list is a `StateError`
+* **Breaking:** `Http2ResponseContext.stream`, `rawResponse` and `detach()`, and `Http2RequestContext.stream` and `rawRequest`, return a wrapper, not the very stream they were made with. Compare streams by `id`, not by identity
+
 ### New in 10.5.0
 
-* **Handler annotations:** An annotation that extends `HandlerAnnotation` adds its `handler`, a middleware built from the annotation's arguments, to the routes of the `Controller` or controller method it is on, as `angel3_auth`'s `@RequireRole('admin')` does: `@Expose(middleware:)` takes only constant handlers, so top-level functions. Before a method's handler run the middleware of the class's `@Expose`, the handlers of the class's annotations, the controller's `middleware`, the middleware of the method's `@Expose`, then the handlers of the method's annotations. They are read through the reflector
-* **Security requirements:** `SecurityRequirement` has `roles`, alternatives of roles that a request's user must have, a `forbiddenStatus` for a user without them, and a `description` of a check that roles cannot describe, so that documents of an API, such as those of `angel3_openapi`, list them
-* **Result maps of hooks:** `HookedServiceEvent.mapResult`, of a `before` event, maps the result of the method once the service gives it, or a hook that canceled the call, and before the `after` hooks run, so that a hook can filter what a method returns, as `angel3_auth`'s `restrictToOwner` does, without ending the call as `cancel` does. Maps run last-registered first. `index` accepts a mapped or canceled list of any element type, whose items must be `Data`
+* **Handler annotations:** An annotation that extends `HandlerAnnotation` adds a middleware, built from its arguments, to the routes of the `Controller` or controller method it is on, as `@RequireRole('admin')` of `angel3_auth` does. One on a class or a mixin guards all the routes of the class, and those of its subclasses; one on a method also guards a method that overrides it. With a `StaticReflector`, regenerate the reflection data with `angel3_container_generator` 10.1.1; with `MirrorsReflector`, annotations on mixins need `angel3_container_mirrors` 10.1.1
+* **Handler annotations elsewhere:** A `HandlerAnnotation`, as `@RequireRole('admin')`, also guards a handler given to a route, a function given to `ioc`, and a service or one of its methods, where it was ignored. On a service, it also applies to its subclasses, and to overrides of the method
+* **Annotations of mounted apps:** The annotations of a handler or an `ioc` function in a mounted app, or in an app of a `HostnameRouter`, also an `ioc` function inside `chain([...])` or `Controller.middleware`, are applied if the reflector of that app describes it, also if the app that serves the requests has no reflector, or one that does not
+* **Annotations of mapped services:** The `@Middleware`s and `HandlerAnnotation`s of a service, and of its methods, also guard the service that `Service.map` makes of it. They were lost, and its routes served without them
+* **Handlers of annotations:** `Service.annotationHandlers` gives the handlers of a service's annotations, for what calls services other than through their routes. `Controller.annotationHandlers` gives a subclass the handlers of these annotations, to run them before methods that it does not serve as routes, as the `WebSocketController` of `angel3_websocket` 10.2.0 does
+* **Security requirements:** `SecurityRequirement` has `roles`, `forbiddenStatus` (`403` by default, if it checks the user) and `description`, which tools such as `angel3_openapi` can list
+* **App lifecycle:** `Angel.runStartupHooks`, `Angel.runShutdownHooks` and `Angel.stop` start and stop an app, and the apps mounted on it, without a driver. `runStartupHooks` returns an `AppStart`, which `stop` can be given to end that start. `stop` takes an `onError`, and a time limit for the hooks
+* **Closing services:** `Angel.serviceCloseTimeout`, 10 seconds by default, limits how long closing an app waits for each service
+* **Filtering results:** `HookedServiceEvent.mapResult`, called in a `before` hook, changes or filters the result of a service method before the `after` hooks run, as `restrictToOwner` of `angel3_auth` does
+* **Detached responses:** `ResponseContext.isDetached` tells whether a response is detached. A custom driver can override `Driver.endFailedDetachedResponse` to end the response of a handler that fails after detaching it
+* **Dependencies:** Requires `angel3_route` 10.4.0 and `angel3_container` 10.2.0
+
+### Fixes in 10.5.0
+
+* **Apps of wrapped services:** A service that is wrapped in a `HookedService`, or mapped with `Service.map`, gets its `app` when the wrapper is given to `app.use`, if it has none. A hook on it that called `getService`, or read `service.app`, failed with `Angel is not initialized`, a `500`
+* **Wrapped services:** The hooks of a `HookedService` that is itself given to `app.use`, or mapped with `Service.map`, see the `request` and `response` of a call. They were `null`, so a hook of `angel3_auth`, such as `restrictToOwner`, took the calls of clients for those of server code, and allowed them
+* **Errors:** In production, an unexpected error is answered with `500 Internal Server Error`. Its text, which could hold a connection string or a file path, was sent to the client; it is now only logged
+* **Controllers:** A controller's override of `configureRoutes`, or of another method of `Controller`, is no longer a route. With a reflector, `GET /<controller>/configure_routes` called it, and outside production each request added the controller's routes to the root of the app
+* **Filtered bodies:** A middleware that changes `req.bodyAsMap` of a JSON body, as `validate` and `filterBody` of `angel3_validate` do, also changes what a service stores. The service read its own copy, so fields that the middleware removed were stored
+* **Multipart bodies:** A multipart body with a malformed part header is a `400`. It was a `500` that a handler could not catch, and with `useZone: false` the request was never answered
+* **Forms sent to services:** The `400` of a service that is sent a form, or another body that is not JSON, says that JSON is expected, instead of "found null". It was a `500` from a service of `dynamic` data
+* **Route cache:** In production, a request with a crafted `X-HTTP-Method-Override` could make other requests get the wrong route, or a `404`, from the cache
+* **Detached responses:** The framework no longer writes to a detached response, nor runs the `responseFinalizers` on it. A value the handler returns is ignored, also `true`: no later handler runs, such as a fallback that throws a `404`, nor does the `next` of `around`. A stream it returns, such as its `WebSocket`, is not listened to, and a function is not called
+* **Handlers of already detached responses:** Handlers run on a response that was detached before, as the guards of a WebSocket's actions are, can continue by returning `true`, also inside `chain([...])`, `ioc` and `around`. `Angel.executeHandler` returned `false` for all of them
+* **Failed detached responses:** If a handler fails after detaching, the client no longer waits for a response that never comes. Over HTTP/1 it gets a `500`, or the connection is closed if part of the response was sent; over HTTP/2 the stream is reset. A response the handler had already ended still finishes sending
+* **Errors after detaching:** An uncaught error in work that a handler left running, such as a WebSocket's, is logged, and no longer closes the request
+* **Closing services:** `Angel.close` waits for services to close, and closes each once. One that fails does not keep the others from closing
+* **Mounted apps:** An app that is mounted on several apps, or that also has its own driver, runs its startup hooks once, and is closed once the last app serving it stops. An app mounted on an app already running is the exception: stopping it with its own driver closes it. Mount it before the other app starts, or in a startup hook
+* **Parents of mounted apps:** An app mounted through `chain`, `group` or a router of your own gets its `parent`, so `findProperty` reads that app's configuration, and is closed with it
+* **Stopping apps:** Closing an app twice at once, as by two of its drivers, runs its shutdown hooks once, and the second call waits for the first
+* **Closing while starting:** Calling a driver's `close` during `startServer` stops the start, which then fails with a `StateError`. `close` waits for it up to `closeTimeout`. Called by a startup hook, it returns at once, and the app is stopped once the hooks are done. It used to leave a running server that could not be closed
+* **Startup hooks:** A startup hook may add others, which run before the server starts to serve. It never ran, or made `startServer` fail with a `ConcurrentModificationError`
+* **Failed starts:** If `startServer` fails after the startup hooks have run, it closes its server and the app, instead of keeping the port
+* **HTTP/2 starts:** `AngelHttp2.startServer` can be tried again after a startup hook fails. `onHttp1` now ends when the driver is closed or drained
+* **Late chains:** Adding a `chain` after the routes are optimized for production logs a warning, as adding a route or a mount does
 
 ## 10.4.0
 
@@ -18,45 +71,45 @@
 
 ### New in 10.3.0
 
-* **Middleware:** `around((req, res, next) async { ... await next(); ... })` makes a handler that runs around the handlers after it of a route's pipeline, of its route and the routes after it, as of `app.fallback`, `app.chain`, a group or a route's `middleware`: `next` runs them, and completes when they have, or fails with the error one of them throws, so that code after it runs after them, as for timing, a transaction committed or rolled back, or a value of the request's container for the handlers after it. A handler that does not call `next` stops the pipeline; `next` may be called once. In `chain`, `next` runs the rest of the chain. A pipeline of no `around` handler runs as before, with as many microtasks (issue 174)
+* **Middleware:** `around((req, res, next) async { ... await next(); ... })` makes a handler that runs around the handlers after it, as for timing, or a transaction to commit or roll back. `next` completes once they have, or fails with their error, and may be called once; without it, the pipeline stops (issue 174)
 
 ### Fixes in 10.3.0
 
-* **Routing:** A request whose handlers all continue (return `true`, or call the `next` of an `around` handler) without answering it, as one past a fallback of middleware to a path of no route, is answered with a `404`, as a request of no route is. It was answered with an empty `200`, so that an app with a fallback of middleware, as for metrics or timing, answered every unknown path. A handler answers a request if it writes to it, closes it, or sets its status. Of `AngelHttp` and `AngelHttp2`; another driver opts in with `Driver.notFoundIfUnanswered`, which is `false` by default, as `angel3_shelf` passes such a request on to its shelf handler
-* **Responses:** `ResponseContext.serialize` (and so `res.json` and a handler that returns a value) encodes JSON straight to UTF-8 bytes with `JsonUtf8Encoder` while the serializer is the default `json.encode`, instead of building a `String` and encoding it again. A response of 20 small objects is sent about 24% faster, and one of 200 about 38%. The bytes sent, and the moment they are written, are the same as before; an app or response whose `serializer` is set otherwise uses it as before
-* **HTTPS:** `AngelHttp.secure` reads its paths as paths of files, as `AngelHttp.resolveFilePath` does: an absolute one as it is, a `file:` URI as its path, and a relative one of the directory of the script, or of the current directory if the script is not a file. They were resolved as URIs of the script, so that an absolute Windows path, as `C:\certs\server.pem`, failed with "Cannot extract a file path from a c URI", and a relative one of `\` was not of directories
+* **Routing:** A request that no handler answers, as when a middleware fallback passes on an unknown path, is a `404`. It was an empty `200`. A handler answers by writing to the response, closing it, or setting its status. Custom drivers opt in with `Driver.notFoundIfUnanswered`
+* **Responses:** JSON is encoded straight to UTF-8 bytes with the default serializer, so that a response of 20 small objects is sent about 24% faster, and one of 200 about 38%. The bytes sent are the same
+* **HTTPS:** `AngelHttp.secure` reads its paths as file paths, as `AngelHttp.resolveFilePath` does, so that Windows paths such as `C:\certs\server.pem` work. A relative path is relative to the script's directory
 
 ## 10.2.1
 
 ### Fixes in 10.2.1
 
-* **Responses:** `ResponseContext.contentType` no longer parses the `content-type` header again on every read. A parsed header is reused, for this response and later ones, which removes a regex parse from every response sent (about 12% of the CPU time of a minimal request). It still follows the header however that is set, changed or removed
-* **Responses:** Response headers are no longer all checked again before they are sent. A header set with `[]=` is checked when it is set, as before, so they are checked again only if a map method that bypasses `[]=` (`putIfAbsent`, `update`, `updateAll`, `addEntries` or `cast`) was used, and an invalid one still fails the response with a `500`. `ResponseContext.isValidHeaderName` checks a name without a `RegExp`, and a response's default headers are not checked, which together take about 10% of the CPU time of a minimal request off
-* **Routing:** `Angel.handlerCache` is an `angel3_route` `LruMap`, and `maxHandlerCacheSize` sets its `maxSize`, so evicting a path from it takes constant time; it took time that grew with the paths evicted before. A request that misses it is resolved without the router's own cache, which is behind it with the same keys and could only miss too. A new path costs about 3.5 µs less to resolve, and a cached one is found faster
+* **Responses:** `ResponseContext.contentType` no longer parses the `content-type` header on every read, which took about 12% of the CPU time of a minimal request
+* **Responses:** Response headers are checked when they are set, and not again when sent, unless they were changed through a map method such as `putIfAbsent` or `update`. This saves about 10% of the CPU time of a minimal request
+* **Routing:** `Angel.handlerCache` is an `LruMap` of `angel3_route`, so that removing old paths from a full cache no longer slows requests down. New and cached paths are both found faster
 * **Requests:** `AngelHttp` and `AngelHttp2` strip the slashes of a request's path without a `RegExp`, which took about 4% of the CPU time of a minimal request. `RequestContext.path` is the same as before
-* **Requests:** `RequestContext.close` no longer runs `Future.forEach` for a request without shutdown hooks, and `HttpResponseContext.close` is no longer `async`. Both return a `Future` that is complete already, so a request schedules one microtask fewer; an error still fails the `Future` returned, as before
+* **Requests:** Closing a request without shutdown hooks takes less work
 
 ## 10.2.0
 
 ### New in 10.2.0
 
-* **Security:** `SecurityRequirement` tags a request handler with what it requires of a request: one of its `SecurityScheme`s (`SecurityScheme.bearer`, `SecurityScheme.basic`, or one of your own, of an OpenAPI Security Scheme Object), or else the `status` it responds with. `SecurityRequirement.of` reads the requirements of a handler, which documents of the API, such as those of `angel3_openapi`, list. The handler of `chain` has the requirements of the handlers it runs
-* **Services:** `DocumentedService`, of a service that tells documents of its API, such as those of `angel3_openapi`, what its routes do not: the query parameters its `index` takes from a client, by name with the JSON Schema of each (`indexQueryParameters`), and the errors its methods may give besides a `400` and a `404`, by method and status (`errorResponses`). `MapService` implements it: `$sort` and `$limit`, or none if `allowQuery` is `false`, and no errors
+* **Security:** `SecurityRequirement` tags a request handler with what it requires, such as `SecurityScheme.bearer` or `SecurityScheme.basic`, so that tools such as `angel3_openapi` can list it. `SecurityRequirement.of` reads the requirements of a handler
+* **Services:** A service that is a `DocumentedService` tells tools such as `angel3_openapi` the query parameters of its `index` (`indexQueryParameters`) and the errors of its methods (`errorResponses`). `MapService` is one
 * **Services:** `Service.dataType` is the type of a service's data, its `Data`, as `Todo` of an `OrmService<int?, Todo, TodoQuery>`, which `angel3_openapi` finds the schema of a service by. That of a `HookedService` is that of the service it wraps, as the one `app.use` gives has a `dynamic` `Data`
-* **Mutual TLS:** `AngelHttp.fromSecurityContext`, `AngelHttp.secure`, `AngelHttp2`, `startSharedSecure` and `startSharedHttp2` take `requestClientCertificate`, which asks each client for a certificate in the TLS handshake. `RequestContext.clientCertificate` gives the certificate of the request's connection, for HTTP/1 and HTTP/2 requests alike, or `null` if the client presented none; it is `null` for other drivers. `AngelHttp.secure` takes `clientAuthoritiesPath`, a .pem of the CA certificates that may sign a client's certificate, resolved like its other paths; a certificate that they did not sign fails the handshake
+* **Mutual TLS:** `AngelHttp`, `AngelHttp2` and the shared servers take `requestClientCertificate`, which asks clients for a certificate. `RequestContext.clientCertificate` gives it, or `null`. `AngelHttp.secure` takes `clientAuthoritiesPath`, a .pem of the CAs that may sign one; a certificate they did not sign fails the handshake
 * **Mutual TLS:** The same drivers and functions take `requireClientCertificate`, with which a client that presents no certificate fails the handshake, so that every request has one. For `AngelHttp`, which `HttpServer.bindSecure` cannot do it for, the server is of a `SecureServerSocket` instead
 
 ### Fixes in 10.2.0
 
 * **Docs:** The README has a Production mode section: what `ANGEL_ENV=production` changes, and why an app should set it when deployed
 * **Docs:** `MapService.autoIdAndDateFields` says that the dates are stored as ISO 8601 strings, not `DateTime`s
-* **Docs:** The README's package table lists `angel3_orm_sqlite`, `angel3_prometheus` and `angel3_openapi`, and describes the mutual TLS and OAuth 2.1 support of `angel3_auth_server` and `angel3_production`. Its Mutual TLS section points to the reverse proxy configurations of `angel3_auth_server`. Its installation snippet asks for 10.2.0
+* **Docs:** The README lists `angel3_orm_sqlite`, `angel3_prometheus` and `angel3_openapi`, and describes the mutual TLS and OAuth 2.1 support of other packages
 
 ## 10.1.0
 
 ### New in 10.1.0
 
-* **Request bodies:** `RequestContext.bodyFieldsAll` gives every value of each field of a form body, `x-www-form-urlencoded` or the text parts of `multipart/form-data`, in order, as `Uri.queryParametersAll` does for the query. `bodyAsMap` still keeps only the last value of a field given more than once; `bodyFieldsAll` lets a handler read every value, or refuse a repeated field. It is empty for JSON and other bodies
+* **Request bodies:** `RequestContext.bodyFieldsAll` gives every value of each field of a form body, in order, where `bodyAsMap` keeps only the last. It is empty for JSON and other bodies
 
 ### Fixes in 10.1.0
 
@@ -72,7 +125,7 @@
 
 ### Breaking changes in 10.0.0
 
-* **Breaking:** `AngelHttp.addResponseHeader` throws an `ArgumentError`, before adding any of the call's headers, for a header that cannot be sent, where `dart:io` threw an `HttpException` or a `FormatException` once it had added those before it, and `removeResponseHeader` throws one for a name that is not a header name
+* **Breaking:** `AngelHttp.addResponseHeader` throws an `ArgumentError` for a header that cannot be sent, before it adds any, and `removeResponseHeader` throws one for an invalid name
 * **Breaking:** `AngelHttp.removeResponseHeader` removes more of the default headers: each value of a list, every value equal to a given one, and, if none matches exactly, those that match ignoring case. It took a list as one value, which matched nothing, and removed only the first exact match
 * **Breaking:** `MirrorsReflector` moved to the new `angel3_container_mirrors` package
 * **Breaking:** `chain` stops at the first handler that does not return `true`, like a route's handlers
@@ -82,7 +135,7 @@
 
 ### New in 10.0.0
 
-* `AngelHttp2.addResponseHeader` and `AngelHttp2.removeResponseHeader` set default headers of the responses, HTTP/2 ones and those of the HTTP/1 requests that `allowHttp1` serves, by the rules of those of `AngelHttp`, and, unlike those, also before `startServer`. HTTP/2 responses get them as they send their headers, also an error response that is not finalized, but not the headers HTTP/2 forbids, such as `connection`, nor `content-length`, which only a response knows; a header `dart:io` keeps one value of, such as `expires`, keeps the last one added, and a default `set-cookie` is sent as given, before the response's own cookies. A response's own headers and cookies do not get the defaults. A header that cannot be sent, on HTTP/2 or by the rules `dart:io` has for headers such as `expires`, throws an `ArgumentError`, and adds none of the call's headers
+* `AngelHttp2.addResponseHeader` and `AngelHttp2.removeResponseHeader` set default headers of the responses, as those of `AngelHttp` do, for HTTP/2 and for the HTTP/1 requests of `allowHttp1`. They may be called before `startServer`. A response's own headers replace the defaults. A header that cannot be sent throws an `ArgumentError`
 * `AngelHttp.removeResponseHeader` removes a header whatever its values when given `null`, and the `HttpHeadersValues` extension (`addValues` and `removeValues`) applies the same rules to any `HttpHeaders`
 * Works without `dart:mirrors`: `@Expose`, `@Middleware` and `@Hooks` work with a `StaticReflector` from `angel3_container_generator`
 * Graceful shutdown: `Driver.close` lets requests in progress finish, within the new `closeTimeout`, before the shutdown hooks run; `Driver.drain` does so without the hooks
@@ -106,7 +159,7 @@
 * **Services:** `app.use` services parse their ids, and an invalid id is a 400
 * **HookedService:** After-modify listeners fire, and canceled calls return their result
 * **MapService:** Returns copies of records, keeps ids and created-at on update, and handles concurrent writes
-* **HTTP/2:** Status and headers are sent for every response, request bodies use flow control, and malformed requests are a 400. A failure after a streamed response sent its headers resets the stream, where a second HEADERS frame broke the protocol, and `AngelHttp2.drain` returns the same future when called again
+* **HTTP/2:** Status and headers are sent for every response, request bodies use flow control, and malformed requests are a 400. A failure after the headers are sent resets the stream
 * **Server:** Shutdown hooks run once on close, before services close, and subclasses of `Angel` can be constructed
 * **Tests:** The tests and examples no longer use `MirrorsReflector`
 * **Docs:** The README lists the available packages, tells how to install and use the package, and how to migrate from 9.x

@@ -32,7 +32,7 @@ In your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  angel3_validate: ^10.0.0
+  angel3_validate: ^10.1.0
 ```
 
 ## Usage
@@ -133,7 +133,7 @@ main() {
     var validator = Validator({
         'key*': (key) {
             var file = File('whitelist.txt');
-            return file.readFileSync().contains(key);
+            return file.readAsStringSync().contains(key);
         }
     });
 }
@@ -277,6 +277,8 @@ main() {
 - `autoParseQuery(fields)`: Same as `autoParseBody`, but operates on `req.queryParameters`.
 - `filterBody(only)`: Filters unwanted data out of `req.bodyAsMap`.
 - `filterQuery(only)`: Same as `filterBody`, but operates on `req.queryParameters`.
+
+Before a service, `validate`, `filterBody` and `autoParseBody` need `angel3_framework` 10.5.0: with an earlier one, the service stores the JSON body as it was sent, with the fields they removed. Use `validateEvent` in a `before` hook there.
 
 ```dart
 import 'package:angel3_framework/angel3_framework.dart';

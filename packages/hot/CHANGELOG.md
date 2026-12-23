@@ -1,8 +1,22 @@
 # Change Log
 
+## 10.1.1
+
+### Fixes in 10.1.1
+
+* **Reloads:** A reload returns once the new server serves, and the old one closes after, so that a slow request no longer holds it back. At most one old server stays open, as long as its shutdown hooks finish in time
+* **`reload()`:** Called without `hot`, it reloads the source code too, if `hotReload` is on and the VM service is available. Called during `startServer`, it runs once the server has started; called before, it does nothing
+* **Failed reloads:** If the code does not compile, or a startup hook fails, the last good server keeps serving. The app whose startup hook failed is closed
+* **Closing old servers:** WebSockets and shutdown hooks that take longer than `shutdownGracePeriod` are logged and left to finish, and no longer block later reloads and `close()`. A shutdown hook that fails is logged, and the others still run
+* **`close()`:** It answers the requests in progress before it closes their connections. Called during `startServer`, it closes the new server too, and `startServer` throws a `StateError`. Requests handed to `handleRequest` after it get a `503` at once
+* **Mounted apps:** The startup and shutdown hooks of mounted apps run too, and all hooks run at once, as with an `angel3_framework` driver
+* **Logging:** A reload no longer removes the listeners of a logger that the old and new apps share. Attach listeners to a shared logger once, outside the generator, or they add up with each reload
+* **Paths:** An absolute `Glob` watches the directory it names, where it matched nothing. A path that cannot be watched is refused by the constructor or logged, instead of failing `startServer`
+* **Dependencies:** Requires `angel3_framework` 10.5.0
+
 ## 10.1.0
 
-### Changes in 10.1.0
+### New in 10.1.0
 
 * **SDK:** Requires Dart 3.14 or later, where it required 3.13
 

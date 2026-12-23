@@ -72,6 +72,26 @@ void main() {
       );
     });
 
+    test('a query that cannot be decoded is invalid_request', () async {
+      var query = Uri(
+        queryParameters: {
+          ..._pkce,
+          'response_type': 'code',
+          'client_id': 'foo',
+        },
+      ).query;
+      // Not UTF-8.
+      var response = await client.get(
+        Uri.parse('/oauth2/authorize?$query&state=%ff'),
+      );
+      expect(response, hasStatus(400));
+      expect(response.headers, isNot(contains('location')));
+      expect(
+        json.decode(response.body),
+        containsPair('error', 'invalid_request'),
+      );
+    });
+
     test(
       'a parameter given more than once is refused, not redirected',
       () async {

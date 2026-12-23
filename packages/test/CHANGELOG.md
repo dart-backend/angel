@@ -1,5 +1,13 @@
 # Change Log
 
+## 10.1.1
+
+### Fixes in 10.1.1
+
+* **Hooks:** `connectTo` also runs the startup hooks of mounted apps. `TestClient.close` runs the shutdown hooks, which it never did, and fails if one of them fails
+* **WebSockets:** `close` closes the server that `websocket` started, and calls of `websocket` made at once share one server
+* **Dependencies:** Requires `angel3_framework` 10.5.0
+
 ## 10.1.0
 
 ### Changes in 10.1.0

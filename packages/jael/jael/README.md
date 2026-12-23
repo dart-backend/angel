@@ -15,7 +15,7 @@ In your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  jael3: ^10.0.0
+  jael3: ^10.1.0
 ```
 
 ## Usage
@@ -38,7 +38,7 @@ void myFunction() {
 ''';
 
     var buf = CodeBuffer();
-    var document = jael.parseDocument(template, sourceUrl: 'test.jael', asDSX: false);
+    var document = jael.parseDocument(template, sourceUrl: 'test.jael', asDSX: false)!;
     var scope = SymbolTable(values: {
       'profile': {
         'avatar': 'thosakwe.png',

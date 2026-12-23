@@ -8,13 +8,13 @@
 
 ### Fixes in 10.3.0
 
-* **Reconnecting:** A query on a connection that the server closed, as on a restart, is recognized as unsent by the connection's state, where it was by the driver's message `connection is not open`, which `postgres` 3.7.1 replaced with the server's reason, as `57P01`. With `postgres` 3.7.1, the executor did not warn, without an endpoint, that the connection cannot be replaced, and, with one, did not send again on a new connection a query that found the connection closed as it was sent
+* **Reconnecting:** A query on a connection that the server closed, as on a restart, is sent again on a new connection with `postgres` 3.7.1 too, whose changed error message was not recognized
 
 ## 10.2.0
 
 ### New in 10.2.0
 
-* **Errors:** `PostgreSqlExecutor` and `PostgreSqlPoolExecutor` classify a `ServerException` by its SQLSTATE code (`classifyError`, of `angel3_orm` 10.3.0, which this version requires): `23505` a unique violation, `23502` a `NOT NULL` one, `23503` a foreign key one, and class `22`, as `22P02` of a malformed UUID, an invalid value, with its column and constraint. `classifyPostgresError` is the function they use
+* **Errors:** `PostgreSqlExecutor` and `PostgreSqlPoolExecutor` classify the errors of the database (`classifyError`), as a unique, `NOT NULL` or foreign key violation, or an invalid value, with the column and constraint. `classifyPostgresError` is the function they use. Requires `angel3_orm` 10.3.0
 
 ## 10.1.0
 
@@ -34,14 +34,14 @@
 
 ### Fixes in 10.0.3
 
-* **Logging:** `PostgreSqlExecutor` and `PostgreSqlPoolExecutor` log the values of a query, which may be passwords or personal data, in debug mode only, with assertions enabled, as `angel3_orm` does, where `PostgreSqlExecutor` logged them at `FINE` whenever it was logged. It no longer logs the returning query, which only MySQL uses. Their log messages, and the errors they log, are built only when they are logged. Requires `angel3_orm` 10.0.2
-* **Logging:** An error of the database is logged without its detail and hint, which may hold the values of a row (as `Key (email)=(alice@example.com) already exists`), and with the quoted text of its message left out (as the value of `invalid input syntax for type uuid: "alice@example.com"`), but with its code, message, and the schema, table, column and constraint it concerns; in debug mode, it is logged in full
+* **Logging:** The values of a query, which may be passwords or personal data, are logged only in debug mode, with assertions enabled, where `PostgreSqlExecutor` logged them at `FINE`. Requires `angel3_orm` 10.0.2
+* **Logging:** An error of the database is logged without the values of the row, which its detail, hint and quoted text may hold, but with its code, message, table, column and constraint. In debug mode, it is logged in full
 * **Logging:** An error of a query is logged at `FINE`, with its stack trace, where it was logged at `WARNING` without it, as it is thrown to the caller, who may expect it, as a unique violation. A broken connection is still logged at `WARNING`
 * **`PostgreSqlExecutor`:** Queries that fail on a broken connection at the same time share one new session, where each opened one, and all but one were left open; the broken connection is closed, forced, and a failure to close it is logged, where it was an unhandled error
 * **`PostgreSqlExecutor`:** With an endpoint, a connection that broke, as during a query, is replaced before the next query runs; a query that was sent when it broke is thrown, not sent again, as it may have run, and only one that was not sent is sent again, on the new connection
 * **`PostgreSqlExecutor`:** After `close`, no new connection is opened, and one being opened to replace a broken connection is closed once opened, where it was left open
 * **`PostgreSqlExecutor`:** With an endpoint, `transaction` runs on a new connection when the one it has broke, as when the database restarted, where it failed until a query replaced it; it shares the new connection with the queries that replace it at the same time
-* **`PostgreSqlExecutor`:** Without an endpoint, a query on a broken connection throws the error of the connection, where it tried to open a new connection, logged that it was doing so, and threw `Unable to create new connection`. It warns once that the connection cannot be replaced, not for each query The constructor tells that its `endpoint` and `settings` are what lets it replace a broken connection
+* **`PostgreSqlExecutor`:** Without an endpoint, a query on a broken connection throws the error of the connection, not `Unable to create new connection`. It warns once that the connection cannot be replaced. To let it reconnect, give its `endpoint` and `settings`
 * **Docs:** The fix of `PostgreSqlPoolExecutor` in 10.0.2 made a delete work too, which failed with the same `syntax error at or near "RETURNING"` as an insert; its entry names inserts only
 
 ## 10.0.2
@@ -54,7 +54,7 @@
 
 ### Breaking changes in 10.0.1
 
-* **Breaking:** A local `DateTime` is stored as UTC, and read back as the same moment, as UTC. It was read back shifted by its time-zone offset, as a `timestamp` column kept its wall-clock time and dropped its offset. Rows written by an app outside UTC before this release hold its local time: they are still read back shifted, and a `where` clause on them no longer matches. To fix them, run an `UPDATE` such as `SET created_at = created_at AT TIME ZONE '<the app's time zone>' AT TIME ZONE 'UTC'` on each `timestamp` column
+* **Breaking:** A local `DateTime` is stored as UTC, and read back as the same moment, where it was shifted by its time-zone offset. Rows written before by an app outside UTC hold local time, and are still read shifted. To fix them, run `SET created_at = created_at AT TIME ZONE '<the app's time zone>' AT TIME ZONE 'UTC'` in an `UPDATE` of each `timestamp` column
 * **Breaking:** A `DateTime` written to a `date` column is the date of its UTC time, so a local midnight east of UTC is the day before. Write a date as `DateTime.utc(year, month, day)`
 
 ### Fixes in 10.0.1
@@ -66,16 +66,16 @@
 ### Breaking changes in 10.0.0
 
 * **Breaking:** An error of a `transaction`, such as a `PgException` of the database or one its callback throws, is thrown as it is, where it was a `StateError('The transaction was cancelled.')` without the error or its stack trace
-* **Breaking:** Requires `angel3_orm` 10, and `postgres` 3.5.20, which throws the error of a transaction rather than that of its rollback, recovers a transaction after a rollback to a savepoint, returns the rows of the statement after a failed one, and fails a transaction started from inside its own callback rather than deadlock
+* **Breaking:** Requires `angel3_orm` 10, and `postgres` 3.5.20, which handles failed transactions and savepoints correctly
 
 ### New in 10.0.0
 
-* `transaction` on the executor its callback is given runs in a savepoint of that transaction, as PostgreSQL does not nest transactions: what it does is rolled back if it throws, even when the outer callback catches its error, and committed with the outer transaction otherwise. Savepoints at one level of nesting run one at a time, as they form a stack, whichever executor of the transaction they are made with, and one made inside another runs at the next level, so it does not wait for it; a savepoint that waits for another at its level that it did not start inside itself waits forever; a savepoint whose callback leaves the transaction aborted, by catching an error of the database, is rolled back to as if the callback threw; and one that cannot be rolled back to throws the error of its rollback. Each savepoint has a name of its own, and a transaction or savepoint waits for the savepoints started inside it, even ones its callback does not await, before it is committed, released or rolled back, as that would end them too; a call made after its savepoint ended, such as from a timer, runs in the one around it. A query on the transaction's executor while a savepoint of it is open is part of that savepoint. It threw a `TypeError`. Calling `transaction` on the executor of the connection from inside the callback still throws, as the connection is in use
+* A transaction can be nested: `transaction` on the executor its callback is given runs in a savepoint, which is rolled back alone if it throws. It threw a `TypeError`. Savepoints at one level run one at a time, and the outer transaction waits for them, even if not awaited. Calling `transaction` on the connection's own executor from inside the callback still throws
 
 ### Fixes in 10.0.0
 
 * **Pool:** `PostgreSqlPoolExecutor.transaction` behaves as that of `PostgreSqlExecutor`, with savepoints for a transaction nested through the executor its callback is given
-* **Transactions:** A failed transaction is rolled back once, by the driver, where a second rollback that was not awaited could fail as an uncaught error, and the transaction logs its failure at `fine` rather than as a warning, as its error is thrown to the caller; `query` still logs an error of the database as a warning
+* **Transactions:** A failed transaction is rolled back once, where a second rollback could fail as an uncaught error. Its failure is logged at `fine`, as it is thrown to the caller
 * **Docs:** The README tells how to install and use the package, and how to migrate from 9.x
 
 ## 9.1.0

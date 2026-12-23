@@ -19,6 +19,7 @@ A powerful, isomorphic routing library for Dart.
   - [Usage](#usage)
     - [Routing](#routing)
     - [Hierarchy](#hierarchy)
+    - [Custom Routers](#custom-routers)
   - [In the Browser](#in-the-browser)
   - [Route State](#route-state)
   - [Route Parameters](#route-parameters)
@@ -29,7 +30,7 @@ In your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  angel3_route: ^10.0.0
+  angel3_route: ^10.4.0
 ```
 
 ## Usage
@@ -86,8 +87,8 @@ void main() {
   final router = Router();
   
   router
-    .chain('middleware1')
-    .chain('other_middleware')
+    .chain(['middleware1'])
+    .chain(['other_middleware'])
     .get('/hello', () {
       print('world');
     });
@@ -98,6 +99,24 @@ void main() {
       return user.balance;
     });
   });
+}
+```
+
+### Custom Routers
+
+`chain`, `group` and `groupAsync` make plain routers. A subclass of `Router` that needs its own can override `createChain` and `createGroup`:
+
+```dart
+class LoggingRouter<T> extends Router<T> {
+  @override
+  SymlinkRoute<T> mount(String path, Router<T> router) {
+    print('Mounted a router at $path');
+    return super.mount(path, router);
+  }
+
+  // A router that a group makes also logs what is mounted on it.
+  @override
+  Router<T> createGroup() => LoggingRouter<T>();
 }
 ```
 

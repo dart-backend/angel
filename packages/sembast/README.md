@@ -13,7 +13,7 @@ Add the following to your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  angel3_sembast: ^10.0.0
+  angel3_sembast: ^10.1.0
 ```
 
 ## Usage
@@ -23,6 +23,8 @@ This library exposes one main class: `SembastService`.
 ### SembastService
 
 This class interacts with a `Database` and `Store` (from `package:sembast`) and serializes data to and from Maps.
+
+Sembast's keys are integers, so an ID in a request that is not an integer, as `/path/to/service/abc`, is answered with a `400 Bad Request`.
 
 ### Querying
 

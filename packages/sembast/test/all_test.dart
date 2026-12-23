@@ -1,6 +1,9 @@
 import 'dart:collection';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:angel3_framework/angel3_framework.dart';
+import 'package:angel3_framework/http.dart';
 import 'package:angel3_sembast/angel3_sembast.dart';
 import 'package:sembast/sembast_memory.dart';
 import 'package:test/test.dart';
@@ -217,6 +220,62 @@ void main() async {
         'query': {'done': true},
       });
       expect(names(await service.index()), ['a']);
+    });
+  });
+
+  group('an id that is not an integer', () {
+    var calls = <String, Future<Object?> Function()>{
+      'read': () => service.read('abc'),
+      'modify': () => service.modify('abc', {'bar': 'x'}),
+      'update': () => service.update('abc', {'bar': 'x'}),
+      'remove': () => service.remove('abc'),
+    };
+    calls.forEach((name, call) {
+      test('is a bad request of $name, and a FormatException', () async {
+        await service.create({'name': 'a'});
+        await expectLater(
+          call(),
+          throwsA(
+            allOf(
+              isA<FormatException>(),
+              isA<AngelHttpException>()
+                  .having((e) => e.statusCode, 'status', 400)
+                  .having((e) => e.message, 'message', 'Invalid ID "abc".'),
+            ),
+          ),
+        );
+        expect(await service.index(), [
+          {'id': '1', 'name': 'a'},
+        ]);
+      });
+    });
+
+    test('is a 400 over REST', () async {
+      var http = AngelHttp(Angel()..use('/todos', service));
+      var client = HttpClient();
+      try {
+        var server = await http.startServer();
+        for (var method in ['GET', 'PATCH', 'PUT', 'POST', 'DELETE']) {
+          var rq = await client.open(
+            method,
+            '127.0.0.1',
+            server.port,
+            '/todos/abc',
+          );
+          rq.headers.set('accept', 'application/json');
+          if (method.startsWith('P')) {
+            rq.headers.contentType = ContentType.json;
+            rq.write(json.encode({'bar': 'x'}));
+          }
+          var rs = await rq.close();
+          var body = await rs.transform(utf8.decoder).join();
+          expect(rs.statusCode, 400, reason: method);
+          expect(body, contains('Invalid ID'), reason: method);
+        }
+      } finally {
+        client.close(force: true);
+        await http.close();
+      }
     });
   });
 

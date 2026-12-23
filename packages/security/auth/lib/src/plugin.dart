@@ -101,6 +101,19 @@ class AngelAuth<User> {
   /// request.
   final RoleHierarchy? roleHierarchy;
 
+  /// The type of the users of this instance, [User], under which a user is
+  /// registered in the container of a request: one that signs a user in
+  /// itself, as `angel3_websocket` does a socket, registers it as this, so
+  /// that `AngelAuth`, its checks and its hooks find it. The runtime type of
+  /// a user may differ, as of a `Map` or a subclass of [User].
+  Type get userType => User;
+
+  /// The ID of [user], as [serializer] gives it, for code that holds this
+  /// instance as an `AngelAuth<dynamic>`, as of `container.make<AngelAuth>()`:
+  /// reading [serializer] so throws a `TypeError` once [User] is a type of
+  /// its own. Throws a `TypeError` if [user] is not a [User].
+  FutureOr<String> serializeUser(Object? user) => serializer(user as User);
+
   /// Fires the result of [deserializer] whenever a user signs in to the
   /// application, to those listening then.
   ///
@@ -303,8 +316,6 @@ class AngelAuth<User> {
     return user;
   }
 
-  /// The [Authorities] of the user of [req]: of the user it has already, as
-  /// of a login, or else of its JWT.
   /// The [Authorities] of each request, with the user they are of.
   final Expando<_StoredAuthorities<User>> _storedAuthorities = Expando(
     'authorities',
@@ -331,6 +342,8 @@ class AngelAuth<User> {
     return authorities;
   }
 
+  /// The [Authorities] of the user of [req]: of the user it has already, as
+  /// of a login, or else of its JWT.
   Future<Authorities> _authoritiesOf(RequestContext req) async {
     var container = req.container!;
     User user;
@@ -399,6 +412,27 @@ class AngelAuth<User> {
     return null;
   }
 
+  /// Makes the JWT of [req] not count: a later resolution of its user, as by
+  /// the checks and hooks of this instance, finds none, and is a `401`, as
+  /// of a request without a JWT. Of a request that has a user already, as
+  /// of a login, it changes nothing.
+  ///
+  /// For a request whose JWT should not be trusted, such as the `token`
+  /// cookie of a WebSocket's upgrade request, which a browser sends to a
+  /// socket that another site opens too.
+  void ignoreRequestJwt(RequestContext req) {
+    var container = req.container;
+    if (container == null || container.has<User>()) return;
+    var none = Future<_AuthResult<User>>.error(
+      AngelHttpException.notAuthenticated(),
+    )..ignore();
+    try {
+      container.registerSingleton<Future<_AuthResult<User>>>(none);
+    } on StateError {
+      // Resolved already, as a 401, or as a user, which it then has.
+    }
+  }
+
   /// Retrieves a JWT from a request, if any was sent at all: of a `Bearer`
   /// `Authorization` header, or else of the `token` cookie, if
   /// [allowCookie], or of the `token` query parameter, if
@@ -419,7 +453,8 @@ class AngelAuth<User> {
     }
 
     if (allowTokenInQuery) {
-      var token = req.uri?.queryParameters['token'];
+      // A query that cannot be decoded is a 400, of req.queryParameters.
+      var token = req.queryParameters['token'] as String?;
       if (token != null && token.isNotEmpty) return token;
     }
 
@@ -661,18 +696,41 @@ class AngelAuth<User> {
     _emit(_onLogin, user);
   }
 
+  /// The user of [req], as its JWT has it, even if no handler asked for it
+  /// yet, or `null` if it has none: no JWT, or one that cannot authenticate
+  /// it, as an expired one. Any other error, as of a [deserializer] that
+  /// fails, is logged, so that the user is still logged out.
+  Future<User?> _userToLogOut(RequestContext req) async {
+    var container = req.container;
+    if (container == null) return null;
+    if (container.has<User>()) return container.make<User>();
+    // As requireAuthentication: of an app that this did not configure, or a
+    // request of no JWT, there is no user to read.
+    if (!container.has<Future<User>>() || getJwt(req) == null) return null;
+    try {
+      return await container.makeAsync<User>();
+    } on AngelHttpException catch (e) {
+      if (e.statusCode == 401) return null;
+      _log.warning('The user of a logout could not be read: $e');
+      return null;
+    } catch (e, st) {
+      _log.warning('The user of a logout could not be read.', e, st);
+      return null;
+    }
+  }
+
   /// Log an authenticated user out: the `token` cookie, if [allowCookie], is
-  /// expired, so the browser drops it.
+  /// expired, so the browser drops it, and [onLogout] is told of the user,
+  /// if the request has one, as of its JWT.
+  ///
+  /// Without a `successRedirect`, the request goes on to the handlers after
+  /// it, which answer it.
   ///
   /// A JWT is not revoked: one that was copied stays valid until it expires.
   RequestHandler logout([AngelAuthOptions<User>? options]) {
     return (RequestContext req, ResponseContext res) async {
-      if (req.container?.has<User>() == true) {
-        var user = req.container?.make<User>();
-        if (user != null) {
-          _emit(_onLogout, user);
-        }
-      }
+      var user = await _userToLogOut(req);
+      if (user != null) _emit(_onLogout, user);
 
       if (allowCookie == true) {
         res.cookies.removeWhere((cookie) => cookie.name == 'token');

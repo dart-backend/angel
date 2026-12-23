@@ -1,16 +1,23 @@
+import 'dart:io';
+
 import 'package:angel3_framework/angel3_framework.dart';
+import 'package:angel3_framework/http.dart';
 import 'package:angel3_mustache/angel3_mustache.dart';
-import 'package:file/file.dart';
 import 'package:file/local.dart';
 
-const FileSystem fs = LocalFileSystem();
+void main() async {
+  var app = Angel();
 
-void configureServer(Angel app) async {
-  // Run the plug-in
-  await app.configure(mustache(fs.directory('views')));
+  // Render the views beside this file, whatever directory it is run from.
+  var views = const LocalFileSystem().directory(
+    Platform.script.resolve('views'),
+  );
+  await app.configure(mustache(views));
 
-  // Render `hello.mustache`
-  app.get('/', (req, res) async {
-    await res.render('hello', {'name': 'world'});
-  });
+  // Render `hello.mustache`, which includes `partials/footer.mustache`.
+  app.get('/', (req, res) => res.render('hello', {'name': 'world'}));
+
+  var http = AngelHttp(app);
+  await http.startServer('127.0.0.1', 3000);
+  print('Listening at ${http.uri}');
 }

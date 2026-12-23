@@ -2,11 +2,14 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io'
     show
+        ContentType,
         Cookie,
         HttpRequest,
         HttpResponse,
         HttpException,
+        HttpHeaders,
         HttpServer,
+        HttpStatus,
         Platform,
         SecurityContext;
 
@@ -14,6 +17,7 @@ import 'package:angel3_framework/angel3_framework.dart';
 import 'package:angel3_route/string_util.dart';
 import 'package:path/path.dart' as p;
 
+import '../core/abort.dart';
 import '../core/core.dart';
 import 'bind_secure.dart';
 import 'connections.dart';
@@ -216,6 +220,100 @@ class AngelHttp
   @override
   Future closeResponse(HttpResponse response) => response.close();
 
+  /// The headers of each response before its handler runs: the
+  /// [HttpServer.defaultResponseHeaders], at the time, of the server it is
+  /// of, which may not be this driver's, as the HTTP/1 one of an
+  /// [AngelHttp2].
+  final Expando<List<(String, List<String>)>> _defaultHeaders = Expando();
+
+  /// Those of a response's framing and connection are left out: `dart:io`
+  /// sets them for each, and refuses `transfer-encoding` over HTTP/1.0.
+  static List<(String, List<String>)> _headersOf(HttpHeaders headers) {
+    const own = {
+      HttpHeaders.connectionHeader,
+      HttpHeaders.contentLengthHeader,
+      HttpHeaders.transferEncodingHeader,
+    };
+    var all = <(String, List<String>)>[];
+    headers.forEach((name, values) {
+      if (!own.contains(name.toLowerCase())) all.add((name, List.of(values)));
+    });
+    return all;
+  }
+
+  /// `dart:io` refuses a status code once the headers are sent, and an error
+  /// once the response is closed or its socket detached, or while a stream is
+  /// added to it or it is flushed: each says what the handler did with the
+  /// response.
+  ///
+  /// The `500` is a response of its own: what the handler set of the one it
+  /// did not send, its headers, as a `content-length` or a
+  /// `content-encoding` of the body it meant, and its cookies, is cleared,
+  /// and the server's default headers are set again, with `cache-control:
+  /// no-store`, so that no cache keeps the error.
+  @override
+  Future<void> endFailedDetachedResponse(
+    HttpResponse response,
+    Object error,
+  ) async {
+    var unsent = true;
+    try {
+      response.statusCode = HttpStatus.internalServerError;
+    } on StateError {
+      // The headers are sent.
+      unsent = false;
+    } catch (_) {
+      return;
+    }
+    if (unsent) {
+      try {
+        var defaults = _defaultHeaders[response] ?? const [];
+        response.cookies.clear();
+        var headers = response.headers..clear();
+        for (var (name, values) in defaults) {
+          for (var value in values) {
+            headers.add(name, value);
+          }
+        }
+        // Of its own length, as clearing the headers ends chunking.
+        var body = utf8.encode('500 Internal Server Error');
+        headers
+          ..contentLength = body.length
+          ..contentType = ContentType.text
+          ..set(HttpHeaders.cacheControlHeader, 'no-store');
+        response.add(body);
+        await response.close();
+      } catch (e, st) {
+        // The connection is closed, so that the client does not wait, unless
+        // dart:io did, as it does if it could not end the response.
+        response.deadline = Duration.zero;
+        app.logger.warning(
+          'Could not answer a detached response whose handler failed',
+          e,
+          st,
+        );
+      }
+      return;
+    }
+    try {
+      response.addError(abortErrorOf(error));
+      await response.done.then((_) {}, onError: (_) {});
+    } on StateError {
+      // Closed, its socket taken, or still busy with an `addStream` or a
+      // `flush` of the handler's: a close does nothing to the first two, and
+      // is refused by the last.
+      try {
+        response.close().ignore();
+      } on StateError {
+        // Nothing would end it, and no error can be added to it, so its
+        // connection is closed, which cancels the stream.
+        response.deadline = Duration.zero;
+      }
+    } catch (_) {
+      // Already ended.
+    }
+  }
+
   @override
   Future<HttpRequestContext> createRequestContext(
     HttpRequest request,
@@ -232,6 +330,7 @@ class AngelHttp
     HttpResponse response, [
     HttpRequestContext? correspondingRequest,
   ]) {
+    _defaultHeaders[response] = _headersOf(response.headers);
     var context = HttpResponseContext(response, app, correspondingRequest);
     context.serializer = (app.serializer ?? json.encode);
     context.encoders.addAll(app.encoders);

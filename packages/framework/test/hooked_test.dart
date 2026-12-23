@@ -192,9 +192,41 @@ void main() {
       expect(await typed.index(), isEmpty);
     });
 
+    test('of index gives the result maps and the after hooks an empty '
+        'list', () async {
+      var seen = <Object?>[];
+      var other = HookedService<String?, Map<String, dynamic>, MapService>(
+        MapService(),
+      );
+      other.beforeIndexed
+        ..listen(
+          (e) => e.mapResult((r) {
+            seen.add(r);
+            return [for (var item in r as List) item];
+          }),
+        )
+        ..listen((e) => e.cancel());
+      other.afterIndexed.listen((e) => seen.add(e.result));
+      expect(await other.index(), isEmpty);
+      expect(seen, [isEmpty, isEmpty]);
+      expect(seen, everyElement(isA<List>()));
+    });
+
     test('makes read fail with a StateError', () async {
       await expectLater(typed.read('1'), throwsStateError);
     });
+  });
+
+  test('a canceled index with a result that is not a list is a '
+      'StateError, before the after hooks run', () async {
+    var ran = false;
+    var other = HookedService<String?, Map<String, dynamic>, MapService>(
+      MapService(),
+    );
+    other.beforeIndexed.listen((e) => e.cancel({'not': 'a list'}));
+    other.afterIndexed.listen((e) => ran = true);
+    await expectLater(other.index(), throwsStateError);
+    expect(ran, isFalse);
   });
 
   test('a canceled index may return a list of any element type', () async {
@@ -263,9 +295,257 @@ void main() {
       expect(items.map((i) => i['title']), ['a']);
     });
 
+    test('of index that gives items not of the Data type is a StateError '
+        'that names them, before the after hooks run', () async {
+      var ran = false;
+      typed.beforeIndexed.listen(
+        (e) => e.mapResult(
+          (r) => [for (var item in r as List) (item as Map)['title']],
+        ),
+      );
+      typed.afterIndexed.listen((e) => ran = true);
+      await expectLater(
+        typed.index(),
+        throwsA(
+          isStateError.having(
+            (e) => e.message,
+            'message',
+            allOf(contains('indexed'), contains('String')),
+          ),
+        ),
+      );
+      expect(ran, isFalse);
+    });
+
+    test('of a canceled index that gives items not of the Data type is a '
+        'StateError, before the after hooks run', () async {
+      var ran = false;
+      typed.beforeIndexed
+        ..listen((e) => e.mapResult((r) => ['not a record']))
+        ..listen((e) => e.cancel(typed.inner.items.toList()));
+      typed.afterIndexed.listen((e) => ran = true);
+      await expectLater(typed.index(), throwsStateError);
+      expect(ran, isFalse);
+    });
+
+    test('that gives null for a record of a service of dynamic data is a '
+        'StateError, before the after hooks run', () async {
+      var ran = false;
+      // As `app.use` makes of a service, without type arguments.
+      var used = HookedService<dynamic, dynamic, Service>(typed);
+      used.beforeRead.listen((e) => e.mapResult((r) => null));
+      used.afterRead.listen((e) => ran = true);
+      var id = typed.inner.items.first['id'] as String;
+      await expectLater(used.read(id), throwsStateError);
+      expect(ran, isFalse);
+    });
+
+    test('may pass on the null that a service of dynamic data gave', () async {
+      var used = HookedService<dynamic, dynamic, Service>(
+        AnonymousService(read: (id, [params]) async => null),
+      );
+      used.beforeRead.listen((e) => e.mapResult((r) => r));
+      expect(await used.read('1'), isNull);
+    });
+
+    group('of a canceled', () {
+      const record = <String, dynamic>{'id': '1', 'title': 'a'};
+
+      for (var (name, call) in <(String, Future<Object?> Function(Service))>[
+        ('read', (s) => s.read('1')),
+        ('create', (s) => s.create({...record})),
+        ('modify', (s) => s.modify('1', {...record})),
+        ('update', (s) => s.update('1', {...record})),
+        ('remove', (s) => s.remove('1')),
+      ]) {
+        test('$name maps the record the hook gave', () async {
+          var used = HookedService<dynamic, dynamic, Service>(typed);
+          used.beforeAll(
+            (e) => e
+              ..mapResult((r) => {...r as Map, 'mapped': true})
+              ..cancel(record),
+          );
+          expect(await call(used), {...record, 'mapped': true});
+        });
+
+        test('$name that gives null for the record, of a service of dynamic '
+            'data, is a StateError, before the after hooks run', () async {
+          var ran = false;
+          var used = HookedService<dynamic, dynamic, Service>(typed);
+          used
+            ..beforeAll(
+              (e) => e
+                ..mapResult((r) => null)
+                ..cancel(record),
+            )
+            ..afterAll((e) => ran = true);
+          await expectLater(call(used), throwsStateError);
+          expect(ran, isFalse);
+        });
+
+        test('$name without a result maps the record an after hook '
+            'sets', () async {
+          Object? seen = 'none';
+          typed
+            ..beforeAll(
+              (e) => e
+                ..mapResult(
+                  (r) => <String, dynamic>{...r as Map, 'mapped': true},
+                )
+                ..cancel(),
+            )
+            ..afterAll((e) {
+              seen = e.result;
+              e.result = record;
+            });
+          expect(await call(typed), {...record, 'mapped': true});
+          expect(seen, isNull);
+        });
+
+        test('$name without a result refuses the record an after hook sets, '
+            'if it throws or gives null for it', () async {
+          for (var refuse in <Object? Function()>[
+            () => throw AngelHttpException.notFound(),
+            () => null,
+          ]) {
+            var used = HookedService<dynamic, dynamic, Service>(typed)
+              ..beforeAll(
+                (e) => e
+                  ..mapResult((r) => refuse())
+                  ..cancel(),
+              )
+              ..afterAll((e) => e.result = record);
+            await expectLater(
+              call(used),
+              throwsA(anyOf(isA<AngelHttpException>(), isStateError)),
+            );
+          }
+        });
+
+        test('$name does not run without any result', () async {
+          var used = HookedService<dynamic, dynamic, Service>(typed)
+            ..beforeAll(
+              (e) => e
+                ..mapResult((r) => (r as Map)..remove('title'))
+                ..cancel(),
+            );
+          expect(await call(used), isNull);
+        });
+      }
+
+      test('index without a result filters the list an after hook '
+          'sets', () async {
+        Object? seen;
+        typed
+          ..beforeIndexed.listen(
+            (e) => e
+              ..mapResult(onlyX)
+              ..cancel(),
+          )
+          ..afterIndexed.listen((e) {
+            seen = e.result;
+            e.result = typed.inner.items.toList();
+          });
+        expect((await typed.index()).map((i) => i['title']), ['a']);
+        expect(seen, isEmpty);
+      });
+
+      test('index with a result runs once, before the after hooks', () async {
+        var runs = 0;
+        Object? seen;
+        typed
+          ..beforeIndexed.listen(
+            (e) => e
+              ..mapResult((r) {
+                runs++;
+                return onlyX(r);
+              })
+              ..cancel(typed.inner.items.toList()),
+          )
+          ..afterIndexed.listen((e) => seen = e.result);
+        expect((await typed.index()).map((i) => i['title']), ['a']);
+        expect(seen, hasLength(1));
+        expect(runs, 1);
+      });
+
+      test('read without a result is a StateError that says so, if no after '
+          'hook sets one', () async {
+        typed.beforeRead.listen(
+          (e) => e
+            ..mapResult((r) => (r as Map)..remove('title'))
+            ..cancel(),
+        );
+        await expectLater(
+          typed.read('1'),
+          throwsA(
+            isStateError.having(
+              (e) => e.message,
+              'message',
+              contains('cancel'),
+            ),
+          ),
+        );
+      });
+    });
+
+    test('of index that gives a list of another element type gives the after '
+        'hooks a list of the Data type', () async {
+      Object? seen;
+      typed.beforeIndexed.listen((e) => e.mapResult(onlyX));
+      typed.afterIndexed.listen((e) => seen = e.result);
+      await typed.index();
+      expect(seen, isA<List<Map<String, dynamic>>>());
+    });
+
+    test('of index that gives no list is a StateError, before the after '
+        'hooks run', () async {
+      var ran = false;
+      typed.beforeIndexed.listen((e) => e.mapResult((r) => {'not': 'a list'}));
+      typed.afterIndexed.listen((e) => ran = true);
+      await expectLater(typed.index(), throwsStateError);
+      expect(ran, isFalse);
+    });
+
     test('of an after event is a StateError', () async {
       typed.afterIndexed.listen((e) => e.mapResult((r) => r));
       await expectLater(typed.index(), throwsStateError);
+    });
+
+    test('of a record that gives no record is a StateError', () async {
+      typed.beforeRead.listen((e) => e.mapResult((r) => null));
+      var id = typed.inner.items.first['id'] as String;
+      await expectLater(
+        typed.read(id),
+        throwsA(
+          isStateError.having(
+            (e) => e.message,
+            'message',
+            allOf(contains('read'), contains('notFound')),
+          ),
+        ),
+      );
+    });
+
+    test('of a record may hide it by throwing', () async {
+      typed.beforeRead.listen(
+        (e) => e.mapResult((r) => throw AngelHttpException.notFound()),
+      );
+      var id = typed.inner.items.first['id'] as String;
+      await expectLater(
+        typed.read(id),
+        throwsA(
+          isA<AngelHttpException>().having((e) => e.statusCode, 'status', 404),
+        ),
+      );
+    });
+
+    test('runs once a removed record is removed', () async {
+      typed.beforeRemoved.listen(
+        (e) => e.mapResult((r) => throw AngelHttpException.forbidden()),
+      );
+      var id = typed.inner.items.first['id'] as String;
+      await expectLater(typed.remove(id), throwsA(isA<AngelHttpException>()));
+      expect(typed.inner.items.map((i) => i['id']), isNot(contains(id)));
     });
   });
 }

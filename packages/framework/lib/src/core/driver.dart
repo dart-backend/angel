@@ -34,7 +34,8 @@ abstract class Driver<
   Future<void>? _draining;
 
   /// How long [drain] waits for the requests in progress to finish, before
-  /// it closes their connections.
+  /// it closes their connections, and [close] for the startup hooks of a
+  /// [startServer] in progress.
   Duration closeTimeout = const Duration(seconds: 10);
   //final log = Logger('Driver');
 
@@ -52,12 +53,78 @@ abstract class Driver<
   Future<Server> generateServer(Object? address, int port) =>
       serverGenerator(address, port);
 
+  /// The start of the app that [startServer] made, which [close] ends.
+  AppStart? _appStart;
+
+  /// The run of [startServer], until it listens or fails, which [close]
+  /// waits for.
+  Future<void>? _starting;
+
+  /// Whether a [startServer] runs, or has started the server: a driver
+  /// serves one server, of one start.
+  bool _startedOnce = false;
+
+  /// Whether [_starting] is in progress.
+  bool _isStarting = false;
+
+  /// Whether [close] does not wait for [_starting], after [closeTimeout], or
+  /// as a startup hook that the start waits for called it: the start then
+  /// stops itself, once its startup hooks are done.
+  bool _startLeft = false;
+
   /// Starts, and returns the server.
   ///
   /// If binding fails (e.g. the port is in use), the original error is
   /// rethrown. If a startup hook fails, the bound server is closed again, so
   /// it does not keep holding the port, and the hook's error is rethrown.
-  Future<Server> startServer([Object? address, int port = 0]) async {
+  /// Either way the app is not started, and [close] then ends none of its
+  /// starts: only the apps in none are closed.
+  ///
+  /// If serving fails once the startup hooks have run, as
+  /// `Angel.optimizeForProduction` does of routes it cannot flatten, or
+  /// listening to a server that something else listens to already, the
+  /// server is closed, the start is stopped, so that the shutdown hooks run
+  /// and the app is closed, and the error is rethrown. The app cannot be
+  /// started again then.
+  ///
+  /// A driver that is closed does not start: this fails with a
+  /// [StateError], before it binds, or, if [close] is called while it
+  /// starts, once the server is bound, or the startup hooks have run, with
+  /// the server closed again. That [close] waits for the start, and then
+  /// stops the app as of a driver that started; if the start, of the bind
+  /// or the startup hooks, runs longer than [closeTimeout], it closes the
+  /// server and returns, and the app is stopped here, once the start is
+  /// done, or has failed.
+  ///
+  /// A driver serves one server: called again while a start runs, or once
+  /// it has started, this fails with a [StateError], before it binds; make
+  /// another driver to serve the app on another server. A start that
+  /// failed may be tried again.
+  Future<Server> startServer([Object? address, int port = 0]) {
+    if (_closed) {
+      return Future.error(
+        StateError('This driver is closed; make a new one to start a server.'),
+      );
+    }
+    if (_startedOnce) {
+      return Future.error(
+        StateError(
+          'This driver has started a server; make another driver to serve '
+          'the app on another server.',
+        ),
+      );
+    }
+    _startedOnce = _isStarting = true;
+    var starting = _startServer(address, port);
+    // Before the caller sees the failure, so that it may try again.
+    _starting = starting.then<void>(
+      (_) => _isStarting = false,
+      onError: (_) => _startedOnce = _isStarting = false,
+    );
+    return starting;
+  }
+
+  Future<Server> _startServer(Object? address, int port) async {
     var host = address ?? '127.0.0.1';
 
     Server server;
@@ -65,31 +132,76 @@ abstract class Driver<
       server = await generateServer(host, port);
     } catch (e, st) {
       app.logger.severe('Failed to create server on $host:$port', e, st);
+      // As close would have, of no start, had it not left this one.
+      if (_startLeft) await _stopLeft(null);
       rethrow;
+    }
+    if (_closed) {
+      await _closeUnserved(server);
+      if (_startLeft) await _stopLeft(null);
+      throw StateError('This driver was closed while it bound its server.');
     }
     this.server = server;
 
     try {
-      await Future.wait(app.startupHooks.map(app.configure));
+      // Of the apps mounted on it too.
+      _appStart = await app.runStartupHooks();
     } catch (e, st) {
       app.logger.severe('A startup hook failed; closing the server', e, st);
-      this.server = null;
-      try {
-        await closeServer(server);
-      } catch (_) {
-        // Already failing; the hook's error is the one to report.
+      // Unless close, which left the start, closed it.
+      if (identical(this.server, server)) {
+        this.server = null;
+        try {
+          await closeServer(server);
+        } catch (_) {
+          // Already failing; the hook's error is the one to report.
+        }
       }
+      // As close would have, of no start.
+      if (_startLeft) await _stopLeft(null);
       rethrow;
     }
+    if (_closed) {
+      // close waits for this, then stops the start, unless it left it.
+      if (identical(this.server, server)) {
+        this.server = null;
+        await _closeUnserved(server);
+      }
+      if (_startLeft) await _stopLeft(_appStart);
+      throw StateError(
+        'This driver was closed while its startup hooks ran; its server is '
+        'closed.',
+      );
+    }
 
-    app.optimizeForProduction();
-    // Served in a zone of its own: an error of a connection that escapes its
-    // request (as `dart:io` reports a response's abort) is logged, rather
-    // than reaching the root zone, where it would terminate the server.
-    _sub = runZonedGuarded(() => server.listen(_serve), (e, st) {
-      if (isAbortError(e)) return;
-      app.logger.severe('Uncaught error of a connection', e, st);
-    });
+    try {
+      app.optimizeForProduction();
+      // Served in a zone of its own: an error of a connection that escapes
+      // its request (as `dart:io` reports a response's abort) is logged,
+      // rather than reaching the root zone, where it would terminate the
+      // server. Not with runZonedGuarded, which would log an error that
+      // `listen` throws too, as if the server were serving.
+      var zone = Zone.current.fork(
+        specification: ZoneSpecification(
+          handleUncaughtError: (_, _, _, e, st) {
+            if (isAbortError(e)) return;
+            app.logger.severe('Uncaught error of a connection', e, st);
+          },
+        ),
+      );
+      _sub = zone.run(() => server.listen(_serve));
+    } catch (e, st) {
+      app.logger.severe('Failed to serve once started; closing', e, st);
+      this.server = null;
+      await _closeUnserved(server);
+      // The hooks ran, so the start is stopped, as close would have: its
+      // shutdown hooks run, and the app is closed. Nothing has awaited since
+      // the driver was found open, so close is not waiting to stop it.
+      var start = _appStart;
+      _appStart = null;
+      await _stopLeft(start);
+      rethrow;
+    }
     return server;
   }
 
@@ -103,6 +215,27 @@ abstract class Driver<
         app.logger.warning('Connection error', e, st);
       },
     );
+  }
+
+  /// Stops [start], as [close] would have, had it not left the start, or of
+  /// a start that failed once its hooks ran: a failure of it is logged, as
+  /// the caller waits for the start's own error, or for none.
+  Future<void> _stopLeft(AppStart? start) async {
+    try {
+      await app.stop(start: start);
+    } catch (e, st) {
+      app.logger.severe('Failed to stop an app once its start was done', e, st);
+    }
+  }
+
+  /// Closes [server], which did not serve, as [close] closed the driver
+  /// while it started.
+  Future<void> _closeUnserved(Server server) async {
+    try {
+      await closeServer(server);
+    } catch (e, st) {
+      app.logger.warning('Failed to close the server', e, st);
+    }
   }
 
   /// Closes a [server] created by [generateServer], with its connections:
@@ -121,6 +254,14 @@ abstract class Driver<
   /// Shuts down the underlying server: it is [drain]ed, then the shutdown
   /// hooks run, and the app is closed.
   ///
+  /// Called while [startServer] runs, it waits for the start, which then
+  /// fails, and stops it: the shutdown hooks of the startup hooks that ran
+  /// run too. It waits up to [closeTimeout]: of startup hooks that run
+  /// longer, it closes the server, so that its port is free, and returns,
+  /// and the start is stopped once they are done. Called by a startup hook
+  /// that the start waits for, or by work that it started, it does so at
+  /// once, as each would wait for the other.
+  ///
   /// A handler still running after [closeTimeout] cannot be stopped: its
   /// connection is closed, but it runs on while the hooks run and the app is
   /// closed, so it may find services and resources gone.
@@ -128,16 +269,41 @@ abstract class Driver<
     if (_closed) return;
     _closed = true;
 
+    // A start in progress fails once it sees the driver closed, at its
+    // next step: its start, of the hooks that ran, is the one to stop. Of
+    // hooks that run on, as of a database that does not answer, the bound
+    // server is closed, so the port is free, and the start stops itself
+    // once they are done.
+    if (_starting case var starting?) {
+      var fromHook = _isStarting && app.isInStartupHook;
+      var done =
+          !fromHook &&
+          await starting
+              .then((_) => true)
+              .timeout(closeTimeout, onTimeout: () => false);
+      if (!done) {
+        _startLeft = true;
+        if (!fromHook) {
+          app.logger.warning(
+            'The startup hooks still ran after $closeTimeout; the driver is '
+            'closed, and the app is stopped once they are done.',
+          );
+        }
+        if (server case var bound?) {
+          server = null;
+          await _closeUnserved(bound);
+        }
+        return;
+      }
+    }
+
     await drain();
 
-    // Hooks run first, while services and configuration are still
-    // available; app.close() tears those down and clears the hooks. It runs
-    // even if a hook fails, and the hook's error is then rethrown.
-    try {
-      await Future.wait(app.shutdownHooks.map(app.configure));
-    } finally {
-      await app.close();
-    }
+    // Of the apps mounted on it too: their shutdown hooks, while services
+    // and configuration are still available, then their close, of those
+    // whose last start this ends. Of no start, if it did not start, so that
+    // it ends none of another driver's.
+    await app.stop(start: _appStart);
   }
 
   /// Stops accepting requests, and waits up to [closeTimeout] for those in
@@ -219,6 +385,19 @@ abstract class Driver<
   void writeToResponse(Response response, List<int> data);
 
   Future closeResponse(Response response);
+
+  /// Ends the raw [response] of a handler that [ResponseContext.detach]ed it,
+  /// then failed with [error], so that the client is not left waiting for a
+  /// response the handler will not finish: one with nothing sent is answered
+  /// with a `500`, and one partly sent is aborted. One the handler closed, or
+  /// whose connection it took, as a WebSocket upgrade does, is left as it
+  /// is. It must not throw.
+  ///
+  /// The default does nothing; [AngelHttp] and [AngelHttp2] end theirs.
+  Future<void> endFailedDetachedResponse(
+    Response response,
+    Object error,
+  ) async {}
 
   Stream<Response> createResponseStreamFromRawRequest(Request request);
 
@@ -312,7 +491,11 @@ abstract class Driver<
             );
           }
 
-          var cacheKey = req.method + path;
+          // The method's length first, so that one key is of one method and
+          // path only: of `GET` and `users`, not also of `GE` and `Tusers`,
+          // which a method override can ask for. Otherwise a request could
+          // cache its routes, as a fallback, for another's.
+          var cacheKey = '${req.method.length}:${req.method}$path';
           var tuple = app.environment.isProduction
               ? _cachedResolve(cacheKey, resolveTuple)
               : resolveTuple();
@@ -356,16 +539,11 @@ abstract class Driver<
           }
 
           return f
+              // A FormatException too: one of what the client sent is a 400
+              // AngelHttpException already, and any other may tell of the
+              // server's own data.
               .catchError((e, StackTrace st) {
-                if (e is FormatException) {
-                  throw AngelHttpException.badRequest(message: e.message)
-                    ..stackTrace = st;
-                }
-                throw AngelHttpException(
-                  stackTrace: st,
-                  statusCode: (e is AngelHttpException) ? e.statusCode : 500,
-                  message: e?.toString() ?? '500 Internal Server Error',
-                );
+                throw _unexpected(e, st);
               }, test: (e) => e is! AngelHttpException)
               .catchError((ee, StackTrace st) {
                 //print(">>>> Framework error: $ee");
@@ -375,11 +553,7 @@ abstract class Driver<
                 if (ee is AngelHttpException) {
                   e = ee;
                 } else {
-                  e = AngelHttpException(
-                    stackTrace: st,
-                    statusCode: 500,
-                    message: ee?.toString() ?? '500 Internal Server Error',
-                  );
+                  e = _unexpected(ee, st);
                 }
 
                 var error = e.error ?? e;
@@ -405,55 +579,95 @@ abstract class Driver<
             if (!done.isCompleted) done.complete();
           }
 
+          void logStray(Object error, StackTrace stackTrace) {
+            app.logger.severe(
+              'Uncaught error in the zone of a request whose response was '
+              'detached, of what its handler left running',
+              error,
+              Trace.from(stackTrace).terse,
+            );
+          }
+
+          // Answers the request after a failure: of the handlers, or of what
+          // they left running in the zone of a response not detached, if
+          // [stray].
+          void failed(
+            Object error,
+            StackTrace stackTrace, {
+            bool stray = false,
+          }) {
+            var trace = Trace.from(stackTrace).terse;
+            // Whether the handler, which detached since, finishes the request.
+            var left = false;
+            // TODO: To be revisited
+            Future(() {
+                  // The handler runs on, and owns the response now.
+                  if (stray && res.isDetached) {
+                    left = true;
+                    logStray(error, stackTrace);
+                    return null;
+                  }
+
+                  AngelHttpException e;
+
+                  // As without the zone, of a FormatException too.
+                  if (error is AngelHttpException) {
+                    e = error;
+                  } else {
+                    e = _unexpected(error, stackTrace);
+                  }
+
+                  app.logger.severe(e.message, error, trace);
+
+                  return handleAngelHttpException(
+                    e,
+                    trace,
+                    req,
+                    res,
+                    request,
+                    response,
+                  );
+                })
+                .catchError((e, StackTrace st) {
+                  var trace = Trace.from(st).terse;
+                  closeResponse(response);
+                  // Ideally, we won't be in a position where an absolutely fatal error occurs,
+                  // but if so, we'll need to log it.
+                  app.logger.severe(
+                    'Fatal error occurred when processing $uri.',
+                    e,
+                    trace,
+                  );
+                })
+                .whenComplete(() {
+                  if (!left) finish();
+                });
+          }
+
+          // Outside the request's zone, so that a failure to answer it is
+          // not taken for one of its own.
+          var outer = Zone.current;
+
           var zoneSpec = ZoneSpecification(
             print: (self, parent, zone, line) {
               app.logger.info(line);
             },
             handleUncaughtError: (self, parent, zone, error, stackTrace) {
-              var trace = Trace.from(stackTrace).terse;
-
-              // TODO: To be revisited
-              Future(() {
-                    AngelHttpException e;
-
-                    if (error is FormatException) {
-                      e = AngelHttpException.badRequest(message: error.message);
-                    } else if (error is AngelHttpException) {
-                      e = error;
-                    } else {
-                      e = AngelHttpException(
-                        stackTrace: stackTrace,
-                        message: error.toString(),
-                      );
-                    }
-
-                    app.logger.severe(e.message, error, trace);
-
-                    return handleAngelHttpException(
-                      e,
-                      trace,
-                      req,
-                      res,
-                      request,
-                      response,
-                    );
-                  })
-                  .catchError((e, StackTrace st) {
-                    var trace = Trace.from(st).terse;
-                    closeResponse(response);
-                    // Ideally, we won't be in a position where an absolutely fatal error occurs,
-                    // but if so, we'll need to log it.
-                    app.logger.severe(
-                      'Fatal error occurred when processing $uri.',
-                      e,
-                      trace,
-                    );
-                  })
-                  .whenComplete(finish);
+              // Of what a handler that detached the response left running in
+              // the zone, as a WebSocket: the handlers' own failures reach
+              // `failed` through their future, so this one is not theirs.
+              // The handler owns the response and the request still, so they
+              // are neither ended nor closed, though it may still be
+              // running, or have just returned, its work started.
+              if (res.isDetached) {
+                logStray(error, stackTrace);
+                return;
+              }
+              failed(error, stackTrace, stray: true);
             },
           );
 
-          var zone = Zone.current.fork(specification: zoneSpec);
+          var zone = outer.fork(specification: zoneSpec);
           req.container?.registerSingleton<Zone>(zone);
           req.container?.registerSingleton<ZoneSpecification>(zoneSpec);
 
@@ -461,16 +675,37 @@ abstract class Driver<
           // so use a try/catch, and recover when need be.
 
           try {
-            // On failure the error goes to handleUncaughtError, which
-            // finishes once the error response has been sent.
-            zone.run(() => handle().then((_) => finish()));
+            // On failure, `failed` finishes once the error response has
+            // been sent.
+            zone.run(
+              () => handle().then(
+                (_) => finish(),
+                onError: (Object e, StackTrace st) =>
+                    outer.run(() => failed(e, st)),
+              ),
+            );
           } catch (e, st) {
-            zone.handleUncaughtError(e, st);
+            failed(e, st);
           }
           return done.future;
         }
       });
     });
+  }
+
+  /// The `500` an unexpected [error] of a request is answered with: of its
+  /// text in development, and in production of none, as it may tell what
+  /// clients should not know, as a connection string. It is logged either
+  /// way, as the exception's [AngelHttpException.error].
+  AngelHttpException _unexpected(Object? error, StackTrace stackTrace) {
+    var message = app.environment.isProduction ? null : error?.toString();
+    return message == null
+        ? AngelHttpException(stackTrace: stackTrace, error: error)
+        : AngelHttpException(
+            stackTrace: stackTrace,
+            error: error,
+            message: message,
+          );
   }
 
   /// Looks up [key] in [Angel.handlerCache], resolving and caching on a miss.
@@ -534,6 +769,17 @@ abstract class Driver<
       return res.abort(e.error ?? e, st).then((_) => req.close());
     }
 
+    // A handler that detached the response, then failed: it will not finish
+    // the response, nor close the request, as it would once done, so the
+    // driver ends the one, as far as it can, and the other is closed here,
+    // which runs its shutdown hooks.
+    if (res.isDetached) {
+      return endFailedDetachedResponse(
+        response,
+        e.error ?? e,
+      ).whenComplete(req.close);
+    }
+
     Future handleError;
 
     if (!res.isOpen) {
@@ -566,6 +812,12 @@ abstract class Driver<
     ResponseContext res, {
     bool ignoreFinalizers = false,
   }) {
+    // Of a handler that detached the response, which writes and closes it:
+    // no finalizers run, and nothing is written to it. The handler closes the
+    // request too, as ResponseContext.detach says, unless it fails (see
+    // handleAngelHttpException).
+    if (res.isDetached) return Future.value();
+
     //app.logger.fine("Calling SendResponse");
     Future<void> cleanup(_) {
       if (!app.environment.isProduction && req.container!.has<Stopwatch>()) {
@@ -647,7 +899,7 @@ abstract class Driver<
     // and then of the routes after it; one made by `around` runs the rest.
     // Awaited, not returned, so the pipeline takes as many microtasks as it
     // did: code relies on them (see the README of performance/issue_2, fix 6).
-    var continued = await runHandlers(PipelineHandlers(it), req, res, app);
+    var continued = await runHandlers(PipelineHandlers(it, app), req, res, app);
     return continued;
   }
 

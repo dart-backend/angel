@@ -5,10 +5,9 @@ import 'dart:async';
 import 'package:angel3_container/angel3_container.dart';
 import 'package:angel3_route/angel3_route.dart';
 
-import '../util.dart';
+import 'annotation_handlers.dart';
 import 'around.dart' show runHandlers;
 import 'hooked_service.dart';
-import 'metadata.dart';
 import 'request_context.dart';
 import 'response_context.dart';
 import 'security.dart';
@@ -113,25 +112,15 @@ class Routable extends Router<RequestHandler> {
     RequestHandler handler, {
     Iterable<RequestHandler> middleware = const {},
   }) {
-    final handlers = <RequestHandler>[];
-    // Merge @Middleware declaration, if any
-    var middlewareDeclaration = getAnnotation<Middleware>(
-      handler,
-      _container.reflector,
-    );
-    if (middlewareDeclaration != null) {
-      handlers.addAll(middlewareDeclaration.handlers);
-    }
-
-    final handlerSequence = <RequestHandler>[];
-    handlerSequence.addAll(middleware);
-    handlerSequence.addAll(handlers);
-
     return super.addRoute(
       method,
       path.toString(),
       handler,
-      middleware: handlerSequence,
+      // With those of its annotations, if any.
+      middleware: [
+        ...middleware,
+        ...handlersOfRoute(handler, _container.reflector),
+      ],
     );
   }
 
@@ -148,6 +137,16 @@ class Routable extends Router<RequestHandler> {
     _serviceLookups.clear();
     _services[path.toString().trim().replaceAll(RegExp(r'(^/+)|(/+$)'), '')] =
         hooked;
+    // Those of its annotations first, as one that checks the user must run
+    // before one that cancels the call.
+    if (hooked.isAppActive) {
+      // The hooks of a service that it wraps or maps reach the app through
+      // that service.
+      for (var layer in layersOf(service)) {
+        if (!layer.isAppActive) layer.app = hooked.app;
+      }
+      hooked.addHooks(hooked.app);
+    }
     hooked.addRoutes();
     mount(path.toString(), hooked);
     service.onHooked(hooked);

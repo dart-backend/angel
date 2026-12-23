@@ -85,6 +85,15 @@ abstract class ReflectedClass extends ReflectedType {
   /// none by default.
   List<Type> get supertypes => const [];
 
+  /// The annotations of the superclasses that the reflector does not
+  /// describe through [supertypes], as a generic or a private one, or of
+  /// such mixins, farthest first, that apply to the class too, as the [annotations] of a
+  /// superclass it describes do; none by default.
+  ///
+  /// `package:angel3_container_generator` lists those that the framework
+  /// applies to a controller's routes, as a role a base controller requires.
+  List<ReflectedInstance> get inheritedAnnotations => const [];
+
   @override
   int get hashCode =>
       hash4(super.hashCode, annotations, constructors, declarations);
@@ -142,6 +151,16 @@ abstract class ReflectedFunction {
     this.isSetter, {
     this.returnType,
   });
+
+  /// Of a method that overrides one of a superclass that the reflector does
+  /// not describe through [ReflectedClass.supertypes], as a generic or a
+  /// private one, the annotations of the method it overrides, farthest
+  /// first, that apply to it too; none by default.
+  ///
+  /// `package:angel3_container_generator` lists those that the framework
+  /// applies to a controller method's route, as a role the method of a base
+  /// controller requires.
+  List<ReflectedInstance> get inheritedAnnotations => const [];
 
   @override
   int get hashCode => hashObjects([

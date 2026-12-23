@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:angel3_framework/angel3_framework.dart';
 import 'package:angel3_framework/http.dart';
@@ -11,7 +12,9 @@ void main() async {
   var http = AngelHttp(app);
   var fileSystem = const LocalFileSystem();
 
-  await app.configure(jael(fileSystem.directory('views')));
+  // The views beside this file, whatever directory it is run from.
+  var views = fileSystem.directory(Platform.script.resolve('views'));
+  await app.configure(jael(views));
 
   app.get(
     '/',

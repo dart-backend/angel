@@ -13,9 +13,9 @@ In your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  angel3_serialize: ^10.0.0
+  angel3_serialize: ^10.1.0
 dev_dependencies:
-  angel3_serialize_generator: ^10.0.0
+  angel3_serialize_generator: ^10.2.0
   build_runner: ^2.4.0
 ```
 

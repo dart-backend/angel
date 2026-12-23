@@ -1,5 +1,11 @@
 # Change Log
 
+## 10.1.1
+
+### Fixes in 10.1.1
+
+* **Patchers:** A `Patcher` may return a `Document?`, or a `Future` of one. A function that returned a `Document?`, such as the document it was given, compiled but failed with a `TypeError` when it was used
+
 ## 10.1.0
 
 ### Changes in 10.1.0
@@ -18,7 +24,7 @@
 
 * **Blocks:** A block nested deeper than the root of a layout, or within the default content of another block, which no template overrides, gets its default content, where it was left as a `<block>` tag in the output
 * **Blocks:** A block within an override that has the name of the block it overrides gets its default content, where it recursed forever
-* **Errors:** Without an `onError`, an error is thrown as a `JaelError`, and a warning is ignored, where it was a null-check error; a parent template that cannot be read, or has syntax errors, resolves to null, where it threw a null-check error after reporting it; an include that cannot be read, or has syntax errors, is reported to `onError`, where a `FileSystemException` or a null-check error was thrown; and a parent that cannot be read is reported at the template that extends it
+* **Errors:** Without an `onError`, an error is thrown as a `JaelError`, and a warning is ignored. A parent or include that cannot be read, or has syntax errors, is reported to `onError`. These were null-check errors or a `FileSystemException`
 * **Cycles:** A template that extends itself, and a file that includes itself, directly or through others, including through both, are reported to `onError`, where they looped or recursed forever
 * **Paths:** Parents and includes are read with `Directory.childFile`, so that a file system whose directory URIs have no trailing slash, as `jael_web`'s, finds them
 * **Docs:** The README tells how to migrate from 9.x

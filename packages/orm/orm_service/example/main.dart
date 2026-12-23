@@ -6,6 +6,7 @@ import 'package:logging/logging.dart';
 import 'connect.dart';
 import 'todo.dart';
 
+/// Run `dart example/migrate.dart up` first, to create the table.
 void main() async {
   // Logging, connection setup.
   hierarchicalLoggingEnabled = true;
@@ -26,9 +27,9 @@ void main() async {
   );
 
   // Because we provided `readData`, the todoService can face the Web.
-  // **IMPORTANT: Providing the type arguments is an ABSOLUTE MUST, if your
-  // model has `int` ID's (this is the case when using `angel_orm_generator` and `Model`).
-  // **
+  // **IMPORTANT:** Providing the type arguments is an ABSOLUTE MUST if your
+  // model has `int` IDs (this is the case when using `angel3_orm_generator`
+  // and `Model`).
   app.use<int, Todo, OrmService<int, Todo, TodoQuery>>(
     '/api/todos',
     todoService,

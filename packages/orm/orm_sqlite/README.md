@@ -1,6 +1,6 @@
 # Angel3 ORM for SQLite
 
-[![version](https://img.shields.io/badge/pub-v10.0.0-brightgreen)](https://pub.dev/packages/angel3_orm_sqlite)
+![Pub Version (including pre-releases)](https://img.shields.io/pub/v/angel3_orm_sqlite?include_prereleases)
 [![Null Safety](https://img.shields.io/badge/null-safety-brightgreen)](https://dart.dev/null-safety)
 [![License](https://img.shields.io/github/license/dart-backend/angel)](https://github.com/dart-backend/angel/tree/master/packages/orm/orm_sqlite/LICENSE)
 
@@ -42,8 +42,8 @@ Don't open the same database object with both at once. Each executor tracks the 
 
 ```yaml
 dependencies:
-  angel3_orm: ^10.2.0
-  angel3_orm_sqlite: ^10.0.0
+  angel3_orm: ^10.4.0
+  angel3_orm_sqlite: ^10.2.0
   sqlite_async: ^0.14.7 # for SqliteAsyncExecutor
   sqlite3: ^3.9.0 # for SqliteExecutor
 ```

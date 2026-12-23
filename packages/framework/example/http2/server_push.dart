@@ -1,7 +1,6 @@
 import 'dart:io';
 
 import 'package:angel3_framework/angel3_framework.dart';
-import 'package:angel3_framework/http.dart';
 import 'package:angel3_framework/http2.dart';
 import 'package:file/local.dart';
 import 'package:logging/logging.dart';
@@ -15,14 +14,10 @@ void main() async {
       if (rec.stackTrace != null) print(rec.stackTrace);
     });
 
-  var publicDir = Directory('example/http2/public');
-  var indexHtml = const LocalFileSystem().file(
-    publicDir.uri.resolve('index.html'),
-  );
-  var styleCss = const LocalFileSystem().file(
-    publicDir.uri.resolve('style.css'),
-  );
-  var appJs = const LocalFileSystem().file(publicDir.uri.resolve('app.js'));
+  var publicDir = Platform.script.resolve('public/');
+  var indexHtml = const LocalFileSystem().file(publicDir.resolve('index.html'));
+  var styleCss = const LocalFileSystem().file(publicDir.resolve('style.css'));
+  var appJs = const LocalFileSystem().file(publicDir.resolve('app.js'));
 
   // Send files when requested
   app
@@ -42,8 +37,11 @@ void main() async {
   });
 
   var ctx = SecurityContext()
-    ..useCertificateChain('dev.pem')
-    ..usePrivateKey('dev.key', password: 'dartdart');
+    ..useCertificateChain(Platform.script.resolve('dev.pem').toFilePath())
+    ..usePrivateKey(
+      Platform.script.resolve('dev.key').toFilePath(),
+      password: 'dartdart',
+    );
 
   try {
     ctx.setAlpnProtocols(['h2'], true);
@@ -55,11 +53,8 @@ void main() async {
     );
   }
 
-  var http1 = AngelHttp(app);
-  var http2 = AngelHttp2(app, ctx);
-
-  // HTTP/1.x requests will fallback to `AngelHttp`
-  http2.onHttp1.listen(http1.handleRequest);
+  // Clients that do not support HTTP/2 are served over HTTP/1.x.
+  var http2 = AngelHttp2(app, ctx, allowHttp1: true);
 
   var server = await http2.startServer('127.0.0.1', 3000);
   print('Listening at https://${server.address.address}:${server.port}');

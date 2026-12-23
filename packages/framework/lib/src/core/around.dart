@@ -1,10 +1,13 @@
 import 'dart:async';
 
+import 'package:angel3_container/angel3_container.dart';
 import 'package:angel3_route/angel3_route.dart';
 
+import 'annotation_handlers.dart';
 import 'request_context.dart';
 import 'response_context.dart';
 import 'routable.dart';
+import 'security.dart';
 import 'server.dart';
 
 /// A handler that runs around the handlers after it, of a route's pipeline:
@@ -82,25 +85,69 @@ RequestHandler around(AroundHandler handler) {
   return run;
 }
 
+/// [handler], run at most once for a request: again, as of another route
+/// the request matches, it continues. One of [around] stays one, whose
+/// `next` runs the rest, and the result has the [SecurityRequirement]s of
+/// [handler], so that documents of the API list them.
+RequestHandler oncePerRequest(RequestHandler handler) {
+  var ran = Expando<bool>();
+  var wrap = _arounds[handler];
+  RequestHandler result;
+  if (wrap != null) {
+    result = around((req, res, next) {
+      if (ran[req] == true) return next();
+      ran[req] = true;
+      return wrap(req, res, next);
+    });
+  } else {
+    result = (req, res) {
+      if (ran[req] == true) return true;
+      ran[req] = true;
+      return handler(req, res);
+    };
+  }
+  for (var requirement in SecurityRequirement.of(handler)) {
+    requirement.tag(result);
+  }
+  return result;
+}
+
 /// Runs [handlers] from where they are, as the handlers of a route's
 /// pipeline are, of [app]: each that returns `true` is followed by the next.
 /// An [around] handler is given the rest as its `next`. Whether all of them
 /// returned `true`. If [whileOpen], as of [chain], it stops, as `false`,
 /// before a handler of a response that is closed.
+///
+/// None runs after one that detaches [res]. If it was detached before they
+/// began, as [wasDetached] tells, they run as usual: they may guard an action
+/// of a WebSocket.
 Future<bool> runHandlers(
   Iterator<RequestHandler> handlers,
   RequestContext req,
   ResponseContext res,
   Angel app, {
   bool whileOpen = false,
+  bool? wasDetached,
 }) async {
+  var detachedBefore = wasDetached ?? res.isDetached;
   while (handlers.moveNext()) {
-    if (whileOpen && !res.isOpen) return false;
+    // A response detached before is never open.
+    if (!detachedBefore && (res.isDetached || whileOpen && !res.isOpen)) {
+      return false;
+    }
     var handler = handlers.current;
     if (_anyAround) {
       var wrap = _arounds[handler];
       if (wrap != null) {
-        return _runAround(wrap, handlers, req, res, app, whileOpen);
+        return _runAround(
+          wrap,
+          handlers,
+          req,
+          res,
+          app,
+          whileOpen,
+          detachedBefore,
+        );
       }
     }
     if (await app.executeHandler(handler, req, res) != true) return false;
@@ -115,6 +162,7 @@ Future<bool> _runAround(
   ResponseContext res,
   Angel app,
   bool whileOpen,
+  bool wasDetached,
 ) async {
   Future<bool>? rest;
   // Whether the rest has completed, and how: `null` while it runs.
@@ -133,6 +181,7 @@ Future<bool> _runAround(
         res,
         app,
         whileOpen: whileOpen,
+        wasDetached: wasDetached,
       );
       running.then(
         (result) => completed = result,
@@ -161,13 +210,20 @@ Future<bool> _runAround(
   return completed ?? await running;
 }
 
-/// The handlers of the routes of [pipeline], one after another.
+/// The handlers of the routes of [pipeline], one after another, each route's
+/// with those of the annotations of the last (see [withAnnotationHandlers]).
 class PipelineHandlers implements Iterator<RequestHandler> {
   final Iterator<RoutingResult<RequestHandler>> _routes;
+  final Angel _app;
   Iterator<RequestHandler>? _handlers;
 
-  PipelineHandlers(MiddlewarePipelineIterator<RequestHandler> pipeline)
-    : _routes = pipeline;
+  /// Those of the app that serves the request, and of the apps mounted on it.
+  late final List<Reflector> _reflectors = reflectorsOf(_app);
+
+  PipelineHandlers(
+    MiddlewarePipelineIterator<RequestHandler> pipeline,
+    this._app,
+  ) : _routes = pipeline;
 
   @override
   RequestHandler get current => _handlers!.current;
@@ -177,7 +233,10 @@ class PipelineHandlers implements Iterator<RequestHandler> {
     while (true) {
       if (_handlers?.moveNext() == true) return true;
       if (!_routes.moveNext()) return false;
-      _handlers = _routes.current.handlers.iterator;
+      _handlers = withAnnotationHandlers(
+        _routes.current.handlers,
+        _reflectors,
+      ).iterator;
     }
   }
 }
