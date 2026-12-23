@@ -16,7 +16,8 @@ class WebSocketContext {
   ///
   /// With `angel3_framework` 10.5.0 or later it stays open until the socket
   /// closes, when it is closed and its `shutdownHooks` run, after
-  /// `WebSocketController.onDisconnect` has finished, and after the listeners
+  /// `WebSocketController.onDisconnect` has finished, or
+  /// [AngelWebSocket.closeTimeout] has passed, and after the listeners
   /// of [AngelWebSocket.onDisconnection] as far as their first `await`.
   /// Earlier versions close it once the socket is upgraded, after which it
   /// has no headers, cookies or IP address; see [ip].
@@ -49,6 +50,10 @@ class WebSocketContext {
   /// request waits for before it is closed, as that of
   /// `WebSocketController.onDisconnect`.
   final List<Future<void>> _disconnecting = [];
+
+  /// Completes once the request is closed, after the socket has: of
+  /// [AngelWebSocket.closeClients], which waits for it.
+  Future<void>? _requestClosed;
 
   /// The JWT the socket last signed in with, by an `authenticate` action,
   /// or of its upgrade request.

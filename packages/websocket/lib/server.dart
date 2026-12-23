@@ -926,7 +926,9 @@ class AngelWebSocket {
   }
 
   /// Closes the sockets of all clients, all at once, and waits for each to
-  /// answer for at most [closeTimeout]. Runs as the app shuts down.
+  /// answer for at most [closeTimeout], then for its request to close, after
+  /// `WebSocketController.onDisconnect`, for at most [closeTimeout] more.
+  /// Runs as the app shuts down.
   ///
   /// With `1000`, and a reason that says so: an app may not send `1001 Going
   /// Away`, which `package:web_socket` refuses.
@@ -947,6 +949,10 @@ class AngelWebSocket {
         } catch (e, st) {
           _log.warning('Failed to close a WebSocket', e, st);
         }
+        // And its request, after its onDisconnect: before the app's
+        // shutdown finishes, and before [synchronizationChannel] closes, so
+        // that onDisconnect can still broadcast.
+        await client._requestClosed;
       }),
     );
   }
@@ -993,21 +999,31 @@ class AngelWebSocket {
     _onDisconnect.add(socket);
     // After the listeners of [onDisconnection], which are given it later,
     // so that they find the request open: as far as their first `await`,
-    // and those of `WebSocketController.onDisconnect` until they finish.
+    // and those of `WebSocketController.onDisconnect` until they finish, or
+    // for [closeTimeout] at most, as one may never finish.
+    var closed = Completer<void>();
+    socket._requestClosed = closed.future;
     Timer.run(() async {
-      await Future.wait(socket._disconnecting);
-      _closeRequest(socket.request);
+      try {
+        await Future.wait(socket._disconnecting).timeout(closeTimeout);
+      } on TimeoutException {
+        _log.warning(
+          'The onDisconnect of a WebSocket did not finish in $closeTimeout; '
+          'its request is closed anyway.',
+        );
+      }
+      await _closeRequest(socket.request);
+      closed.complete();
     });
   }
 
   /// Closes [req], the request of a socket, so that its shutdown hooks run:
   /// from `angel3_framework` 10.5.0 the framework does not, as its response
   /// is detached.
-  void _closeRequest(RequestContext req) {
-    Future.sync(req.close).catchError((Object e, StackTrace st) {
-      _log.warning('Failed to close the request of a WebSocket', e, st);
-    });
-  }
+  Future<void> _closeRequest(RequestContext req) =>
+      Future.sync(req.close).catchError((Object e, StackTrace st) {
+        _log.warning('Failed to close the request of a WebSocket', e, st);
+      });
 
   /// Throws a `403 Forbidden` if [allowedOrigins] does not allow the origin
   /// of [req].

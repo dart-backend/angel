@@ -2067,6 +2067,63 @@ void main() {
       expect(order, ['listener', 'onDisconnect', 'shutdown hook']);
     });
 
+    test('the request is closed once onDisconnect has taken closeTimeout, if '
+        'it does not finish', () async {
+      var hooks = <String>[];
+      server = await Server.start(
+        create: (app) {
+          app.fallback((req, res) {
+            req.shutdownHooks.add(() => hooks.add('ran'));
+            return true;
+          });
+          return AngelWebSocket(
+            app,
+            closeTimeout: const Duration(milliseconds: 200),
+          );
+        },
+        configure: (app, sockets) =>
+            app.configure(_HangingDisconnect(sockets).configureServer),
+      );
+      var warnings = <String>[];
+      server.app.logger.onRecord
+          .where((r) => r.level == Level.WARNING)
+          .listen((r) => warnings.add(r.message));
+      var client = await server.client(reconnectOnClose: false);
+      await client.close();
+      await Future.delayed(const Duration(milliseconds: 100));
+      expect(hooks, isEmpty);
+      await Future.delayed(const Duration(milliseconds: 300));
+      expect(hooks, ['ran']);
+      expect(warnings, [contains('did not finish')]);
+    });
+
+    test('shutdown waits for onDisconnect and the requests of the sockets, '
+        'before the synchronization channel closes', () async {
+      var link = StreamChannelController<WebSocketEvent>();
+      var order = <String>[];
+      server = await Server.start(
+        create: (app) {
+          app.fallback((req, res) {
+            req.shutdownHooks.add(() => order.add('shutdown hook'));
+            return true;
+          });
+          return AngelWebSocket(app, synchronizationChannel: link.local);
+        },
+        configure: (app, sockets) =>
+            app.configure(_LeavingController(sockets).configureServer),
+      );
+      link.foreign.stream.listen((e) => order.add('sent ${e.eventName}'));
+      var client = await server.client(reconnectOnClose: false);
+      try {
+        await server.close();
+        // Given to the channel, which the other side reads in a moment.
+        await Future.delayed(Duration.zero);
+        expect(order, ['sent left', 'shutdown hook']);
+      } finally {
+        await client.close();
+      }
+    });
+
     test('closes the socket and its request if handleConnect throws', () async {
       var hooks = <String>[];
       server = await Server.start(
@@ -2395,6 +2452,26 @@ class _FlakyChannel extends StreamChannelMixin<dynamic>
 
   @override
   Future<void> get ready => _inner.ready;
+}
+
+/// A controller whose onDisconnect never finishes.
+class _HangingDisconnect extends WebSocketController {
+  _HangingDisconnect(super.ws);
+
+  @override
+  Future<void> onDisconnect(WebSocketContext socket) =>
+      Completer<void>().future;
+}
+
+/// A controller whose onDisconnect tells the others, after a wait.
+class _LeavingController extends WebSocketController {
+  _LeavingController(super.ws);
+
+  @override
+  Future<void> onDisconnect(WebSocketContext socket) async {
+    await Future.delayed(const Duration(milliseconds: 100));
+    await ws.batchEvent(WebSocketEvent(eventName: 'left'));
+  }
 }
 
 /// A controller whose onDisconnect waits, as on a database.

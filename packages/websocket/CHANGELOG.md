@@ -36,9 +36,9 @@
 * **IP addresses:** With `AngelAuth.enforceIp`, the JWT is checked against the client's address. It was checked against `127.0.0.1`, which refused every client but local ones
 * **Roles:** The role checks and service hooks of `angel3_auth` find a socket's user when it is a `Map` or a subclass of `User`. They answered `401`
 * **Queries:** Connecting with a query string that cannot be decoded is a `400`
-* **Requests:** A socket's request is closed when the socket closes, after `onDisconnect`, or when the upgrade or `handleConnect` fails, so that its `shutdownHooks` run. A `handleConnect` that throws is logged, and its socket closed
+* **Requests:** A socket's request is closed when the socket closes, after `onDisconnect` (for `closeTimeout` at most), or when the upgrade or `handleConnect` fails, so that its `shutdownHooks` run. A `handleConnect` that throws is logged, and its socket closed
 * **Logging:** A socket that closes while it signs in is no longer logged as a failed authentication
-* **Shutdown:** An app's sockets are closed, with code `1000`, when it shuts down. They were left open, and kept the process running
+* **Shutdown:** An app's sockets are closed, with code `1000`, when it shuts down. They were left open, and kept the process running. The shutdown waits for their requests to close, after `onDisconnect`
 * **Event filters:** A `ws:filter` on the service that `app.use` returns, one on the service inside it, and one in a call's `params` all apply: a socket is sent the event only if each allows it. The first was ignored, and so was a call's if the service had one
 * **Event errors:** A filter that throws, or an event or result that cannot be encoded, is logged, and not sent. It no longer fails the service call, whose change was already made, nor sends its socket a `500`
 * **README:** It shows a filter that works, and explains who is sent events by default and what `allowedOrigins` protects against
