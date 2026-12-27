@@ -96,7 +96,20 @@ try {
 `OrmService.of` gives each call the executor of a function of its params, rather than one of its own, as the database of the tenant of a request. A middleware tells the tenant, of something the client cannot forge, as a claim of its user, and puts it in `req.serviceParams`, which are the params of each call of the request's service:
 
 ```dart
-final pools = <String, QueryExecutor>{};
+final pools = <String, PostgreSqlPoolExecutor>{};
+
+// Not async, so that two first requests of a tenant share one pool. The pool
+// connects when it is first used.
+PostgreSqlPoolExecutor openPool(String tenant) => PostgreSqlPoolExecutor(
+  Pool.withEndpoints([
+    Endpoint(
+      host: 'localhost',
+      database: 'app_$tenant',
+      username: 'app',
+      password: password,
+    ),
+  ]),
+);
 
 app.fallback((req, res) {
   req.serviceParams['tenant'] = tenantOf(req);
@@ -104,12 +117,12 @@ app.fallback((req, res) {
 });
 
 app.use('/todos', OrmService<int?, Todo, TodoQuery>.of(
-  (params) async {
+  (params) {
     var tenant = params?['tenant'];
     if (tenant is! String || !knownTenants.contains(tenant)) {
       throw AngelHttpException.notFound();
     }
-    return pools[tenant] ??= await openPool(tenant);
+    return pools[tenant] ??= openPool(tenant);
   },
   () => TodoQuery(),
 ));
