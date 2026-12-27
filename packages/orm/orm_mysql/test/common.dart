@@ -14,6 +14,11 @@ import 'package:mysql_dart/mysql_dart.dart';
 const targetTestDatabase = 'mariadb';
 
 // For MySQL/MariaDB using `mysql_dart` driver
+//
+// It uses TLS unless `MYSQL_SECURE` is `false`. The server's certificate is
+// only verified if `MYSQL_VERIFY_CERTIFICATE` is `true`, as a local server,
+// such as one in Docker, has the self-signed certificate MySQL and MariaDB
+// generate, which `mysql_dart` 4 rejects by default.
 Future<MySQLConnection> openMySqlConnection() async {
   var connection = await MySQLConnection.createConnection(
     databaseName: Platform.environment['MYSQL_DB'] ?? 'orm_test',
@@ -22,6 +27,8 @@ Future<MySQLConnection> openMySqlConnection() async {
     userName: Platform.environment['MYSQL_USERNAME'] ?? 'test',
     password: Platform.environment['MYSQL_PASSWORD'] ?? 'Test123',
     secure: !('false' == Platform.environment['MYSQL_SECURE']),
+    verifyServerCertificate:
+        Platform.environment['MYSQL_VERIFY_CERTIFICATE'] == 'true',
   );
 
   await connection.connect(timeoutMs: 10000);
