@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:angel3_framework/angel3_framework.dart';
+import 'package:http_parser/http_parser.dart';
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:stream_channel/stream_channel.dart';
 
@@ -48,6 +49,16 @@ Future<shelf.Request> convertRequest(
   headers.remove(HttpHeaders.transferEncodingHeader);
 
   var requestedUri = _requestedUriOf(req);
+  // Of an app that is mounted under a path, the path it is under too.
+  if (req.rawRequest case shelf.Request(handlerPath: var mounted)
+      when mounted != '/') {
+    var rest = handlerPath?.replaceFirst(RegExp('^/+'), '') ?? '';
+    // Without a slash at its end if it is the whole path, which shelf refuses
+    // otherwise.
+    handlerPath = rest.isEmpty || mounted.endsWith('/')
+        ? mounted + rest
+        : '$mounted/$rest';
+  }
   var (body, bodyHeaders) = bodyOf(req);
   bodyHeaders.forEach((name, value) {
     if (value == null) {
@@ -169,7 +180,12 @@ Future<shelf.Request> convertRequest(
 Uri _requestedUriOf(RequestContext req) {
   try {
     var host = Uri.parse('http://${req.hostname}');
-    var uri = req.uri!;
+    // Of an app that is mounted under a path, [RequestContext.uri] has only the
+    // rest of it.
+    var uri = switch (req.rawRequest) {
+      shelf.Request(:var requestedUri) => requestedUri,
+      _ => req.uri!,
+    };
     var path = uri.path;
     var requested = Uri(
       scheme: _schemeOf(req),
@@ -212,13 +228,19 @@ Future mergeShelfResponse(
   shelf.Response shelfResponse,
   ResponseContext angelResponse,
 ) {
-  angelResponse.headers.addAll(shelfResponse.headers);
-  // Several are joined there, which browsers do not split.
-  var cookies = shelfResponse.headersAll['set-cookie'];
-  if (cookies != null && cookies.length > 1) {
-    angelResponse.headers.remove('set-cookie');
-    angelResponse.cookies.addAll(cookies.map(RawCookie.new));
+  // The cookies not as a header, of which there is one: they are joined in it,
+  // which browsers do not split, and it would replace that of the response.
+  for (var MapEntry(:key, :value) in shelfResponse.headers.entries) {
+    if (!const {
+      'set-cookie',
+      'transfer-encoding',
+    }.contains(key.toLowerCase())) {
+      angelResponse.headers[key] = value;
+    }
   }
+  angelResponse.cookies.addAll(
+    (shelfResponse.headersAll['set-cookie'] ?? const []).map(RawCookie.new),
+  );
   angelResponse.statusCode = shelfResponse.statusCode;
   angelResponse.properties['shelf_context'] = shelfResponse.context;
   angelResponse.properties['shelf_response'] = shelfResponse;
@@ -229,5 +251,15 @@ Future mergeShelfResponse(
       raw.bufferOutput = buffers;
     }
   }
-  return shelfResponse.read().cast<List<int>>().pipe(angelResponse);
+  var body = shelfResponse.read().cast<List<int>>();
+  // As shelf_io does: the driver encodes it again, if it has to.
+  var coding = shelfResponse.headers['transfer-encoding'];
+  var hasBody =
+      angelResponse.correspondingRequest?.method != 'HEAD' &&
+      shelfResponse.statusCode != 204 &&
+      shelfResponse.statusCode != 304;
+  if (coding != null && coding.toLowerCase() != 'identity' && hasBody) {
+    body = chunkedCoding.decoder.bind(body);
+  }
+  return body.pipe(angelResponse);
 }

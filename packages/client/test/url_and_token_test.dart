@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:angel3_auth/angel3_auth.dart';
@@ -12,6 +13,9 @@ import 'package:test/test.dart';
 
 class _Client extends BaseAngelClient {
   _Client(super.client, super.baseUrl);
+
+  @override
+  void signedIn(c.AngelAuthResult result) => authToken = result.token;
 
   @override
   Stream<String> authenticateViaPopup(
@@ -73,6 +77,117 @@ void main() {
       await client.authenticate(type: 'local', authEndpoint: 'auth');
       expect(sent, ['POST http://h/api/auth/local']);
     });
+  });
+
+  test('the requests of a client of WebSockets are over HTTP', () async {
+    for (var (baseUrl, server) in [
+      ('ws://h:3000/ws', 'http://h:3000'),
+      ('wss://h/ws', 'https://h'),
+    ]) {
+      var sent = <String>[];
+      var client = _Client(
+        MockClient((rq) async {
+          sent.add('${rq.url}');
+          return http.Response('{"data":{},"token":"<jwt>"}', 200);
+        }),
+        baseUrl,
+      );
+      await client.get(Uri.parse('/api/todos'));
+      await client.get(Uri.parse('todos'));
+      await client.authenticate(type: 'local', credentials: {});
+      expect(sent, [
+        '$server/api/todos',
+        '$server/ws/todos',
+        '$server/auth/local',
+      ]);
+    }
+  });
+
+  group('of sign-ins that overlap', () {
+    late Map<String, Completer<http.Response>> answers;
+    late _Client client;
+    late List<String?> events;
+
+    setUp(() {
+      answers = {'a': Completer(), 'b': Completer()};
+      client = _Client(
+        MockClient((rq) => answers[rq.url.pathSegments.last]!.future),
+        'http://h',
+      );
+      events = [];
+      client.onAuthenticated.listen((r) => events.add(r.token));
+    });
+
+    void answer(String user) => answers[user]!.complete(
+      http.Response('{"data":{},"token":"$user"}', 200),
+    );
+
+    test('the last one counts, also if it is answered first', () async {
+      var a = client.authenticate(type: 'a', credentials: {});
+      var b = client.authenticate(type: 'b', credentials: {});
+      answer('b');
+      await b;
+      answer('a');
+      expect((await a).token, 'a');
+      expect(client.authToken, 'b');
+      await pumpEventQueue();
+      expect(events, ['b']);
+    });
+
+    test('each counts, if they are answered in order', () async {
+      var a = client.authenticate(type: 'a', credentials: {});
+      var b = client.authenticate(type: 'b', credentials: {});
+      answer('a');
+      await a;
+      expect(client.authToken, 'a');
+      answer('b');
+      await b;
+      expect(client.authToken, 'b');
+    });
+
+    test('an earlier one counts, if the last one fails', () async {
+      var a = client.authenticate(type: 'a', credentials: {});
+      var b = client.authenticate(type: 'b', credentials: {});
+      answers['b']!.complete(http.Response('{}', 401));
+      await expectLater(b, throwsA(isA<c.AngelHttpException>()));
+      answer('a');
+      await a;
+      expect(client.authToken, 'a');
+    });
+  });
+
+  group('the token is sent', () {
+    for (var (baseUrl, url, isSent) in [
+      ('http://h/api', 'foo', true),
+      ('http://h/api', '/foo', true),
+      ('http://h', 'http://h:80/foo', true),
+      ('http://h', 'HTTP://H/foo', true),
+      ('ws://h/ws', 'http://h/foo', true),
+      ('wss://h/ws', 'https://h/foo', true),
+      ('http://h', 'http://other/foo', false),
+      ('http://h', 'http://sub.h/foo', false),
+      ('http://h', 'http://h:81/foo', false),
+      ('https://h', 'http://h/foo', false),
+      ('wss://h/ws', 'http://h/foo', false),
+    ]) {
+      test('${isSent ? '' : 'not '}by $baseUrl to $url', () async {
+        String? sent;
+        var client = _Client(
+          MockClient((rq) async {
+            sent = rq.headers['authorization'];
+            return http.Response('', 200);
+          }),
+          baseUrl,
+        )..authToken = '<jwt>';
+        await client.get(Uri.parse(url));
+        expect(sent, isSent ? 'Bearer <jwt>' : isNull);
+        await client.get(
+          Uri.parse(url),
+          headers: {'Authorization': 'Bearer own'},
+        );
+        expect(sent, 'Bearer own');
+      });
+    }
   });
 
   group('signing in', () {
@@ -153,6 +268,30 @@ void main() {
     test('without credentials revives the authToken', () async {
       client.authToken = (await signIn('a')).token;
       expect((await client.authenticate()).data, {'id': 'a'});
+    });
+
+    test('is not done after a logout or close that it overlaps', () async {
+      for (var end in [client.logout, client.close]) {
+        var events = <Object?>[];
+        client.onAuthenticated.listen(events.add);
+        var signedIn = signIn('a');
+        await end();
+        try {
+          await signedIn;
+        } on http.ClientException {
+          // Of the client that was closed.
+        }
+        await pumpEventQueue();
+        expect(client.authToken, isNull);
+        expect(events, isEmpty);
+      }
+    });
+
+    test('is done again after a logout', () async {
+      await signIn('a');
+      await client.logout();
+      await signIn('b');
+      expect(await me(), 'b');
     });
 
     test('does not log the token', () async {

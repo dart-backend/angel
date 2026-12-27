@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:angel3_framework/angel3_framework.dart';
+import 'package:meta/meta.dart';
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:shelf/shelf.dart';
 
@@ -38,47 +39,20 @@ class AngelShelf
     Duration sessionTimeout = const Duration(minutes: 20),
   }) : _sessions = ShelfSessions(sessionTimeout),
        notFound = notFound ?? (() => shelf.Response.notFound('Not Found')),
-       super(app, process, useZone: false) {
-    // For an app that is optimized before the first request.
-    _addPassOn();
-  }
+       super(app, process, useZone: false);
 
   /// The requests in progress, which [drain] waits for.
   final Set<Future<void>> _handling = {};
 
   Future<void>? _draining;
 
-  /// The handlers that [_addPassOn] added, of any driver.
-  static final Expando<bool> _isPassOn = Expando('isPassOn');
-
-  /// Has the last route of the app keep a response open that none has answered,
-  /// for shelf to answer, if this is used as a middleware.
-  ///
-  /// Of routes added after it, another one is the last. Only that has an effect,
-  /// so that they can still answer.
-  void _addPassOn() {
-    // Routes cannot be added to an optimized app.
-    if (!identical(app.optimizedRouter, app)) return;
-    var last = app.routes.lastOrNull?.handlers.lastOrNull;
-    if (last != null && _isPassOn[last] == true) return;
-
-    late final RequestHandler passOn;
-    passOn = (RequestContext req, ResponseContext res) {
-      if (res is ShelfResponseContext &&
-          req.container!.make<MiddlewarePipeline>().handlers.last == passOn) {
-        res.closeSilently();
-      }
-      return true;
-    };
-    _isPassOn[passOn] = true;
-    app.fallback(passOn);
-  }
-
+  /// Has the response of a request that no handler has answered stay open, for
+  /// shelf to answer, if this is used as a middleware.
   @override
-  Future<Stream<shelf.Request>> generateServer(Object? address, int port) {
-    // After those that add routes, and before the app is optimized.
-    app.startupHooks.add((_) => _addPassOn());
-    return super.generateServer(address, port);
+  @protected
+  bool leaveUnanswered(ShelfResponseContext response) {
+    response.closeSilently();
+    return true;
   }
 
   /// Waits for the requests in progress, up to [closeTimeout].
@@ -140,7 +114,6 @@ class AngelShelf
     shelf.Request request, {
     void Function(ShelfRequestContext req)? onUnanswered,
   }) {
-    _addPassOn();
     var response = ShelfResponseContext(app);
     var answer = Completer<shelf.Response?>();
     response.handedOver.then((handedOver) {
@@ -155,19 +128,25 @@ class AngelShelf
               answer.completeError(const shelf.HijackException());
               return;
             }
-            if (result is! shelf.Response && response.isOpen) {
-              if (response.correspondingRequest case var req?) {
-                req.discardNewSession();
-                onUnanswered?.call(req);
+            // Nothing else would tell shelf of an error here, and the client
+            // would wait for ever.
+            try {
+              if (result is! shelf.Response && response.isOpen) {
+                if (response.correspondingRequest case var req?) {
+                  req.discardNewSession();
+                  onUnanswered?.call(req);
+                }
               }
+              answer.complete(
+                result is shelf.Response
+                    ? result
+                    : response.isOpen
+                    ? null
+                    : response.shelfResponse,
+              );
+            } catch (e, st) {
+              answer.completeError(e, st);
             }
-            answer.complete(
-              result is shelf.Response
-                  ? result
-                  : response.isOpen
-                  ? null
-                  : response.shelfResponse,
-            );
           },
           onError: (Object e, StackTrace st) {
             if (!answer.isCompleted) {

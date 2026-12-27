@@ -14,14 +14,17 @@
 * **Embedded handlers:** `embedShelf` answers requests that have a query string, come over HTTP/2, or ask for an absolute URL. They were a `500`, as was a shelf response of a `Stream<Uint8List>`. The `handlerPath` option works: the handler's `url` is the path after it. A query that cannot be decoded is a `400`
 * **Scheme:** The `requestedUri` that `embedShelf` gives is `https` for a request over HTTPS, where it was always `http`. As with `shelf_io`, it follows the `X-Forwarded-Proto` header over HTTP/1
 * **Hijacking:** With `embedShelf` in an `AngelShelf`, a handler can hijack the request, as for a WebSocket, if the shelf adapter supports it. The client waited for ever. Over HTTP/2, a hijack reads and writes the body. If a hijack callback fails, the connection is closed, where it stayed open
-* **Order of routes:** Routes that are added after `AngelShelf(app)` are answered. Their handlers ran, but the client got a `404`
+* **Order of routes:** Routes that are added after `AngelShelf(app)` are answered. Their handlers ran, but the client got a `404`. The driver no longer adds a route of its own, so `AngelShelf.middleware` also passes requests on if the app was optimized for production before. They were a `404`
 * **Shutdown:** `AngelShelf.close` waits for the requests in progress, up to `closeTimeout`, before the shutdown hooks run. Close the shelf server first, as the driver cannot stop it from sending more
 * **HTTP/1.0:** With `AngelShelf`, a response that is not streamed has a `Content-Length`, so that HTTP/1.0 clients get it, as some reverse proxies are. They got no answer
 * **Missing `Host`:** With `AngelShelf`, `req.hostname` is the host of the request's URL if there is no `Host` header. It failed with a `500`
 * **Sessions:** `req.session` works with `AngelShelf`, as with the other drivers: it was `null`. Sessions are kept in memory, and discarded once they are unused for the `sessionTimeout`, of 20 minutes by default
 * **`req.uri`:** With `AngelShelf`, its path starts with a slash, as with the other drivers, so that patterns such as `^/api` match it
 * **Cookies of a request:** With `embedShelf`, a handler gets the cookies of an HTTP/2 request, which were left out, and those of several `Cookie` headers separated by `;`, not `,`
-* **Parsed bodies:** A shelf handler can read a JSON or form body that an Angel handler has parsed, with the changes that it made, both with `embedShelf` and after `AngelShelf.middleware`. It was a `500`. A parsed upload still fails, with a message that tells why
+* **Cookies of both:** A `set-cookie` header of the Angel response is kept if the shelf response that `embedShelf` sends has cookies too
+* **Mounted apps:** If an `AngelShelf` is mounted under a path, the requests that `embedShelf` makes have it in their `requestedUri` and `handlerPath`. Redirects of their handlers led out of the app
+* **Chunked bodies:** `embedShelf` decodes a shelf response that is chunked already, as `shelf_io` does. Its clients got the sizes of the chunks in the body
+* **Parsed bodies:** A shelf handler can read a JSON or form body that an Angel handler has parsed, with the changes that it made, both with `embedShelf` and after `AngelShelf.middleware`. It was a `500`. A parsed upload, or a body that a handler read itself, still fails, with a message that tells why
 * **Live streams:** `embedShelf` follows `shelf.io.buffer_output`, so that a handler can send each part of a stream at once, as of server-sent events. With `AngelShelf`, set it in `res.properties['shelf_context']`
 * **Dependencies:** Requires `angel3_framework` 10.6.0
 

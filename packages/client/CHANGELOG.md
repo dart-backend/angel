@@ -6,9 +6,14 @@
 
 * **Security:** A sign-in no longer logs the headers of its response, which have the JWT in a `Set-Cookie`. Anyone who could read the logs could use it: if you keep such logs, delete those entries
 * **Security:** In a browser, `logout` removes the `user` from the `localStorage` too, where the user's data stayed for the next person
+* **Security:** The `authToken` is sent only to the server of the base URL: of its scheme, host and port. A request to the URL of another server had it too, which could then use it. If another server of yours needs it, set the `authorization` header yourself
 * **Relative URLs:** `get`, `post` and the other methods send a relative URL to the host of the client's base URL. In command-line and Flutter apps they failed, and in a browser they went to the host of the page. `foo` is under the path of the base URL, and `/foo` is not. The query of the base URL is kept
 * **Signing in:** The `Rest` of `io.dart` and `flutter.dart` sends the token of a sign-in with later requests, as that of `browser.dart` does. You had to set `authToken`
 * **Another user:** A sign-in with credentials is sent without the token of an earlier one, whose user the server could keep
+* **Logging out:** A sign-in that `logout` or `close` overtakes no longer signs the client in once the server answers it
+* **Overlapping sign-ins:** Of two sign-ins at once, the last one that succeeds counts. The first one replaced its token if the server answered it later, so that requests were made as the wrong user
+* **WebSockets clients:** `get`, `post`, `authenticate` and the others work with a base URL of `ws` or `wss`: they are sent over `http` or `https`
+* **`ServiceList`:** Items without an `idField` are never taken for the same: one event replaced them all, or removed them. Ids need not be of the type of the service, and an item that cannot be compared is an error of `onChange`. Both were uncaught errors, which end a command-line app
 * **`reviveJwt`:** In a browser, it sends the JWT it is given, also if the `localStorage` has none, where it threw
 * **Blocked popups:** `authenticateViaPopup` gives a `401` if the browser blocks the popup, where it never ended. It stops listening once it is done or cancelled
 

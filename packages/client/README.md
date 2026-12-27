@@ -86,7 +86,7 @@ print(auth.token);
 print(auth.data); // User object
 ```
 
-The client keeps the token as its `authToken`, and sends it with later requests, until you call `logout`.
+The client keeps the token as its `authToken`, and sends it with later requests to the server of the base URL, until you call `logout`. A request to another server doesn't have it: if one of yours needs it, set the `authorization` header yourself.
 
 Revive an existing jwt:
 

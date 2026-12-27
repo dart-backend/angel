@@ -9,10 +9,12 @@
 ### New in 10.6.0
 
 * **Discarding a body:** `ResponseContext.discardUnsent` drops what a handler wrote but the client has not been sent yet: in the buffer, or waiting for the `responseFinalizers`. `unsentLength` tells how much that is. With `reopen`, it also cancels a `close` that waits for the finalizers, to give another answer. `angel3_auth` 10.4.0 needs them, to keep the JWT of a refused login out of the response. With `angel3_shelf`, they need its version 10.1.2
+* **Passing requests on:** A driver of your own can override `leaveUnanswered`, to pass a request that no handler answers on to something else, as `AngelShelf` does to a shelf handler
 
 ### Fixes in 10.6.0
 
 * **Multipart bodies:** A `multipart/form-data` body with a part whose `Content-Disposition` is not `form-data`, such as `attachment`, is a `400`, as RFC 7578 requires. Such a part was accepted as an uploaded file, or as a field if it had no filename ([#232](https://github.com/dart-backend/angel/issues/232))
+* **Error pages:** The error page of a handler that fails has no `Content-Length` or `Content-Encoding` that the handler set for its own body. The connection failed, or the client could not read the page
 
 ## 10.5.0
 

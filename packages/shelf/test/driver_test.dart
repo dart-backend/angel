@@ -66,6 +66,29 @@ void main() {
       expect(app.routes, hasLength(routes));
     });
 
+    test('and an app that was optimized first, pass requests on', () async {
+      app = Angel(
+        logger: Logger.detached('shelf'),
+        environment: AngelEnvironment('production'),
+      );
+      app
+        ..get('/hi', (req, res) => 'hi')
+        ..get('/passed', (req, res) => true)
+        ..optimizeForProduction();
+      driver = AngelShelf(app, notFound: () => shelf.Response(410));
+      middleware = driver.middleware((_) => shelf.Response.ok('inner'));
+      for (var i = 0; i < 2; i++) {
+        expect(await read(middleware(get('/hi'))), '"hi"');
+        expect(await read(middleware(get('/passed'))), 'inner');
+        expect(await read(middleware(get('/other'))), 'inner');
+        expect((await driver.handler(get('/other'))).statusCode, 410);
+      }
+    });
+
+    test('are the only ones: the driver adds none', () {
+      expect(app.routes, hasLength(2));
+    });
+
     test('are answered in production', () async {
       app = Angel(
         logger: Logger.detached('shelf'),
@@ -87,13 +110,16 @@ void main() {
   group('middleware gives the next handler the body', () {
     Future<String> post(String type, String body) => read(
       AngelShelf(app).middleware(
-        (rq) async => shelf.Response.ok('next ${await rq.readAsString()}'),
+        // Not as text, of which shelf reads the encoding of the type.
+        (rq) async =>
+            shelf.Response.ok('next ${await utf8.decodeStream(rq.read())}'),
       )(
         shelf.Request(
           'POST',
           Uri.parse('http://localhost/'),
           headers: {'content-type': type},
-          body: body,
+          // As of a connection, it can be read once.
+          body: Stream.fromFuture(Future.value(utf8.encode(body))),
         ),
       ),
     );
@@ -110,6 +136,24 @@ void main() {
         'next a=1&b=2',
       );
       expect(await post('text/plain', 'text'), 'next text');
+    });
+
+    test('of a malformed type, or the reason why not', () async {
+      var isRead = false;
+      app.fallback((req, res) async {
+        if (isRead) await req.body!.drain<void>();
+        req.bodyAsObject = {'a': 1};
+        return true;
+      });
+      const type = 'text/plain; charset="x';
+      expect(await post(type, 'text'), 'next text');
+      isRead = true;
+      await expectLater(
+        post(type, 'text'),
+        throwsA(
+          isStateError.having((e) => e.message, 'message', contains('unknown')),
+        ),
+      );
     });
 
     test('that no handler read', () async {
@@ -326,6 +370,20 @@ void main() {
       expect(headers, contains('content-encoding: gzip'));
       expect(headers, contains('content-length: ${body.length}'));
       expect(utf8.decode(gzip.decode(latin1.encode(body))), text);
+    });
+
+    test('an error page is not of the headers of the failed body', () async {
+      app.get('/', (req, res) {
+        res.headers['Content-Length'] = '5000';
+        res.headers['Content-Encoding'] = 'gzip';
+        throw AngelHttpException.notFound();
+      });
+      await serve();
+      var (headers, body) = await send('GET / HTTP/1.1\r\nHost: a');
+      expect(headers, contains(' 404 '));
+      expect(headers, isNot(contains('content-encoding')));
+      expect(headers, contains('content-length: ${body.length}'));
+      expect(body, contains('404 Not Found'));
     });
 
     test('a 204, a 304 and a HEAD have no length of an empty body', () async {

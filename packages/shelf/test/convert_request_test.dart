@@ -140,6 +140,137 @@ void main() {
     );
   });
 
+  test('of an app under a path have the whole path', () async {
+    app
+      ..get('/x', embedShelf(echo))
+      ..get('/in/x', embedShelf(echo, handlerPath: '/in/'));
+    var driver = AngelShelf(app);
+    for (var (path, expected) in [
+      ('x?a=1', 'http://a.b/mnt/x?a=1 /mnt/ x?a=1'),
+      ('in/x', 'http://a.b/mnt/in/x /mnt/in/ x'),
+    ]) {
+      var rs = await driver.handler(
+        shelf.Request(
+          'GET',
+          Uri.parse('http://a.b/mnt/$path'),
+          handlerPath: '/mnt/',
+        ),
+      );
+      expect(await rs.readAsString(), expected);
+    }
+  });
+
+  test('of the very path that an app is under are answered', () async {
+    app
+      ..get('/', embedShelf(echo))
+      ..get('/slash', embedShelf(echo, handlerPath: '/'));
+    var driver = AngelShelf(app);
+    for (var (path, under, expected) in [
+      ('/app', 'app', 'http://a.b/app /app '),
+      ('/app?a=1', 'app', 'http://a.b/app?a=1 /app ?a=1'),
+      ('/app/', 'app', 'http://a.b/app/ /app/ '),
+      ('/app/slash', 'app', 'http://a.b/app/slash /app/ slash'),
+    ]) {
+      var rs = await driver.handler(
+        shelf.Request('GET', Uri.parse('http://a.b$path')).change(path: under),
+      );
+      expect(await rs.readAsString(), expected);
+    }
+  });
+
+  test('of HEAD, and of no content, can be answered as chunked', () async {
+    var logged = <Object?>[];
+    app.logger.onRecord.listen((r) => logged.add(r.error ?? r.message));
+    for (var status in [200, 204, 304]) {
+      app.addRoute(
+        status == 200 ? 'HEAD' : 'GET',
+        '/$status',
+        embedShelf(
+          (rq) => shelf.Response(
+            status,
+            body: <int>[],
+            headers: {'transfer-encoding': 'chunked'},
+          ),
+        ),
+      );
+      var rs = await AngelShelf(app).handler(
+        shelf.Request(
+          status == 200 ? 'HEAD' : 'GET',
+          Uri.parse('http://a.b/$status'),
+        ),
+      );
+      expect(rs.statusCode, status);
+      expect(await rs.readAsString(), isEmpty);
+    }
+    expect(logged, isEmpty);
+  });
+
+  for (var (name, header, isRaw) in [
+    ('chunked', 'chunked', true),
+    ('identity', 'identity', false),
+  ]) {
+    test('are answered with a body of the coding $name', () async {
+      app.get(
+        '/',
+        embedShelf(
+          (rq) => shelf.Response.ok(
+            isRaw ? '2\r\nhi\r\n0\r\n\r\n' : 'hi',
+            headers: {'transfer-encoding': header},
+          ),
+        ),
+      );
+      expect(await send('GET / HTTP/1.0\r\nHost: a.b'), (200, 'hi'));
+      var rs = await AngelShelf(app)
+          .handler(shelf.Request('GET', Uri.parse('http://a.b/')));
+      expect(rs.headers, isNot(contains('transfer-encoding')));
+      expect(await rs.readAsString(), 'hi');
+    });
+  }
+
+  group('are answered with the cookies of the response too', () {
+    for (var own in [
+      ['b=1'],
+      ['b=1', 'c=2'],
+    ]) {
+      setUp(() {
+        app
+            .chain([
+              (req, res) {
+                res.headers['set-cookie'] = 'a=1';
+                return true;
+              },
+            ])
+            .get(
+              '/${own.length}',
+              embedShelf(
+                (rq) => shelf.Response.ok('', headers: {'set-cookie': own}),
+              ),
+            );
+      });
+
+      test('and ${own.length}', () async {
+        var driver = AngelHttp(app);
+        await driver.startServer('127.0.0.1', 0);
+        addTearDown(driver.close);
+        var client = HttpClient();
+        addTearDown(() => client.close(force: true));
+        var rq = await client.getUrl(
+          driver.uri.replace(path: '/${own.length}'),
+        );
+        var rs = await rq.close();
+        await rs.drain<void>();
+        expect(rs.headers['set-cookie'], ['a=1', ...own]);
+      });
+
+      test('and ${own.length} over AngelShelf', () async {
+        var rs = await AngelShelf(
+          app,
+        ).handler(shelf.Request('GET', Uri.parse('http://a.b/${own.length}')));
+        expect(rs.headersAll['set-cookie'], ['a=1', ...own]);
+      });
+    }
+  });
+
   group('of a parsed body', () {
     Future<(int, String)> post(
       String type,
@@ -200,6 +331,40 @@ void main() {
 
     test('that parseBody does not read, have it', () async {
       expect(await post('text/plain', 'text'), (200, '4 text/plain text'));
+    });
+
+    group('of another type that a handler set', () {
+      Future<(int, String)> xml({required bool isRead}) {
+        app
+            .chain([
+              (req, res) async {
+                if (isRead) await req.body!.drain<void>();
+                req.bodyAsObject = {'a': 1};
+                return true;
+              },
+            ])
+            .post(
+              '/',
+              embedShelf(
+                (rq) async => shelf.Response.ok(await rq.readAsString()),
+              ),
+            );
+        return send(
+          'POST / HTTP/1.0\r\nHost: a.b\r\nContent-Type: application/xml\r\n'
+          'Content-Length: 4\r\n\r\n<a/>',
+        );
+      }
+
+      test('have it, if it was not read', () async {
+        expect(await xml(isRead: false), (200, '<a/>'));
+      });
+
+      test('fail with the reason, if it was', () async {
+        Object? error;
+        app.logger.onRecord.listen((r) => error ??= r.error);
+        expect((await xml(isRead: true)).$1, 500);
+        expect('$error', contains('application/xml'));
+      });
     });
 
     test('fail once they read an upload', () async {
