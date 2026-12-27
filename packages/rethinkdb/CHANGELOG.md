@@ -1,5 +1,11 @@
 # Change Log
 
+## 10.1.1
+
+### Fixes in 10.1.1
+
+* **Security:** Requires `belatuk_rethinkdb` 2.1.0, which uses TLS whenever `ssl` is given, where it connected without encryption if `ssl` had no `ca`. A server with a self-signed certificate now needs its CA certificate as `ca`; see its changelog for the other fixes
+
 ## 10.1.0
 
 ### Changes in 10.1.0

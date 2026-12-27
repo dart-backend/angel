@@ -1,5 +1,12 @@
 # Change Log
 
+## 10.4.1
+
+### Fixes in 10.4.1
+
+* **`Route.makeUri`:** It fills in typed parameters, such as `int:id`, where it left them out, so `navigate` and the redirects of `angel3_framework` lead to the right path. A missing one is an `ArgumentError`
+* **`Route.makeUri`:** The text around a parameter, as in `file-:id.json`, is kept, and an optional parameter may be missing
+
 ## 10.4.0
 
 ### New in 10.4.0

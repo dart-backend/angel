@@ -114,22 +114,23 @@ class Route<T> {
   /// The path of this route, with its parameters replaced by their values in
   /// [params].
   ///
-  /// Throws an [ArgumentError] if one is missing. Typed parameters, such as
-  /// `int:id`, and wildcards are left out.
+  /// An optional parameter that is missing is left out, with its slash. Throws
+  /// an [ArgumentError] if any other is missing. Wildcards are left out, as
+  /// they have no name to give a value by.
   String makeUri(Map<String, dynamic> params) {
     var b = StringBuffer();
     var i = 0;
 
     if (_routeDefinition != null) {
       for (var seg in _routeDefinition.segments) {
+        if (seg is OptionalSegment && !params.containsKey(seg.name)) continue;
         if (i++ > 0) b.write('/');
         if (seg is ConstantSegment) {
           b.write(seg.text);
         } else if (seg is ParameterSegment) {
-          if (!params.containsKey(seg.name)) {
-            throw ArgumentError('Missing parameter "${seg.name}".');
-          }
-          b.write(params[seg.name]);
+          b.write(seg._textOf(params));
+        } else if (seg is ParsedParameterSegment) {
+          b.write(seg.parameter._textOf(params));
         }
       }
     }

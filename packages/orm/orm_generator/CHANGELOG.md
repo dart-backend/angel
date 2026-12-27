@@ -1,5 +1,12 @@
 # Change Log
 
+## 10.2.2
+
+### Fixes in 10.2.2
+
+* **Migrations:** `cascadeOnDelete: true` works, where it did nothing: the reference of the other model's `@BelongsTo`, or of the pivot's, is `ON DELETE CASCADE`. Without such a `@BelongsTo`, the build warns. Tables that exist already keep their references: change them in a migration of your own
+* **Date columns:** The migration of a `@Column(type: ColumnType.dateTime)` compiles, where it called a method that `Table` does not have
+
 ## 10.2.1
 
 ### Fixes in 10.2.1

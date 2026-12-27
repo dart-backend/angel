@@ -1,5 +1,11 @@
 # Change Log
 
+## 10.0.2
+
+### Changes in 10.0.2
+
+* **Dependencies:** Requires `xml` 7.4.0
+
 ## 10.0.1
 
 ### Fixes in 10.0.1

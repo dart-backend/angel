@@ -13,7 +13,7 @@ Add the following to your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  angel3_rethinkdb: ^10.1.0
+  angel3_rethinkdb: ^10.1.1
 ```
 
 `belatuk-rethinkdb` driver will be used for connecting to RethinkDB.
@@ -158,4 +158,4 @@ The breaking changes of each release are listed in the [CHANGELOG](CHANGELOG.md)
 
 * **One record**: `read`, `modify`, `update` and `remove` of one record ignore `query`, which could make them reach every record it matched.
 * **Ids**: `modify` and `update` act on the id in the path, not an `id` in the body. `modify` of a missing id is a `404`, and `update` creates it.
-* **Driver**: requires `belatuk_rethinkdb` 2.0.0. A query on a closed connection throws an `RqlDriverError`, and the queries waiting for a reply fail when the connection closes; see its changelog.
+* **Driver**: requires `belatuk_rethinkdb` 2.0.0 (2.1.0 since version 10.1.1). A query on a closed connection throws an `RqlDriverError`, and the queries waiting for a reply fail when the connection closes; see its changelog.

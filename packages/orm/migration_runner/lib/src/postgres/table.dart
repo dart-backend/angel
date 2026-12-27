@@ -11,6 +11,9 @@ import '../sql.dart' as sql;
 abstract class PostgresGenerator {
   /// The PostgreSQL type of [column], such as `varchar(255)`.
   static String columnType(MigrationColumn column) {
+    // PostgreSQL has no `datetime`: its `timestamp` is the same, a date and
+    // time without a time zone.
+    if (column.type == ColumnType.dateTime) return ColumnType.timeStamp.name;
     var str = column.type.name;
     // Without a precision or scale, an unbounded numeric.
     if (column.type.hasPrecision) {

@@ -151,6 +151,8 @@ abstract class AuthorEntity extends Model {
 }
 ```
 
+With `cascadeOnDelete: true`, the database deletes the reviews of an author with the author. It needs a `@BelongsTo` with the same key in the other model, here an `author` in `ReviewEntity`, as the generated migration of that model makes its reference `ON DELETE CASCADE`. Of a `@ManyToMany`, the rows of the pivot table are deleted, not the items. The database must enforce foreign keys: SQLite needs `PRAGMA foreign_keys = ON`, and MySQL ignores the references of a migration before version 9.
+
 The relationships will "just work" out-of-the-box, following any operation. For example, after fetching an `Author` from the database in the above example, the `books` field would be populated with a set of deserialized `Book` objects, also fetched from the database.
 
 ### Loading Relations

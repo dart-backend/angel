@@ -15,6 +15,7 @@
 
 * **Multipart bodies:** A part whose `Content-Disposition` is not `form-data` is a `400`, as RFC 7578 requires ([#232](https://github.com/dart-backend/angel/issues/232))
 * **Error pages:** The error page of a failed handler no longer has the `Content-Length` or `Content-Encoding` that the handler set for its own body
+* **Security:** Requires `http2` 3.2.1, which ends an HTTP/2 connection that floods the server with resets, pings or settings (such as CVE-2023-44487, "Rapid Reset")
 
 ## 10.5.0
 

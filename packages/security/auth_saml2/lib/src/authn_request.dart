@@ -30,7 +30,7 @@ class AuthnRequest {
 
   /// The request as XML.
   String toXml() {
-    final builder = XmlBuilder();
+    final builder = XmlNodeBuilder();
     final instant = issueInstant
         .copyWith(millisecond: 0, microsecond: 0)
         .toIso8601String();

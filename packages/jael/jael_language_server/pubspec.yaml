@@ -25,5 +25,7 @@ dependencies:
   lints: ^6.0.0
   stream_channel: ^2.1.0
   async: ^2.11.0
+dev_dependencies:
+  test: ^1.24.0
 executables:
   jael3_language_server: jael3_language_server

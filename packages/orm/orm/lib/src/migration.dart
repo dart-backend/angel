@@ -198,7 +198,8 @@ class ColumnType {
   static const ColumnType double = ColumnType('double precision');
 
   // Dates and times
-  /// `datetime`: a date and time. PostgreSQL has none: see [timeStamp].
+  /// `datetime`: a date and time. PostgreSQL has none: there, its
+  /// migrations declare a [timeStamp].
   static const ColumnType dateTime = ColumnType('datetime');
 
   /// `smalldatetime`: a date and time to the minute, of SQL Server.

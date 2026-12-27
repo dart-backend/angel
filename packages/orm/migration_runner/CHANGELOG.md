@@ -1,5 +1,11 @@
 # Change Log
 
+## 10.3.1
+
+### Fixes in 10.3.1
+
+* **Date columns:** `ColumnType.dateTime` works on PostgreSQL, as `timestamp`. It was declared as `datetime`, a type that PostgreSQL does not have
+
 ## 10.3.0
 
 ### Changes in 10.3.0

@@ -534,6 +534,14 @@ void main() async {
 
   var skipPostgres = await skipUnlessPostgres();
   var skipMySql = await skipUnlessMySql();
+  // The server may be either; some SQL and results are only those of MariaDB.
+  var mariaDb = skipMySql == null ? await isMariaDb() : null;
+  var skipOnMySql = mariaDb == false ? 'The server is MySQL' : null;
+
+  /// The string literal [value] as `column_default` gives it: MariaDB as SQL,
+  /// MySQL as its value.
+  String defaultOf(String value) =>
+      mariaDb == false ? value : "'${value.replaceAll("'", "''")}'";
 
   group('SQL', () {
     test('PostgreSQL', () {
@@ -2458,7 +2466,7 @@ void main() async {
       await conn.close();
     });
 
-    test('creates and alters the columns', () async {
+    test('creates and alters the columns', skip: skipOnMySql, () async {
       await runner.up();
 
       var rows = await query(
@@ -2490,31 +2498,35 @@ void main() async {
       await query('DROP TABLE kept');
     });
 
-    test('keeps the CHECK of a column, as that of a JSON', () async {
-      await query('DROP TABLE IF EXISTS checked');
-      await query('CREATE TABLE checked (data JSON, p int CHECK (p > 0))');
-      await (MariaDbSchema()..alter('checked', (t) {
-            t.setNotNull('data');
-            t.changeColumnType('p', ColumnType.bigInt);
-          }))
-          .run(conn);
+    test(
+      'keeps the CHECK of a column, as that of a JSON',
+      skip: skipOnMySql,
+      () async {
+        await query('DROP TABLE IF EXISTS checked');
+        await query('CREATE TABLE checked (data JSON, p int CHECK (p > 0))');
+        await (MariaDbSchema()..alter('checked', (t) {
+              t.setNotNull('data');
+              t.changeColumnType('p', ColumnType.bigInt);
+            }))
+            .run(conn);
 
-      var rows = await query(
-        'SELECT CONSTRAINT_NAME, CHECK_CLAUSE '
-        'FROM information_schema.CHECK_CONSTRAINTS '
-        "WHERE CONSTRAINT_SCHEMA = database() AND TABLE_NAME = 'checked' "
-        'ORDER BY CONSTRAINT_NAME',
-      );
-      expect(rows.map((r) => [r[0], r[1].toString()]), [
-        ['data', 'json_valid(`data`)'],
-        ['p', '`p` > 0'],
-      ]);
-      await expectLater(
-        query("INSERT INTO checked (data, p) VALUES ('nope', 1)"),
-        throwsA(anything),
-      );
-      await query('DROP TABLE checked');
-    });
+        var rows = await query(
+          'SELECT CONSTRAINT_NAME, CHECK_CLAUSE '
+          'FROM information_schema.CHECK_CONSTRAINTS '
+          "WHERE CONSTRAINT_SCHEMA = database() AND TABLE_NAME = 'checked' "
+          'ORDER BY CONSTRAINT_NAME',
+        );
+        expect(rows.map((r) => [r[0], r[1].toString()]), [
+          ['data', 'json_valid(`data`)'],
+          ['p', '`p` > 0'],
+        ]);
+        await expectLater(
+          query("INSERT INTO checked (data, p) VALUES ('nope', 1)"),
+          throwsA(anything),
+        );
+        await query('DROP TABLE checked');
+      },
+    );
 
     test('throws, and does not record a migration that fails', () async {
       var failing = MariaDbMigrationRunner(
@@ -2559,33 +2571,37 @@ void main() async {
       await query('DROP TABLE hidden');
     });
 
-    test('creates a table of a reserved name, with a prefix index', () async {
-      await query('DROP TABLE IF EXISTS `order`');
-      await (MariaDbSchema()
-            ..create('order', (t) {
-              t.text('body');
-              t.timeStamp('at').defaultsTo(DateTime(2020, 1, 2, 3, 4, 5));
-            })
-            ..indexes(
-              'order',
-              (t) => t.addIndex('order_body', [
-                'body(100)',
-              ], IndexType.standardIndex),
-            ))
-          .run(conn);
-      var rows = await query(
-        'SELECT sub_part FROM information_schema.statistics '
-        "WHERE table_schema = database() AND table_name = 'order'",
-      );
-      expect(rows.map((r) => r[0]), [100]);
-      rows = await query(
-        'SELECT column_default FROM information_schema.columns '
-        "WHERE table_schema = database() AND table_name = 'order' "
-        "AND column_name = 'at'",
-      );
-      expect(rows.single[0].toString(), contains('2020-01-02 03:04:05'));
-      await (MariaDbSchema()..drop('order')).run(conn);
-    });
+    test(
+      'creates a table of a reserved name, with a prefix index',
+      skip: skipOnMySql,
+      () async {
+        await query('DROP TABLE IF EXISTS `order`');
+        await (MariaDbSchema()
+              ..create('order', (t) {
+                t.text('body');
+                t.timeStamp('at').defaultsTo(DateTime(2020, 1, 2, 3, 4, 5));
+              })
+              ..indexes(
+                'order',
+                (t) => t.addIndex('order_body', [
+                  'body(100)',
+                ], IndexType.standardIndex),
+              ))
+            .run(conn);
+        var rows = await query(
+          'SELECT sub_part FROM information_schema.statistics '
+          "WHERE table_schema = database() AND table_name = 'order'",
+        );
+        expect(rows.map((r) => r[0]), [100]);
+        rows = await query(
+          'SELECT column_default FROM information_schema.columns '
+          "WHERE table_schema = database() AND table_name = 'order' "
+          "AND column_name = 'at'",
+        );
+        expect(rows.single[0].toString(), contains('2020-01-02 03:04:05'));
+        await (MariaDbSchema()..drop('order')).run(conn);
+      },
+    );
 
     test('rolls back the migrations of a batch newest first', () async {
       await query('DROP TABLE IF EXISTS children');
@@ -2607,34 +2623,38 @@ void main() async {
       expect(tables, isEmpty);
     });
 
-    test('runs a migration of more than one statement', () async {
-      // Left by a run that failed.
-      await query('DROP TABLE IF EXISTS created');
-      await query(
-        "DELETE FROM migrations WHERE path = 'CreateAndChangeMigration'",
-      );
-      runner = MariaDbMigrationRunner(
-        conn,
-        migrations: [CreateAndChangeMigration()],
-      );
-      await runner.up();
+    test(
+      'runs a migration of more than one statement',
+      skip: skipOnMySql,
+      () async {
+        // Left by a run that failed.
+        await query('DROP TABLE IF EXISTS created');
+        await query(
+          "DELETE FROM migrations WHERE path = 'CreateAndChangeMigration'",
+        );
+        runner = MariaDbMigrationRunner(
+          conn,
+          migrations: [CreateAndChangeMigration()],
+        );
+        await runner.up();
 
-      var rows = await query(
-        "SELECT column_name, data_type, is_nullable, column_default "
-        "FROM information_schema.columns "
-        "WHERE table_schema = database() AND table_name = 'created' "
-        "ORDER BY column_name",
-      );
-      expect(rows.map((r) => [r[0], r[1], r[2], r[3].toString()]), [
-        ['c', 'bigint', 'NO', '5'],
-        ['note', 'varchar', 'YES', "'x; ''y'''"],
-      ]);
-      rows = await query(
-        "SELECT index_name FROM information_schema.statistics "
-        "WHERE table_schema = database() AND table_name = 'created'",
-      );
-      expect(rows.map((r) => r[0]), ['created_c']);
-    });
+        var rows = await query(
+          "SELECT column_name, data_type, is_nullable, column_default "
+          "FROM information_schema.columns "
+          "WHERE table_schema = database() AND table_name = 'created' "
+          "ORDER BY column_name",
+        );
+        expect(rows.map((r) => [r[0], r[1], r[2], r[3].toString()]), [
+          ['c', 'bigint', 'NO', '5'],
+          ['note', 'varchar', 'YES', "'x; ''y'''"],
+        ]);
+        rows = await query(
+          "SELECT index_name FROM information_schema.statistics "
+          "WHERE table_schema = database() AND table_name = 'created'",
+        );
+        expect(rows.map((r) => r[0]), ['created_c']);
+      },
+    );
   });
 
   // The runner for MySQL, whose client reads the constraints differently,
@@ -2668,7 +2688,7 @@ void main() async {
       expect(result.rows.map((r) => [for (var i = 0; i < 4; i++) r.colAt(i)]), [
         ['fee', 'NO', '0.00', ''],
         ['id', 'NO', null, 'auto_increment'],
-        ['note', 'YES', "'it''s'", ''],
+        ['note', 'YES', defaultOf("it's"), ''],
       ]);
     });
 
@@ -2692,7 +2712,7 @@ void main() async {
       );
       expect(result.rows.map((r) => [for (var i = 0; i < 4; i++) r.colAt(i)]), [
         ['c', 'bigint', 'NO', '5'],
-        ['note', 'varchar', 'YES', "'x; ''y'''"],
+        ['note', 'varchar', 'YES', defaultOf("x; 'y'")],
       ]);
       result = await conn.execute(
         "SELECT index_name FROM information_schema.statistics "
@@ -2769,14 +2789,15 @@ void main() async {
       await conn.execute('DROP TABLE stamped');
     });
 
+    // `generated` is a reserved word of MySQL.
     test('keeps UNSIGNED and generated columns', () async {
-      await conn.execute('DROP TABLE IF EXISTS generated');
+      await conn.execute('DROP TABLE IF EXISTS generated_my');
       await conn.execute(
-        'CREATE TABLE generated (a int, u int unsigned NOT NULL DEFAULT 2, '
+        'CREATE TABLE generated_my (a int, u int unsigned NOT NULL DEFAULT 2, '
         's int AS (a + 1) STORED, v int AS (a * 2) VIRTUAL)',
       );
-      await conn.execute('INSERT INTO generated (a) VALUES (5)');
-      await (MySqlSchema()..alter('generated', (t) {
+      await conn.execute('INSERT INTO generated_my (a) VALUES (5)');
+      await (MySqlSchema()..alter('generated_my', (t) {
             t.changeColumnType('u', ColumnType.bigInt);
             t.changeColumnType('s', ColumnType.bigInt);
             t.changeColumnType('v', ColumnType.bigInt);
@@ -2786,7 +2807,7 @@ void main() async {
       var result = await conn.execute(
         "SELECT column_name, column_type, extra, generation_expression "
         "FROM information_schema.columns WHERE table_schema = database() "
-        "AND table_name = 'generated' AND column_name <> 'a' "
+        "AND table_name = 'generated_my' AND column_name <> 'a' "
         "ORDER BY column_name",
       );
       var columns = {
@@ -2800,10 +2821,10 @@ void main() async {
       expect(columns['v']![1], 'VIRTUAL GENERATED');
       expect(columns['v']![2], contains('* 2'));
 
-      var values = await conn.execute('SELECT u, s, v FROM generated');
+      var values = await conn.execute('SELECT u, s, v FROM generated_my');
       var row = values.rows.single;
       expect([row.colAt(0), row.colAt(1), row.colAt(2)], ['2', '6', '10']);
-      await conn.execute('DROP TABLE generated');
+      await conn.execute('DROP TABLE generated_my');
     });
 
     test('changes a column renamed or added before in one alter', () async {

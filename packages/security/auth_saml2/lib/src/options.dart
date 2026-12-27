@@ -137,7 +137,7 @@ class Saml2Options {
   /// and the certificate of [spCredentials], to check its signed requests
   /// and to encrypt assertions for it.
   String spMetadata() {
-    final builder = XmlBuilder()..processing('xml', 'version="1.0"');
+    final builder = XmlNodeBuilder()..processing('xml', 'version="1.0"');
     builder.element(
       'md:EntityDescriptor',
       namespaceUris: {'md': Saml2Namespaces.metadata},

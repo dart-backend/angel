@@ -1,5 +1,11 @@
 # Change Log
 
+## 10.2.0
+
+### Changes in 10.2.0
+
+* **Dependencies:** Requires `jinja` 0.8.0, which removes `package:jinja/reflection.dart`. An app that imports it must stop doing so
+
 ## 10.1.0
 
 ### Changes in 10.1.0

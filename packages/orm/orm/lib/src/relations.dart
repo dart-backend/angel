@@ -32,10 +32,12 @@ class Relationship {
   /// The name of the other table, or `null` for that of its model.
   final String? foreignTable;
 
-  /// Whether the reference in a generated migration is `ON DELETE CASCADE`.
+  /// Whether the database deletes the rows that refer to a row with it.
   ///
-  /// Only a relationship of the type [RelationshipType.belongsTo] adds a
-  /// reference, so it has no effect on the others.
+  /// Those are the rows of the other table, or, of a [ManyToMany], of the
+  /// pivot. The model of that table must have a [BelongsTo] with the key of
+  /// this relationship: its generated migration makes the reference
+  /// `ON DELETE CASCADE`.
   final bool cascadeOnDelete;
 
   /// How the other table is joined, or `null` for a [JoinType.left].

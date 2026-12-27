@@ -603,10 +603,11 @@ class JaelLanguageServer extends LanguageServer {
   Stream<ShowMessageParams>? get showMessages => null;
 }
 
-/// The values of the severity of a [Diagnostic].
+/// The values of the severity of a [Diagnostic], as the Language Server
+/// Protocol numbers them.
 abstract class DiagnosticSeverity {
   /// How serious a problem is, from an error to a hint.
-  static const int error = 0, warning = 1, information = 2, hint = 3;
+  static const int error = 1, warning = 2, information = 3, hint = 4;
 }
 
 /// How the editor wants documents to be formatted.

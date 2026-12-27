@@ -65,6 +65,31 @@ abstract class EventEntity extends Model {
     expect(migration, contains("defaultsTo('plain')"));
   });
 
+  test('a ColumnType.dateTime column is declared with its type', () async {
+    var (errors, migration) = await migrationOf('''
+@serializable
+@orm
+abstract class EventEntity extends Model {
+  @Column(type: ColumnType.dateTime)
+  DateTime? get seenAt;
+
+  @Column(type: ColumnType.dateTime, defaultValue: currentTimestamp)
+  DateTime? get savedAt;
+}
+''');
+    expect(errors, isEmpty);
+    // `Table` has no `dateTime` method.
+    expect(migration, isNot(contains('.dateTime(')));
+    expect(migration, contains("declare('seen_at', ColumnType.dateTime)"));
+    expect(
+      migration.replaceAll(RegExp(r'\s+'), ''),
+      contains(
+        "declare('saved_at',ColumnType.dateTime)"
+        ".defaultsTo(constRawSql('CURRENT_TIMESTAMP'))",
+      ),
+    );
+  });
+
   group('a RawSql default of a primary key is refused', () {
     for (var (kind, field) in [
       (

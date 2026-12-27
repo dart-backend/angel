@@ -22,7 +22,7 @@ dependencies:
   angel3_serialize: ^10.1.0
   angel3_migration: ^10.1.0
 dev_dependencies:
-  angel3_orm_generator: ^10.2.1
+  angel3_orm_generator: ^10.2.2
   build_runner: ^2.4.0
 ```
 

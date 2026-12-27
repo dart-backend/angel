@@ -31,7 +31,7 @@ In your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  angel3_route: ^10.4.0
+  angel3_route: ^10.4.1
 ```
 
 ## Usage

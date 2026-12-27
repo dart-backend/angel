@@ -77,7 +77,7 @@ class Saml2Subject {
 }
 
 /// The `<NameID>` of [subject], built with [builder].
-void _nameId(XmlBuilder builder, Saml2Subject subject) => builder.element(
+void _nameId(XmlNodeBuilder builder, Saml2Subject subject) => builder.element(
   'saml:NameID',
   attributes: {
     'Format': ?subject.nameIdFormat,
@@ -120,7 +120,7 @@ class LogoutRequest {
 
   /// The request as XML.
   String toXml() {
-    final builder = XmlBuilder();
+    final builder = XmlNodeBuilder();
     builder.element(
       'samlp:LogoutRequest',
       namespaceUris: {
@@ -192,7 +192,7 @@ class LogoutResponse {
 
   /// The response as XML.
   String toXml() {
-    final builder = XmlBuilder();
+    final builder = XmlNodeBuilder();
     builder.element(
       'samlp:LogoutResponse',
       namespaceUris: {

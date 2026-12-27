@@ -445,7 +445,9 @@ class OptionalSegment extends ParameterSegment {
   final ParameterSegment parameter;
 
   /// Makes [parameter] optional.
-  OptionalSegment(this.parameter) : super(parameter.name, parameter.regExp);
+  OptionalSegment(this.parameter) : super(parameter.name, parameter.regExp) {
+    _parts = parameter._parts;
+  }
 
   @override
   String toString() {
@@ -490,6 +492,20 @@ class ParameterSegment extends RouteSegment {
 
   /// Creates the parameter [name].
   ParameterSegment(this.name, this.regExp);
+
+  /// The text of this segment with its value in [params], between the literal
+  /// text around it, or throws an [ArgumentError] if it has none.
+  String _textOf(Map<String, dynamic> params) {
+    if (!params.containsKey(name)) {
+      throw ArgumentError('Missing parameter "$name".');
+    }
+    var (pre, _, post) = _parts ?? ('', '', '');
+    return '${_unescape(pre)}${params[name]}${_unescape(post)}';
+  }
+
+  /// The text that [RegExp.escape] made [escaped] of.
+  static String _unescape(String escaped) =>
+      escaped.replaceAllMapped(RegExp(r'\\(.)'), (m) => m[1]!);
 
   @override
   String toString() {
