@@ -24,6 +24,8 @@ class WebSockets extends BaseWebSocketClient {
   /// It is then not sent in an `authenticate` action too.
   final bool tokenInUrl;
 
+  /// Creates a client of the server at [baseUrl]. Call [connect] to open the
+  /// socket.
   WebSockets(
     String baseUrl, {
     super.reconnectOnClose,
@@ -138,9 +140,12 @@ class WebSockets extends BaseWebSocketClient {
   }
 }
 
+/// A client of a service, over a WebSocket of a browser.
 class BrowserWebSocketsService<Id, Data> extends WebSocketsService<Id, Data> {
+  /// The type given to `service`. It is not used.
   final Type? type;
 
+  /// Creates a client of a service. Use [WebSockets.service] instead.
   BrowserWebSocketsService(
     super.socket,
     WebSockets super.app,

@@ -45,6 +45,7 @@ class _Partials {
   }
 }
 
+/// Renders Mustache views, and keeps them parsed in production.
 class MustacheViewCache {
   /// The context for which views and partials are
   /// served from.
@@ -54,6 +55,7 @@ class MustacheViewCache {
   final Map<String, viewer.Template> _views = {};
   late final _Partials _partials = _Partials(context);
 
+  /// Creates a cache of the views of [context].
   MustacheViewCache(this.context);
 
   /// Renders the view [viewName] with [data].

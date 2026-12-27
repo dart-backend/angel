@@ -22,17 +22,22 @@ import 'context.dart';
 // ignore: deprecated_member_use
 //const TypeChecker aliasTypeChecker = TypeChecker.fromRuntime(Alias);
 
+/// Matches [DateTime].
 const TypeChecker dateTimeTypeChecker = TypeChecker.typeNamed(DateTime);
 
 // ignore: deprecated_member_use
+/// Matches [Exclude].
 const TypeChecker excludeTypeChecker = TypeChecker.typeNamed(Exclude);
 
+/// Matches [SerializableField].
 const TypeChecker serializableFieldTypeChecker = TypeChecker.typeNamed(
   SerializableField,
 );
 
+/// Matches [Serializable].
 const TypeChecker serializableTypeChecker = TypeChecker.typeNamed(Serializable);
 
+/// Matches [GeneratedSerializable].
 const TypeChecker generatedSerializableTypeChecker = TypeChecker.typeNamed(
   GeneratedSerializable,
 );
@@ -275,6 +280,7 @@ class ShimFieldImpl extends FieldElementImpl {
   //@override
   //final DartType type;
 
+  /// Creates a field of the type [shimFieldType].
   ShimFieldImpl(
     TypeImpl shimFieldType,
     Reference shimFieldRef,

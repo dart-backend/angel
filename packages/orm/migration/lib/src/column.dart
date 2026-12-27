@@ -2,6 +2,8 @@ import 'dart:math';
 
 import 'package:angel3_orm/angel3_orm.dart';
 
+/// A [Column] that a migration declares, whose attributes can be set by chaining
+/// methods, such as `table.varChar('email').notNull()`.
 class MigrationColumn extends Column {
   final List<MigrationColumnReference> _references = [];
   late bool _nullable;
@@ -17,6 +19,7 @@ class MigrationColumn extends Column {
   @override
   dynamic get defaultValue => _defaultValue;
 
+  /// The references added by [references], as an unmodifiable list.
   List<MigrationColumnReference> get externalReferences =>
       List<MigrationColumnReference>.unmodifiable(_references);
 
@@ -118,6 +121,7 @@ class MigrationColumn extends Column {
     return scale == null ? '($precision)' : '($precision, $scale)';
   }
 
+  /// Makes the column `NOT NULL`.
   MigrationColumn notNull() => this.._nullable = false;
 
   /// Gives the column the default [value]: a [String] as a string literal,
@@ -125,10 +129,14 @@ class MigrationColumn extends Column {
   /// `RawSql('CURRENT_TIMESTAMP')`, and others as their `toString`.
   MigrationColumn defaultsTo(Object? value) => this.._defaultValue = value;
 
+  /// Gives the column a unique index, instead of any other index it has.
   MigrationColumn unique() => this.._index = IndexType.unique;
 
+  /// Makes the column the primary key, instead of any other index it has.
   MigrationColumn primaryKey() => this.._index = IndexType.primaryKey;
 
+  /// Adds a reference to the column [foreignKey] of [foreignTable]. The
+  /// behaviour of the reference can be set on the result.
   MigrationColumnReference references(String foreignTable, String foreignKey) {
     var ref = MigrationColumnReference._(foreignTable, foreignKey);
     _references.add(ref);
@@ -136,37 +144,48 @@ class MigrationColumn extends Column {
   }
 }
 
+/// A reference of a column to a column of another table.
+///
+/// It has at most one behaviour: setting another throws a [StateError].
 class MigrationColumnReference {
+  /// The table and the column referred to.
   final String foreignTable, foreignKey;
   String? _behavior;
 
   MigrationColumnReference._(this.foreignTable, this.foreignKey);
 
+  /// The behaviour, as SQL such as `ON DELETE CASCADE`, or `null` if none was
+  /// set.
   String? get behavior => _behavior;
 
   StateError _locked() =>
       StateError('Cannot override existing "$_behavior" behavior.');
 
+  /// Deletes the row when the row it refers to is deleted.
   void onDeleteCascade() {
     if (_behavior != null) throw _locked();
     _behavior = 'ON DELETE CASCADE';
   }
 
+  /// Updates the column when the key it refers to is updated.
   void onUpdateCascade() {
     if (_behavior != null) throw _locked();
     _behavior = 'ON UPDATE CASCADE';
   }
 
+  /// Refuses an update of a key that rows refer to (`ON UPDATE NO ACTION`).
   void onNoAction() {
     if (_behavior != null) throw _locked();
     _behavior = 'ON UPDATE NO ACTION';
   }
 
+  /// Sets the column to its default when the key it refers to is updated.
   void onUpdateSetDefault() {
     if (_behavior != null) throw _locked();
     _behavior = 'ON UPDATE SET DEFAULT';
   }
 
+  /// Sets the column to `NULL` when the key it refers to is updated.
   void onUpdateSetNull() {
     if (_behavior != null) throw _locked();
     _behavior = 'ON UPDATE SET NULL';

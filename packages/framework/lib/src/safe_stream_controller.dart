@@ -4,18 +4,25 @@ typedef _InitCallback = void Function();
 
 /// A [StreamController] boilerplate that prevents memory leaks.
 abstract class SafeCtrl<T> {
+  /// A controller of a stream that takes a single listener.
   factory SafeCtrl() => _SingleSafeCtrl();
 
+  /// A controller of a broadcast stream.
   factory SafeCtrl.broadcast() => _BroadcastSafeCtrl();
 
+  /// The stream of the events.
   Stream<T> get stream;
 
+  /// Sends [event], or drops it if nothing listens.
   void add(T event);
 
+  /// Sends [error], or drops it if nothing listens.
   void addError(Error error, [StackTrace? stackTrace]);
 
+  /// Closes the [stream].
   Future close();
 
+  /// Sets a [callback] to run once, when the [stream] is first listened to.
   void whenInitialized(void Function() callback);
 }
 

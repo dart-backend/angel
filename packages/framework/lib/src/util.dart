@@ -4,6 +4,7 @@ import 'package:angel3_container/angel3_container.dart';
 import 'package:angel3_route/angel3_route.dart';
 import 'package:logging/logging.dart';
 
+/// Matches the slashes at the start and the end of a path.
 final RegExp straySlashes = RegExp(r'(^/+)|(/+$)');
 
 /// A [Future] that is complete already, unlike one of `Future.value()`,

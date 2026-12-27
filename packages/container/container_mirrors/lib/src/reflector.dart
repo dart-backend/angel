@@ -9,6 +9,7 @@ import 'package:quiver/core.dart';
 ///
 /// Useful on the server, where reflection is supported.
 class MirrorsReflector extends Reflector {
+  /// Creates a reflector that uses `dart:mirrors`.
   const MirrorsReflector();
 
   @override

@@ -20,6 +20,7 @@ class CookieSigner {
   CookieSigner(List<int> keyBytes, {Hash? hash})
     : hmac = Hmac(hash ?? sha256, keyBytes);
 
+  /// Creates a signer that signs with [hmac].
   CookieSigner.fromHmac(this.hmac);
 
   /// Creates an [hmac] from a string [key] and a
@@ -71,7 +72,7 @@ class CookieSigner {
     return data[0];
   }
 
-  /// Gets the payload and signature of a given [cookie], WITHOUT
+  /// Gets the payload and signature of a given [cookieValue], WITHOUT
   /// verifying its integrity.
   ///
   /// Returns `null` if no payload can be found.

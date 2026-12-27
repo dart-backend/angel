@@ -3,7 +3,13 @@ import 'dart:async';
 import 'exception.dart';
 import 'reflector.dart';
 
+/// Makes objects, and the objects that their constructors need.
+///
+/// A singleton or a factory that is registered for a type is used for it;
+/// otherwise, the [reflector] finds its constructor. A child container also uses
+/// what is registered in its parents.
 class Container {
+  /// Finds the constructors of types.
   final Reflector reflector;
   final Map<Type, dynamic> _singletons = {};
   final Map<Type, dynamic Function(Container)> _factories = {};
@@ -14,10 +20,12 @@ class Container {
   final Map<String, dynamic> _namedSingletons = {};
   final Container? _parent;
 
+  /// Creates a container without a parent.
   Container(this.reflector) : _parent = null;
 
   Container._child(Container this._parent) : reflector = _parent.reflector;
 
+  /// Whether this container has no parent.
   bool get isRoot => _parent == null;
 
   /// The zone value of the scopes of [runScoped]: the child that stands for

@@ -122,7 +122,9 @@ abstract class _BrowserRouterImpl<T> extends Router<T>
   }
 }
 
+/// Handles a DOM event.
 class EventCallback {
+  /// Does nothing; override it to handle [event].
   void handleEvent(Event event) {}
 }
 

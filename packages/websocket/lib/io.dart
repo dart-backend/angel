@@ -19,6 +19,8 @@ final RegExp _straySlashes = RegExp(r'(^/)|(/+$)');
 
 /// Queries an Angel server via WebSockets.
 class WebSockets extends BaseWebSocketClient {
+  /// Creates a client of the server at [baseUrl]. Call [connect] to open the
+  /// socket.
   WebSockets(
     String baseUrl, {
     super.reconnectOnClose,
@@ -69,9 +71,12 @@ class WebSockets extends BaseWebSocketClient {
   }
 }
 
+/// A client of a service, over a WebSocket of `dart:io`.
 class IoWebSocketsService<Id, Data> extends WebSocketsService<Id, Data> {
+  /// The type given to `service`. It is not used.
   final Type? type;
 
+  /// Creates a client of a service. Use [WebSockets.service] instead.
   IoWebSocketsService(
     super.socket,
     WebSockets super.app,

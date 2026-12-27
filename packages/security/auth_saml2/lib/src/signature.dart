@@ -19,10 +19,16 @@ const _idAttributes = {'ID', 'Id', 'id'};
 /// element only, by its `ID`, which no other element has, with allowed
 /// algorithms.
 class SignatureChecker {
+  /// The certificates that may have signed an element, as PEM.
   final List<String> certificates;
+
+  /// The URIs of the signature algorithms allowed.
   final Set<String> signatureAlgorithms;
+
+  /// The URIs of the digest algorithms allowed.
   final Set<String> digestAlgorithms;
 
+  /// Creates a checker that trusts [certificates].
   SignatureChecker(
     this.certificates, {
     required this.signatureAlgorithms,

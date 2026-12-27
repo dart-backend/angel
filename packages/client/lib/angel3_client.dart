@@ -34,6 +34,7 @@ abstract class Angel extends http.BaseClient {
   /// The root URL at which the target server.
   final Uri baseUrl;
 
+  /// Creates a client of the server at [baseUrl], a [Uri] or a [String].
   Angel(dynamic baseUrl)
     : baseUrl = baseUrl is Uri ? baseUrl : Uri.parse(baseUrl.toString());
 
@@ -131,11 +132,14 @@ abstract class Angel extends http.BaseClient {
 /// Represents the result of authentication with an Angel server.
 class AngelAuthResult {
   String? _token;
+
+  /// The user that the server sent with the [token], as JSON.
   final Map<String, dynamic> data = {};
 
   /// The JSON Web token that was sent with this response.
   String? get token => _token;
 
+  /// Creates a result of [token] and [data].
   AngelAuthResult({String? token, Map<String, dynamic> data = const {}}) {
     _token = token;
     this.data.addAll(data);
@@ -199,6 +203,7 @@ abstract class Service<Id, Data> {
   /// The Angel instance powering this service.
   Angel get app;
 
+  /// Closes the service, and the streams of its events.
   Future close();
 
   /// Retrieves all resources.
@@ -303,6 +308,7 @@ class ServiceList<Id, Data> extends DelegatingList<Data> {
 
   Equality<Data>? _equality;
 
+  /// The service that the list follows.
   final Service<Id, Data> service;
 
   final StreamController<ServiceList<Id, Data>> _onChange =
@@ -310,6 +316,11 @@ class ServiceList<Id, Data> extends DelegatingList<Data> {
 
   final List<StreamSubscription> _subs = [];
 
+  /// Creates a list of what [service] indexes, creates, modifies, updates and
+  /// removes from now on.
+  ///
+  /// Two records are the same if [equality] says so, or by default if their
+  /// [idField]s are equal.
   ServiceList(this.service, {this.idField = 'id', Equality<Data>? equality})
     : super([]) {
     _equality = equality;
@@ -389,6 +400,7 @@ class ServiceList<Id, Data> extends DelegatingList<Data> {
   /// errors of its streams.
   Stream<ServiceList<Id, Data>> get onChange => _onChange.stream;
 
+  /// Stops following [service], and closes [onChange].
   Future close() async {
     await Future.wait(_subs.map((s) => s.cancel()));
     _subs.clear();

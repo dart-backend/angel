@@ -4,7 +4,7 @@ import 'constants.dart';
 import 'credentials.dart';
 import 'identity_provider.dart';
 
-/// How a [Saml2Strategy] signs users in: this application, the service
+/// How a `Saml2Strategy` signs users in: this application, the service
 /// provider (SP), and the [idp] it trusts.
 class Saml2Options {
   /// This application's entity ID, as registered at the IdP. It is the
@@ -83,6 +83,8 @@ class Saml2Options {
   /// The largest `SAMLResponse` accepted, in bytes of base64.
   final int maxResponseLength;
 
+  /// Creates the options for the application [spEntityId] at the identity
+  /// provider [idp].
   Saml2Options({
     required this.spEntityId,
     required this.acsUrl,

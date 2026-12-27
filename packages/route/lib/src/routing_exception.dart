@@ -1,8 +1,9 @@
 /// Represents an error in route configuration or navigation.
 abstract class RoutingException implements Exception {
+  /// Creates an exception of [message].
   factory RoutingException(String message) => _RoutingExceptionImpl(message);
 
-  /// Occurs when trying to resolve the parent of a [Route] without a parent.
+  /// Occurs when trying to resolve the parent of a `Route` without a parent.
   factory RoutingException.orphan() => _RoutingExceptionImpl(
     "Tried to resolve path '..' on a route that has no parent.",
   );

@@ -1,5 +1,6 @@
 part of 'parselet.dart';
 
+/// The parselets of tokens that continue an expression.
 const Map<TokenType, InfixParselet> infixParselets = {
   TokenType.lParen: CallParselet(),
   TokenType.elvisDot: MemberParselet(),
@@ -22,10 +23,12 @@ const Map<TokenType, InfixParselet> infixParselets = {
   TokenType.elvis: BinaryParselet(3),
 };
 
+/// Parses the rest of `condition ? ifTrue : ifFalse`.
 class ConditionalParselet implements InfixParselet {
   @override
   int get precedence => 4;
 
+  /// Creates the parselet.
   const ConditionalParselet();
 
   @override
@@ -72,10 +75,12 @@ class ConditionalParselet implements InfixParselet {
   }
 }
 
+/// Parses an operator and the expression after it.
 class BinaryParselet implements InfixParselet {
   @override
   final int precedence;
 
+  /// Creates a parselet of an operator with [precedence].
   const BinaryParselet(this.precedence);
 
   @override
@@ -99,7 +104,9 @@ class BinaryParselet implements InfixParselet {
   }
 }
 
+/// Parses the arguments of a call.
 class CallParselet implements InfixParselet {
+  /// Creates the parselet.
   const CallParselet();
 
   @override
@@ -145,7 +152,9 @@ class CallParselet implements InfixParselet {
   }
 }
 
+/// Parses an index or key in brackets.
 class IndexerParselet implements InfixParselet {
+  /// Creates the parselet.
   const IndexerParselet();
 
   @override
@@ -177,7 +186,9 @@ class IndexerParselet implements InfixParselet {
   }
 }
 
+/// Parses the name of a member.
 class MemberParselet implements InfixParselet {
+  /// Creates the parselet.
   const MemberParselet();
 
   @override

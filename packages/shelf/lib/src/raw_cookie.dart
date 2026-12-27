@@ -14,6 +14,7 @@ class RawCookie implements Cookie {
   late final Cookie _attributes = _cookie ?? Cookie('unread', '');
   late final String? _before = _cookie?.toString();
 
+  /// Wraps the value of a `Set-Cookie` header.
   RawCookie(this._raw)
     : _name = _pairOf(_raw).$1,
       _value = _pairOf(_raw).$2,

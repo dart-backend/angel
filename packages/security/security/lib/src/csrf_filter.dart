@@ -12,8 +12,10 @@ import 'cookie_signer.dart';
 /// container, e.g. for a template to put in a form's [CsrfFilter.fieldName]
 /// field.
 class CsrfToken {
+  /// The token.
   final String value;
 
+  /// Wraps [value].
   CsrfToken(this.value);
 }
 
@@ -83,6 +85,7 @@ class CsrfFilter {
 
   static const _safeMethods = {'GET', 'HEAD', 'OPTIONS', 'TRACE'};
 
+  /// Creates a filter whose tokens are signed with [signer].
   CsrfFilter(
     this.signer, {
     required this.allowedOrigins,

@@ -2,16 +2,27 @@ import '../ast/ast.dart';
 import 'parselet/parselet.dart';
 import 'scanner.dart';
 
+/// Parses the tokens of a template.
+///
+/// A method that parses something returns `null` if the next tokens are not it.
+/// If they start it but are not valid, an error is added to [errors] too.
 class Parser {
+  /// The errors found so far. Those of the [scanner] are not among them.
   final List<JaelError> errors = [];
+
+  /// The scanner whose tokens are parsed.
   final Scanner scanner;
+
+  /// Whether interpolations are written as in DSX, `{expression}`.
   final bool asDSX;
 
   late Token _current;
   int _index = -1;
 
+  /// Creates a parser of the tokens of [scanner].
   Parser(this.scanner, {this.asDSX = false});
 
+  /// The token read last. It must not be read before the first token.
   Token get current => _current;
 
   int _nextPrecedence() {
@@ -22,6 +33,7 @@ class Parser {
     return parser?.precedence ?? 0;
   }
 
+  /// Reads the next token if it is of [type], and returns whether it is.
   bool next(TokenType type) {
     if (_index >= scanner.tokens.length - 1) return false;
     var peek = scanner.tokens[_index + 1];
@@ -33,11 +45,14 @@ class Parser {
     return true;
   }
 
+  /// The next token, without reading it, or `null` at the end.
   Token? peek() {
     if (_index >= scanner.tokens.length - 1) return null;
     return scanner.tokens[_index + 1];
   }
 
+  /// Reads and returns the next token if it is of [type], and otherwise returns
+  /// `null`.
   Token? maybe(TokenType type) => next(type) ? _current : null;
 
   /// Whether the next tokens are those of a named argument, `name:`.
@@ -46,12 +61,14 @@ class Parser {
       scanner.tokens[_index + 1].type == TokenType.id &&
       scanner.tokens[_index + 2].type == TokenType.colon;
 
+  /// Reads the next tokens for as long as they are of [type].
   void skipExtraneous(TokenType type) {
     while (next(type)) {
       // Skip...
     }
   }
 
+  /// Parses a whole template.
   Document? parseDocument() {
     var doctype = parseDoctype();
 
@@ -77,6 +94,7 @@ class Parser {
     return Document(doctype, root);
   }
 
+  /// Parses a string in quotes.
   StringLiteral? implicitString() {
     if (next(TokenType.string)) {
       var result = prefixParselets[TokenType.string]?.parse(this, _current);
@@ -92,6 +110,7 @@ class Parser {
     return null;
   }
 
+  /// Parses a `<!doctype>`.
   Doctype? parseDoctype() {
     if (!next(TokenType.lt)) return null;
     var lt = _current;
@@ -190,17 +209,21 @@ class Parser {
     return Doctype(lt, doctype, html, public, name, url, _current);
   }
 
+  /// Parses a comment, an interpolation, text or an element.
   ElementChild? parseElementChild() =>
       parseHtmlComment() ??
       parseInterpolation() ??
       parseText() ??
       parseElement();
 
+  /// Parses an HTML comment.
   HtmlComment? parseHtmlComment() =>
       next(TokenType.htmlComment) ? HtmlComment(_current) : null;
 
+  /// Parses the text between tags.
   Text? parseText() => next(TokenType.text) ? Text(_current) : null;
 
+  /// Parses an interpolation.
   Interpolation? parseInterpolation() {
     if (!next(asDSX ? TokenType.lCurly : TokenType.lDoubleCurly)) return null;
     var doubleCurlyL = _current;
@@ -233,6 +256,7 @@ class Parser {
     return Interpolation(doubleCurlyL, expression, _current);
   }
 
+  /// Parses an element, with its contents and its closing tag.
   Element? parseElement() {
     if (!next(TokenType.lt)) return null;
     var lt = _current;
@@ -379,6 +403,7 @@ class Parser {
     );
   }
 
+  /// Parses an attribute.
   Attribute? parseAttribute() {
     Identifier? id;
     StringLiteral? string;
@@ -441,6 +466,8 @@ class Parser {
     }
   }
 
+  /// Parses an expression, up to an operator that binds no more tightly than
+  /// [precedence].
   Expression? parseExpression(int precedence) {
     // Only consume a token if it could potentially be a prefix parselet
 
@@ -482,9 +509,11 @@ class Parser {
     return null;
   }
 
+  /// Parses a name.
   Identifier? parseIdentifier() =>
       next(TokenType.id) ? Identifier(_current) : null;
 
+  /// Parses a key of a map, and its value if it has one.
   KeyValuePair? parseKeyValuePair() {
     var key = parseExpression(0);
     if (key == null) return null;
@@ -507,6 +536,7 @@ class Parser {
     return KeyValuePair(key, colon, value);
   }
 
+  /// Parses a named argument.
   NamedArgument? parseNamedArgument() {
     var name = parseIdentifier();
     if (name == null) return null;

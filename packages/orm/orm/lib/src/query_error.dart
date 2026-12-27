@@ -16,7 +16,7 @@ enum QueryErrorKind {
 
 /// An error of the database that a query failed with, of a kind that does not
 /// depend on the database, as the executor of a database classifies it
-/// ([QueryExecutor.classifyError]).
+/// (`QueryExecutor.classifyError`).
 ///
 /// It does not hold the values of the row, which the error of the database
 /// may, as `Key (email)=(alice@example.com) already exists`, so that it can be
@@ -32,6 +32,7 @@ final class QueryError {
   /// database names it.
   final String? constraint;
 
+  /// Creates an error of [kind].
   const QueryError(this.kind, {this.column, this.constraint});
 
   @override

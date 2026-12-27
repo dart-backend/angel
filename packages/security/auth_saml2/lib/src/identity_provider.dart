@@ -30,6 +30,8 @@ class IdentityProvider {
   /// a certificate inside a response is ignored.
   final List<String> signingCertificates;
 
+  /// Describes the identity provider [entityId], whose certificates may be PEM
+  /// or the bare base64 of its metadata.
   IdentityProvider({
     required this.entityId,
     required this.ssoUrl,

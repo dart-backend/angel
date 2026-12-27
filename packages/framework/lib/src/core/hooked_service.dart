@@ -16,7 +16,7 @@ class HookedService<Id, Data, T extends Service<Id, Data>>
     extends Service<Id, Data> {
   final List<StreamController<HookedServiceEvent>> _ctrl = [];
 
-  /// Tbe service that is proxied by this hooked one.
+  /// The service that is proxied by this hooked one.
   final T inner;
 
   /// That of [inner], whose type arguments are known where this one's may be
@@ -24,31 +24,55 @@ class HookedService<Id, Data, T extends Service<Id, Data>>
   @override
   Type get dataType => inner.dataType;
 
+  /// Fires before `index` runs.
   final HookedServiceEventDispatcher<Id, Data, T> beforeIndexed =
       HookedServiceEventDispatcher<Id, Data, T>();
+
+  /// Fires before `read` runs.
   final HookedServiceEventDispatcher<Id, Data, T> beforeRead =
       HookedServiceEventDispatcher<Id, Data, T>();
+
+  /// Fires before `create` runs.
   final HookedServiceEventDispatcher<Id, Data, T> beforeCreated =
       HookedServiceEventDispatcher<Id, Data, T>();
+
+  /// Fires before `modify` runs.
   final HookedServiceEventDispatcher<Id, Data, T> beforeModified =
       HookedServiceEventDispatcher<Id, Data, T>();
+
+  /// Fires before `update` runs.
   final HookedServiceEventDispatcher<Id, Data, T> beforeUpdated =
       HookedServiceEventDispatcher<Id, Data, T>();
+
+  /// Fires before `remove` runs.
   final HookedServiceEventDispatcher<Id, Data, T> beforeRemoved =
       HookedServiceEventDispatcher<Id, Data, T>();
+
+  /// Fires after `index` has run.
   final HookedServiceEventDispatcher<Id, Data, T> afterIndexed =
       HookedServiceEventDispatcher<Id, Data, T>();
+
+  /// Fires after `read` has run.
   final HookedServiceEventDispatcher<Id, Data, T> afterRead =
       HookedServiceEventDispatcher<Id, Data, T>();
+
+  /// Fires after `create` has run.
   final HookedServiceEventDispatcher<Id, Data, T> afterCreated =
       HookedServiceEventDispatcher<Id, Data, T>();
+
+  /// Fires after `modify` has run.
   final HookedServiceEventDispatcher<Id, Data, T> afterModified =
       HookedServiceEventDispatcher<Id, Data, T>();
+
+  /// Fires after `update` has run.
   final HookedServiceEventDispatcher<Id, Data, T> afterUpdated =
       HookedServiceEventDispatcher<Id, Data, T>();
+
+  /// Fires after `remove` has run.
   final HookedServiceEventDispatcher<Id, Data, T> afterRemoved =
       HookedServiceEventDispatcher<Id, Data, T>();
 
+  /// Wraps [inner], so that hooks can be added to its methods.
   HookedService(this.inner) {
     // Clone app instance
     if (inner.isAppActive) {
@@ -774,13 +798,25 @@ class HookedService<Id, Data, T extends Service<Id, Data>>
 
 /// Fired when a hooked service is invoked.
 class HookedServiceEvent<Id, Data, T extends Service<Id, Data>> {
+  /// The [eventName] of a call of `index`.
   static const String indexed = 'indexed';
+
+  /// The [eventName] of a call of `read`.
   static const String read = 'read';
+
+  /// The [eventName] of a call of `create`.
   static const String created = 'created';
+
+  /// The [eventName] of a call of `modify`.
   static const String modified = 'modified';
+
+  /// The [eventName] of a call of `update`.
   static const String updated = 'updated';
+
+  /// The [eventName] of a call of `remove`.
   static const String removed = 'removed';
 
+  /// Every event name.
   static const List<String> all = [
     indexed,
     read,
@@ -879,29 +915,43 @@ class HookedServiceEvent<Id, Data, T extends Service<Id, Data>> {
   final String _eventName;
   Id? _id;
   final bool _isAfter;
+
+  /// The data given to `create`, `modify` or `update`, or `null` of another
+  /// method. A `before` hook may change or replace it.
   Data? data;
   Map<String, dynamic>? _params;
   final RequestContext? _request;
   final ResponseContext? _response;
+
+  /// The result of the method, in an `after` event. A hook may replace it.
   dynamic result;
 
+  /// The name of the event, such as [created]: the same before and after the
+  /// method runs.
   String get eventName => _eventName;
 
+  /// The id that the method was called with, if it takes one.
   Id? get id => _id;
 
+  /// Whether the method has run.
   bool get isAfter => _isAfter == true;
 
+  /// Whether the method has yet to run.
   bool get isBefore => !isAfter;
 
+  /// The params that the method was called with: empty if there were none.
   Map get params => _params ?? {};
 
+  /// The request that called the method, or `null` if server code did.
   RequestContext? get request => _request;
 
+  /// The response to [request], or `null` if server code called the method.
   ResponseContext? get response => _response;
 
   /// The inner service whose method was hooked.
   T service;
 
+  /// Creates an event. [HookedService] does this for each call.
   HookedServiceEvent(
     this._isAfter,
     this._request,
@@ -926,6 +976,8 @@ typedef HookedServiceEventListener<Id, Data, T extends Service<Id, Data>> =
 /// Can be listened to, but events may be canceled.
 class HookedServiceEventDispatcher<Id, Data, T extends Service<Id, Data>> {
   final List<StreamController<HookedServiceEvent<Id, Data, T>>> _ctrl = [];
+
+  /// The hooks, in the order they run.
   final List<HookedServiceEventListener<Id, Data, T>> listeners = [];
 
   void _close() {

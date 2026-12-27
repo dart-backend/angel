@@ -2,8 +2,11 @@ import 'package:angel3_http_exception/angel3_http_exception.dart';
 
 /// An Angel-friendly wrapper around OAuth2 [ErrorResponse] instances.
 class AuthorizationException extends AngelHttpException {
+  /// The error that the client gets.
   final ErrorResponse errorResponse;
 
+  /// Creates an exception that is answered with [errorResponse], with a status
+  /// of `400` by default.
   AuthorizationException(
     this.errorResponse, {
     super.stackTrace,
@@ -115,6 +118,7 @@ class ErrorResponse {
   /// The exact value received from the client, if a "state" parameter was present in the client authorization request.
   final String? state;
 
+  /// Creates an error of [code], one of the constants of this class.
   const ErrorResponse(this.code, this.description, this.state, {this.uri});
 
   @override

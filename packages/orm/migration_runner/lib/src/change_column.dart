@@ -186,11 +186,13 @@ const _dateTimeTypes = {
 /// The constraints that a column has in a MySQL or MariaDB database, which a
 /// `MODIFY` keeps only if it gives them again.
 class ExistingConstraints {
+  /// Whether the column allows `NULL`.
   final bool isNullable;
 
   /// The default, as [RawSql] or a [String] literal, or `null` for none.
   final Object? defaultValue;
 
+  /// Whether the column is `AUTO_INCREMENT`.
   final bool autoIncrement;
 
   /// The value of an `ON UPDATE` clause, such as `CURRENT_TIMESTAMP`.
@@ -229,6 +231,7 @@ class ExistingConstraints {
   /// empty if not known.
   final String version;
 
+  /// Creates constraints with the values given.
   const ExistingConstraints({
     required this.isNullable,
     this.defaultValue,
@@ -386,17 +389,34 @@ class ExistingConstraints {
 /// Without a [type], the column keeps its own, which is read from the
 /// database too, as for [ColumnModification.nullability].
 class ColumnModification {
+  /// The name of the column.
   final String name;
+
+  /// The new type, or `null` to keep the type of the column.
   final ColumnType? type;
+
+  /// The length of the new type, if it has one.
   final int length;
+
+  /// The precision and scale of the new type, if it has them.
   final int? precision, scale;
+
+  /// Whether the column allows `NULL`, or `null` to keep it as it is.
   final bool? isNullable;
+
+  /// The new default, [noDefault] to remove it, or `null` to keep it.
   final Object? defaultValue;
+
+  /// Whether the column is `AUTO_INCREMENT`, or `null` to keep it as it is.
   final bool? autoIncrement;
 
   /// The constraints of the column in the database, for those not given.
   ExistingConstraints? existing;
 
+  /// Changes the column [name] to [type].
+  ///
+  /// Throws an [ArgumentError] if the precision or scale is not valid for
+  /// [type].
   ColumnModification(
     this.name,
     this.type, {

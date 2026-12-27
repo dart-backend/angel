@@ -10,6 +10,7 @@ import '../core/queued_writes.dart';
 import 'default_headers.dart';
 import 'http2_request_context.dart';
 
+/// A response sent over HTTP/2.
 class Http2ResponseContext extends ResponseContext<ServerTransportStream> {
   /// The stream of the response, and of its request: the one it was made
   /// with, but that it notes
@@ -43,6 +44,7 @@ class Http2ResponseContext extends ResponseContext<ServerTransportStream> {
   @internal
   final DefaultResponseHeaders? defaultHeaders;
 
+  /// Creates the response to be sent on [stream].
   Http2ResponseContext(
     Angel? app,
     ServerTransportStream stream,
@@ -99,6 +101,8 @@ class Http2ResponseContext extends ResponseContext<ServerTransportStream> {
   @override
   RequestContext? get correspondingRequest => _req;
 
+  /// The URI this responds to: of a pushed response, that of the pushed
+  /// resource.
   Uri? get targetUri => _targetUri;
 
   @override

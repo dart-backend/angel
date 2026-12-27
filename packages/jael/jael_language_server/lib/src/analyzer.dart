@@ -4,21 +4,32 @@ import 'package:belatuk_symbol_table/belatuk_symbol_table.dart';
 
 import 'object.dart';
 
+/// A [Parser] that also checks a template, and finds its variables and custom
+/// elements.
 class Analyzer extends Parser {
+  /// Logs the errors.
   final Logger logger;
+
+  /// Creates an analyzer of the tokens of a scanner.
   Analyzer(super.scanner, this.logger);
 
   //@override
   //final errors = <JaelError>[];
 
   SymbolTable<JaelObject>? _scope = SymbolTable<JaelObject>();
+
+  /// The custom elements that the template declares.
   var allDefinitions = <Variable<JaelObject>>[];
 
+  /// The scope around the current one, or the current one if there is none.
   SymbolTable<JaelObject>? get parentScope =>
       _scope!.isRoot ? _scope : _scope!.parent;
 
+  /// The scope of the element being parsed.
   SymbolTable<JaelObject>? get scope => _scope;
 
+  /// Whether [element] has the attribute [name] with a value. Adds an error if
+  /// not.
   bool ensureAttributeIsPresent(Element element, String name) {
     if (element.getAttribute(name)?.value == null) {
       addError(
@@ -33,11 +44,14 @@ class Analyzer extends Parser {
     return true;
   }
 
+  /// Adds [e] to the errors, and logs it.
   void addError(JaelError e) {
     errors.add(e);
     logger.severe(e.message, e.span.highlight());
   }
 
+  /// Whether the attribute [name] of [element] is a string literal. Adds a
+  /// warning if not.
   bool ensureAttributeIsConstantString(Element element, String name) {
     var a = element.getAttribute(name);
     if (a?.value is! StringLiteral || a?.value == null) {

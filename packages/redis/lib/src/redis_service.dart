@@ -38,6 +38,7 @@ return redis.call('INCR', KEYS[1])
 
 /// An Angel service that reads and writes JSON within a Redis store.
 class RedisService extends Service<String, Map<String, dynamic>> {
+  /// Sends the commands to the Redis server.
   final RespCommandsTier2 respCommands;
 
   /// An optional string prefixed to keys before they are inserted into Redis.
@@ -59,6 +60,7 @@ class RedisService extends Service<String, Map<String, dynamic>> {
 
   final Random _random = Random();
 
+  /// Creates a service that keeps its records in Redis, as JSON.
   RedisService(
     this.respCommands, {
     this.prefix,

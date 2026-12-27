@@ -37,10 +37,10 @@ part 'injection.dart';
 
 /// A convenience wrapper around an incoming [RawRequest].
 abstract class RequestContext<RawRequest> {
-  /// Similar to [Angel.shutdownHooks], allows for logic to be executed
-  /// when a [RequestContext] is done being processed.
   final _log = Logger('RequestContext');
 
+  /// Similar to [Angel.shutdownHooks], allows for logic to be executed
+  /// when a [RequestContext] is done being processed.
   final List<FutureOr<void> Function()> shutdownHooks = [];
 
   String? _extensionCache;
@@ -620,6 +620,8 @@ abstract class RequestContext<RawRequest> {
 class UploadedFile {
   /// The underlying `form-data` item.
   final HttpMultipartFormData formData;
+
+  /// The logger of uploads.
   final log = Logger('UploadedFile');
 
   MediaType _contentType = MediaType('multipart', 'form-data');
@@ -636,15 +638,15 @@ class UploadedFile {
   Stream<List<int>> get data => formData.cast<List<int>>();
 
   /// The filename associated with the data on the user's system.
-  /// Returns [:null:] if not present.
+  /// Returns `null` if not present.
   String? get filename => formData.contentDisposition.parameters['filename'];
 
   /// The name of the field associated with this data.
-  /// Returns [:null:] if not present.
+  /// Returns `null` if not present.
   String? get name => formData.contentDisposition.parameters['name'];
 
-  /// The parsed [:Content-Type:] header of the [:HttpMultipartFormData:].
-  /// Returns [:null:] if not present.
+  /// The parsed `Content-Type` header of the `HttpMultipartFormData`.
+  /// Returns `null` if not present.
   //MediaType get contentType => _contentType ??= (formData.contentType == null
   //    ? null
   //    : MediaType.parse(formData.contentType.toString()));
@@ -662,9 +664,9 @@ class UploadedFile {
     return _contentType;
   }
 
-  /// The parsed [:Content-Transfer-Encoding:] header of the
-  /// [:HttpMultipartFormData:]. This field is used to determine how to decode
-  /// the data. Returns [:null:] if not present.
+  /// The parsed `Content-Transfer-Encoding` header of the
+  /// `HttpMultipartFormData`. This field is used to determine how to decode
+  /// the data. Returns `null` if not present.
   HeaderValue? get contentTransferEncoding => formData.contentTransferEncoding;
 
   /// Reads the contents of the file into a single linear buffer.

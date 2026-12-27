@@ -48,6 +48,8 @@ class Controller {
   /// the class name, which is unreliable once code is obfuscated.
   final Expose? expose;
 
+  /// Creates a controller, mounted at the path of its `@Expose` annotation, or
+  /// of [expose] if one is given.
   Controller({this.injectSingleton = true, this.expose});
 
   /// Applies routes, DI, and other configuration to an [app].

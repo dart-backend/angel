@@ -8,6 +8,9 @@ import 'package:source_gen/source_gen.dart';
 
 /// Support prefix for base serializable classes.
 final List<String> modelPrefix = ['_', 'Entity'];
+
+/// The suffixes that are removed from the name of a model class to get that of
+/// its generated class; see [getGeneratedModelClassName].
 final List<String> modelSuffix = ['Entity'];
 
 /// The name of the class generated of the model class [clazz]: [clazz]
@@ -64,9 +67,14 @@ class BuildContext {
   /// A map of "synthetic" fields, i.e. `id` and `created_at` injected automatically.
   final Map<String, bool> shimmed = {};
 
+  /// Whether the model has the fields `id`, `createdAt` and `updatedAt` without
+  /// declaring them.
   final bool autoIdAndDateFields;
+
+  /// Whether the serialized names of the fields are in snake case.
   final bool autoSnakeCaseNames;
 
+  /// The name of the model class, and that of the file it is in.
   final String? originalClassName, sourceFilename;
 
   /// The fields declared on the original class.
@@ -92,8 +100,10 @@ class BuildContext {
       param.isNamed ? '${param.name}: ${param.name}' : param.name,
   ].join(', ');
 
+  /// The annotation of the model class.
   final ConstantReader annotation;
 
+  /// The model class.
   final InterfaceElement clazz;
 
   /// Any annotations to include in the generated class.
@@ -102,6 +112,7 @@ class BuildContext {
   /// The name of the field that identifies data of this model type.
   String primaryKeyName = 'id';
 
+  /// Creates a context for the model class [clazz].
   BuildContext(
     this.annotation,
     this.clazz, {
@@ -126,6 +137,7 @@ class BuildContext {
     return _modelClassNameRecase!;
   }
 
+  /// The type of the generated class.
   TypeReference get modelClassType =>
       _modelClassType ??= TypeReference((b) => b.symbol = modelClassName);
 
@@ -133,6 +145,7 @@ class BuildContext {
   FieldElement get primaryKeyField =>
       fields.firstWhere((f) => f.name == primaryKeyName);
 
+  /// Whether the library of the model imports `package:meta`.
   bool get importsPackageMeta {
     return clazz.library.firstFragment.libraryImports.any((element) {
       var uri = element.uri;
@@ -154,20 +167,37 @@ class BuildContext {
   }
 }
 
+/// The options of a field, read from its [SerializableField] annotation.
 class SerializableFieldMirror {
+  /// The name of the field in its serialized form, if it was given one.
   final String? alias;
+
+  /// The default value of the field, if it was given one.
   final DartObject? defaultValue;
 
   /// The names of the functions that serialize and deserialize the field,
   /// such as `colorToCode` of `#colorToCode`.
   final String? serializer, deserializer;
+
+  /// The message of the error for a missing value, if one was given.
   final String? errorMessage;
+
+  /// Whether the field may be `null`.
   final bool isNullable;
+
+  /// Whether the field is read, though it is excluded.
   final bool canDeserialize;
+
+  /// Whether the field is written, though it is excluded.
   final bool canSerialize;
+
+  /// Whether the field is excluded from serialization.
   final bool exclude;
+
+  /// The type of the field in its serialized form, if one was given.
   final DartType? serializesTo;
 
+  /// Creates the options of a field.
   SerializableFieldMirror({
     this.alias,
     this.defaultValue,

@@ -9,21 +9,30 @@ import 'sql.dart';
 
 /// A table that compiles its columns for a `CREATE TABLE`.
 abstract class CompiledTable extends Table {
+  /// Writes the columns and indexes to [buf], indented by [indent] levels.
   void compile(StringBuffer buf, int indent);
 }
 
 /// Indexes that compile their statements.
 abstract interface class CompiledIndexes implements MutableIndexes {
+  /// Writes the statements to [buf].
   void compile(StringBuffer buf);
 }
 
 /// Compiles the columns of MySQL or MariaDB, whose `numeric` and `decimal`
 /// have a scale of at most [maxScale] (and a precision of at most 65).
 class MySqlFamilyGenerator {
+  /// The greatest scale of a `numeric` or `decimal`: 30 on MySQL, and 38 on
+  /// MariaDB.
   final int maxScale;
 
+  /// Creates a generator for a database with the limit [maxScale].
   const MySqlFamilyGenerator({required this.maxScale});
 
+  /// The type of [column] in SQL, such as `varchar(255)`.
+  ///
+  /// Types that MySQL and MariaDB do not have are given as the closest that they
+  /// do: a serial type as an integer, `uuid` as text, and `jsonb` as `json`.
   String columnType(MigrationColumn column) {
     // A serial type is an integer, with AUTO_INCREMENT.
     var integer = serialIntegers[column.type];
@@ -58,6 +67,8 @@ class MySqlFamilyGenerator {
   /// of a binary collation.
   static const _uuid = 'char(36) CHARACTER SET ascii COLLATE ascii_bin';
 
+  /// The definition of [column] after its name: its type, constraints and
+  /// references.
   String compileColumn(MigrationColumn column) {
     var buf = StringBuffer(columnType(column));
 
@@ -114,9 +125,11 @@ class MySqlFamilyGenerator {
 
 /// A table of MySQL or MariaDB, whose columns are compiled by [generator].
 class MySqlFamilyTable extends CompiledTable {
+  /// Compiles the columns.
   final MySqlFamilyGenerator generator;
   final Map<String, MigrationColumn> _columns = {};
 
+  /// Creates a table without columns.
   MySqlFamilyTable(this.generator);
 
   @override
@@ -149,10 +162,14 @@ class MySqlFamilyTable extends CompiledTable {
 /// `IF NOT EXISTS` and dropped with `IF EXISTS` if [ifExists], as MariaDB
 /// has and MySQL has not.
 class MySqlFamilyIndexes implements CompiledIndexes {
+  /// The name of the table.
   final String tableName;
+
+  /// Whether to use `IF NOT EXISTS` and `IF EXISTS`.
   final bool ifExists;
   final List<String> _statements = [];
 
+  /// Creates changes of the indexes of the table [tableName].
   MySqlFamilyIndexes(this.tableName, {required this.ifExists});
 
   @override
@@ -207,6 +224,7 @@ class MySqlFamilyIndexes implements CompiledIndexes {
 /// know a column of a statement by its name before it. The constraints of the
 /// columns changed by a statement are read once those before it have run.
 abstract class ModifyingAlterTable extends Table implements MutableTable {
+  /// The name of the table, before any rename.
   final String tableName;
 
   /// Compiles a column, with its type, constraints and references.
@@ -225,6 +243,7 @@ abstract class ModifyingAlterTable extends Table implements MutableTable {
   /// The name of the table after the renames so far.
   String _currentName;
 
+  /// Creates a change of the table [tableName].
   ModifyingAlterTable(
     this.tableName,
     this.compileColumn, {
@@ -463,10 +482,13 @@ abstract class MySqlFamilySchema extends Schema {
   final StringBuffer _buf = StringBuffer();
   final _alters = SchemaAlters();
 
+  /// Creates a table to declare the columns of.
   CompiledTable newTable();
 
+  /// Creates a change of the table [tableName].
   ModifyingAlterTable newAlterTable(String tableName);
 
+  /// Creates changes of the indexes of the table [tableName].
   CompiledIndexes newIndexes(String tableName);
 
   /// The SQL of the schema. A change of a column's type keeps the constraints

@@ -13,7 +13,7 @@ import 'shelf_response.dart';
 
 /// Creates a [shelf.Request]  analogous to the input [req].
 ///
-/// The request's `context` will contain [req.container] as `angel3_shelf.container`, as well as
+/// The request's `context` will contain `req.container` as `angel3_shelf.container`, as well as
 /// the provided [context], if any.
 ///
 /// The context will also have the original request available as `angel3_shelf.request`.

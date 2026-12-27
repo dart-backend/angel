@@ -84,8 +84,8 @@ class Paginator<T> {
 
   /// Attempts to go the specified page. If it fails, then it will remain on the current page.
   ///
-  /// Keep in mind - this just not be a zero-based index, but a one-based page number. The lowest
-  /// allowed value is `1`.
+  /// Keep in mind that [page] is not a zero-based index, but a one-based page
+  /// number. The lowest allowed value is `1`.
   void goToPage(int page) {
     if (page > 0 && page <= _lastPage()) {
       _page = page - 1;
@@ -112,6 +112,7 @@ class Paginator<T> {
 
 /// Stores the result of a pagination.
 abstract class PaginationResult<T> {
+  /// Reads a result of [toJson].
   factory PaginationResult.fromMap(Map<String, dynamic> map) =>
       _PaginationResultImpl(
         (map['data'] as List).cast<T>(),
@@ -124,22 +125,33 @@ abstract class PaginationResult<T> {
         total: map['total'] as int?,
       );
 
+  /// The items on this page.
   Iterable<T> get data;
 
+  /// The number of this page. The first page is `1`.
   int? get currentPage;
 
+  /// The number of the page before this one, or `-1` if there is none.
   int? get previousPage;
 
+  /// The number of the page after this one, or `-1` if there is none.
   int? get nextPage;
 
+  /// The most items that a page has, or the [total] if that is less.
   int? get itemsPerPage;
 
+  /// How many items there are on all pages.
   int? get total;
 
+  /// The index of the first item on this page among all items, from `0`, or `-1`
+  /// if the page is empty.
   int? get startIndex;
 
+  /// The index of the last item on this page among all items, from `0`, or `-1`
+  /// if the page is empty.
   int? get endIndex;
 
+  /// This result as JSON, with keys in snake case, such as `current_page`.
   Map<String, dynamic> toJson();
 }
 

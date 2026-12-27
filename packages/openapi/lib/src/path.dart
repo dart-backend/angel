@@ -7,15 +7,20 @@ class PathParameter {
   /// `num:x`, a `string` with a `pattern` of `:id([0-9]+)`, or a `string`.
   final Map<String, dynamic> schema;
 
+  /// Describes the parameter [name], of the JSON Schema [schema].
   const PathParameter(this.name, this.schema);
 }
 
 /// A route's path as OpenAPI writes it, as `/users/{id}`, with its
 /// parameters.
 class OpenApiPath {
+  /// The path as OpenAPI writes it, as `/users/{id}`.
   final String path;
+
+  /// The parameters in the [path].
   final List<PathParameter> parameters;
 
+  /// Describes [path] and its [parameters].
   const OpenApiPath(this.path, this.parameters);
 }
 

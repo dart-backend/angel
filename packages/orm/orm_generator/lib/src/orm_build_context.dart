@@ -15,6 +15,8 @@ import 'package:source_gen/source_gen.dart';
 
 import 'readers.dart';
 
+/// Whether [r] is a `HasOne` or `HasMany`, which other tables refer to this one
+/// by.
 bool isHasRelation(Relationship r) =>
     r.type == RelationshipType.hasOne || r.type == RelationshipType.hasMany;
 
@@ -60,6 +62,8 @@ Element _findElement(FieldElement field) {
   return (field.setter == null ? field.getter : field) ?? field;
 }
 
+/// The primary key of [fields]: the one whose `@Column` says so, or else the
+/// `id` of a `Model`, or `null` if there is neither.
 OrmField? findPrimaryFieldInList(
   OrmBuildContext ctx,
   Iterable<OrmField> fields,
@@ -121,6 +125,8 @@ String legacyModelName(String clazz) {
 String _legacyClassName(BuildContext ctx) =>
     legacyModelName(legacyModelName(ctx.originalClassName!));
 
+/// Reads the model [clazz], its `@Orm` [annotation], its columns and its
+/// relations. A model is read once, and kept in [cache].
 Future<OrmBuildContext?> buildOrmContext(
   Map<String, OrmBuildContext> cache,
   InterfaceElement clazz,
@@ -553,6 +559,7 @@ String? columnTypeConstantName(ColumnType type) {
   return null;
 }
 
+/// The [Column] that the annotation [cr] stands for.
 Column reviveColumn(ConstantReader cr) {
   ColumnType columnType;
 
@@ -604,21 +611,32 @@ String? _columnNameOf(ConstantReader cr) {
   return name == null || name.isEmpty ? null : name;
 }
 
+/// Matches the [Relationship] annotations.
 const TypeChecker relationshipTypeChecker = TypeChecker.typeNamed(Relationship);
 
 // ORM builder context
+/// What the generators know of a model: its table, columns and relations.
 class OrmBuildContext {
+  /// The model, as `angel3_serialize_generator` reads it.
   final BuildContext buildContext;
+
+  /// The `@Orm` annotation of the model.
   final Orm ormAnnotation;
+
+  /// The name of the model's table.
   final String tableName;
 
+  /// The columns, by the name of their field.
   final Map<String, Column> columns = {};
 
   /// The columns of the model: its fields, and those its relations add
   /// (e.g. `authorId` for a `@BelongsTo Author author`).
   final List<OrmField> effectiveFields = [];
+
+  /// The relations, by the name of their field.
   final Map<String, RelationshipReader> relations = {};
 
+  /// Creates a context without columns or relations.
   OrmBuildContext(this.buildContext, this.ormAnnotation, this.tableName);
 
   /// The SQL column of the field [name]: the `name` of its `@Column`, if it
@@ -643,11 +661,14 @@ class OrmBuildContext {
     return given ?? buildContext.resolveFieldName(name);
   }
 
+  /// Whether [field] is a column of the table, not a custom SQL expression.
   bool isNotCustomExprField(OrmField field) {
     var col = columns[field.displayName];
     return col?.hasExpression != true;
   }
 
+  /// The [effectiveFields] that are columns of the table, not custom SQL
+  /// expressions.
   Iterable<OrmField> get effectiveNormalFields =>
       effectiveFields.where(isNotCustomExprField);
 }
@@ -680,15 +701,19 @@ sealed class OrmField {
   /// The name of the field in the generated code.
   String get name;
 
+  /// The name of the field.
   String get displayName => name;
 
+  /// The Dart type of the field.
   DartType get type;
 }
 
 /// A field of the model's class.
 class ClassOrmField extends OrmField {
+  /// The field of the model's class.
   final FieldElement element;
 
+  /// Creates a field of [element].
   const ClassOrmField(this.element);
 
   @override
@@ -704,12 +729,18 @@ class ClassOrmField extends OrmField {
 /// The column a relation adds to its model, such as `authorId` for a
 /// `@BelongsTo Author author`. It has no element of its own.
 class RelationFieldImpl extends OrmField {
+  /// The name of the column's field, such as `authorId`.
   final String fieldName;
   @override
   final DartType type;
+
+  /// The field of the model that has the relation, such as `author`.
   final FieldElement originalField;
+
+  /// The relation that adds the column.
   final RelationshipReader relationship;
 
+  /// Creates the column that [relationship] adds for [originalField].
   const RelationFieldImpl(
     this.fieldName,
     this.relationship,
@@ -720,9 +751,12 @@ class RelationFieldImpl extends OrmField {
   @override
   String get name => fieldName;
 
+  /// The name of [originalField].
   String get originalFieldName => originalField.displayName;
 }
 
+/// The class that extends `Model` directly: [type] or one of its superclasses,
+/// or `null` if none does.
 InterfaceType? firstModelAncestor(DartType? type) {
   if (type is InterfaceType) {
     if (type.superclass != null &&

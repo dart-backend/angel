@@ -30,15 +30,18 @@ class MiddlewarePipeline<T> {
     return _handlers;
   }
 
+  /// Creates a pipeline of the handlers of [routingResults].
   MiddlewarePipeline(Iterable<RoutingResult<T>> routingResults)
     : routingResults = routingResults.toList();
 }
 
 /// Iterates through a [MiddlewarePipeline].
 class MiddlewarePipelineIterator<T> implements Iterator<RoutingResult<T>> {
+  /// The pipeline to go through.
   final MiddlewarePipeline<T> pipeline;
   final Iterator<RoutingResult<T>> _inner;
 
+  /// Starts at the first route of [pipeline].
   MiddlewarePipelineIterator(this.pipeline)
     : _inner = pipeline.routingResults.iterator;
 

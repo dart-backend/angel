@@ -1,5 +1,6 @@
 part of 'parselet.dart';
 
+/// The parselets of tokens that start an expression.
 const Map<TokenType, PrefixParselet> prefixParselets = {
   TokenType.exclamation: NotParselet(),
   TokenType.number: NumberParselet(),
@@ -11,7 +12,9 @@ const Map<TokenType, PrefixParselet> prefixParselets = {
   TokenType.lParen: ParenthesisParselet(),
 };
 
+/// Parses a negation, `!expression`.
 class NotParselet implements PrefixParselet {
+  /// Creates the parselet.
   const NotParselet();
 
   @override
@@ -32,21 +35,27 @@ class NotParselet implements PrefixParselet {
   }
 }
 
+/// Parses a decimal number.
 class NumberParselet implements PrefixParselet {
+  /// Creates the parselet.
   const NumberParselet();
 
   @override
   Expression parse(Parser parser, Token token) => NumberLiteral(token);
 }
 
+/// Parses a hexadecimal number.
 class HexParselet implements PrefixParselet {
+  /// Creates the parselet.
   const HexParselet();
 
   @override
   Expression parse(Parser parser, Token token) => HexLiteral(token);
 }
 
+/// Parses a string.
 class StringParselet implements PrefixParselet {
+  /// Creates the parselet.
   const StringParselet();
 
   @override
@@ -54,7 +63,9 @@ class StringParselet implements PrefixParselet {
       StringLiteral(token, StringLiteral.parseValue(token));
 }
 
+/// Parses a list.
 class ArrayParselet implements PrefixParselet {
+  /// Creates the parselet.
   const ArrayParselet();
 
   @override
@@ -86,7 +97,9 @@ class ArrayParselet implements PrefixParselet {
   }
 }
 
+/// Parses a map.
 class MapParselet implements PrefixParselet {
+  /// Creates the parselet.
   const MapParselet();
 
   @override
@@ -117,14 +130,18 @@ class MapParselet implements PrefixParselet {
   }
 }
 
+/// Parses a name.
 class IdentifierParselet implements PrefixParselet {
+  /// Creates the parselet.
   const IdentifierParselet();
 
   @override
   Expression parse(Parser parser, Token token) => Identifier(token);
 }
 
+/// Parses an expression in parentheses.
 class ParenthesisParselet implements PrefixParselet {
+  /// Creates the parselet.
   const ParenthesisParselet();
 
   @override

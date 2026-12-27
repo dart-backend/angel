@@ -57,6 +57,8 @@ class Routable extends Router<RequestHandler> {
 
   final Container _container;
 
+  /// Creates a router whose [container] uses [reflector]. The default reflector
+  /// fails whenever reflection is needed.
   Routable([Reflector? reflector])
     //      : _container = reflector == null ? null : Container(reflector),
     : _container = Container(reflector ?? const ThrowingReflector()),
@@ -65,6 +67,7 @@ class Routable extends Router<RequestHandler> {
   /// A [Container] used to inject dependencies.
   Container get container => _container;
 
+  /// Forgets the services and the configuration.
   void close() {
     _services.clear();
     configuration.clear();

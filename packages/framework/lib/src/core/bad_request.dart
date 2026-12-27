@@ -8,6 +8,8 @@ import 'package:angel3_http_exception/angel3_http_exception.dart';
 /// as a server error, a 500, as it may tell of the server's own data.
 class BadRequestFormatException extends AngelHttpException
     implements FormatException {
+  /// A `400` that is answered with [message]. The `error` and `stackTrace` are
+  /// those of the original failure.
   BadRequestFormatException(String message, {super.error, super.stackTrace})
     : super(message: message, statusCode: 400);
 

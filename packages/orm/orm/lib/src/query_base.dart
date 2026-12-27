@@ -45,6 +45,12 @@ abstract class QueryBase<T> {
       })
       .join(', ');
 
+  /// The SQL of this query.
+  ///
+  /// [trampoline] holds the tables and aliases used so far, so that relations
+  /// that refer to each other are not joined forever. With [includeTableName],
+  /// columns are qualified by their table. [preamble] replaces the `SELECT`, and
+  /// with [withFields] `false` the columns are left out.
   String compile(
     Set<String> trampoline, {
     bool includeTableName = false,
@@ -52,8 +58,10 @@ abstract class QueryBase<T> {
     bool withFields = true,
   });
 
+  /// The record of [row], a row of this query, or empty if it has none.
   Optional<T> deserialize(List row);
 
+  /// The records of the rows [it], without those that [deserialize] finds empty.
   List<T> deserializeList(List<List<dynamic>> it) {
     var optResult = it.map(deserialize).toList();
     var result = <T>[];
@@ -66,6 +74,7 @@ abstract class QueryBase<T> {
     return result;
   }
 
+  /// Runs this query on [executor], and returns its records.
   Future<List<T>> get(QueryExecutor executor) =>
       inDialectOf(executor, () => _get(executor));
 
@@ -85,6 +94,9 @@ abstract class QueryBase<T> {
   Future<List<T>> parseRows(QueryExecutor executor, List<List> rows) async =>
       deserializeList(rows);
 
+  /// Runs this query as [get] does, and returns the first record, if any.
+  ///
+  /// It does not limit the query to one row.
   Future<Optional<T>> getOne(QueryExecutor executor) {
     //return get(executor).then((it) => it.isEmpty ?  : it.first);
     return get(executor).then(
@@ -92,10 +104,12 @@ abstract class QueryBase<T> {
     );
   }
 
+  /// The `UNION` of this query and [other], which leaves out duplicate rows.
   Union<T> union(QueryBase<T> other) {
     return Union(this, other);
   }
 
+  /// The `UNION ALL` of this query and [other], which keeps duplicate rows.
   Union<T> unionAll(QueryBase<T> other) {
     return Union(this, other, all: true);
   }

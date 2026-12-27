@@ -10,6 +10,7 @@ final class SecurityScheme {
   /// `{'type': 'http', 'scheme': 'bearer'}`.
   final Map<String, dynamic> definition;
 
+  /// Describes a scheme named [name].
   const SecurityScheme(this.name, this.definition);
 
   /// A JWT in a `Bearer` `Authorization` header, as `angel3_auth` takes.
@@ -32,7 +33,7 @@ final class SecurityScheme {
 ///
 /// A handler is tagged with [tag], and its requirements read with [of], so
 /// that documents of an API list the requirements of the routes it is a
-/// handler of. The handler that [chain] makes of others has their
+/// handler of. The handler that `chain` makes of others has their
 /// requirements, each of which a request must meet.
 final class SecurityRequirement {
   static final Expando<List<SecurityRequirement>> _requirements = Expando(
@@ -77,6 +78,7 @@ final class SecurityRequirement {
   /// roles cannot describe, such as one on the time of day.
   final String? description;
 
+  /// Requires a request to be authenticated by one of [schemes].
   const SecurityRequirement(
     this.schemes, {
     this.status = 401,

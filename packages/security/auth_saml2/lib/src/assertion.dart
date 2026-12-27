@@ -1,6 +1,6 @@
 import 'logout.dart';
 
-/// A user's identity, from an IdP's response that a [Saml2Strategy] has
+/// A user's identity, from an IdP's response that a `Saml2Strategy` has
 /// checked.
 class Saml2Assertion {
   /// The assertion's `ID`.
@@ -16,9 +16,12 @@ class Saml2Assertion {
   /// gives it.
   final String? nameIdFormat;
 
-  /// The `NameQualifier` and `SPNameQualifier` of the `NameID`, if the IdP
-  /// gives them: a logout request names them again.
+  /// The `NameQualifier` of the `NameID`, if the IdP gives it: a logout request
+  /// names it again.
   final String? nameQualifier;
+
+  /// The `SPNameQualifier` of the `NameID`, if the IdP gives it: a logout
+  /// request names it again.
   final String? spNameQualifier;
 
   /// The IdP's session, for single logout, if the IdP gives it.
@@ -42,6 +45,8 @@ class Saml2Assertion {
   /// site, from the `RelayState`, or `null`.
   final String? relayState;
 
+  /// Creates an identity. `Saml2Strategy` does this from a response it has
+  /// checked.
   Saml2Assertion({
     required this.id,
     required this.issuer,

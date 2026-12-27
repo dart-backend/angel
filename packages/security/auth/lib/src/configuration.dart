@@ -26,6 +26,8 @@ class ExternalAuthOptions {
     this.scopes,
   );
 
+  /// Creates the options of a client of another service. [redirectUri] is a
+  /// [Uri] or a [String].
   factory ExternalAuthOptions({
     required String clientId,
     required String clientSecret,
@@ -131,7 +133,7 @@ class ExternalAuthOptions {
 
   /// Returns a [String] representation of this object.
   ///
-  /// If [obscureText] is `true` (default), then the [clientSecret] will be
+  /// If [obscureSecret] is `true` (default), then the [clientSecret] will be
   /// replaced by asterisks in the output.
   ///
   /// If no [asteriskCount] is given, then the number of asterisks will equal the length of

@@ -16,10 +16,16 @@ const String jsonCacheKey = '!json!';
 /// `target.name`, of [readMember]: `null`, rather than throwing, of an
 /// unknown member, or of a member of `null`, with `strictResolution: false`.
 class MemberExpression extends ChainExpression {
+  /// The value whose member is read.
   final Expression expression;
+
+  /// The `.`, or the `?.` that gives `null` for a member of `null`.
   final Token op;
+
+  /// The name of the member.
   final Identifier name;
 
+  /// Creates an expression that reads the member [name] of [expression].
   MemberExpression(this.expression, this.op, this.name);
 
   @override

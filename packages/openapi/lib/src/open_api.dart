@@ -70,6 +70,7 @@ class OpenApi {
   final Map<String, (Map<String, dynamic>?, String?)> _services = {};
   Map<String, dynamic>? _cached;
 
+  /// Describes an API named [title].
   OpenApi({
     required this.title,
     this.version = '1.0.0',

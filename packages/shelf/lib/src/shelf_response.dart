@@ -8,7 +8,9 @@ import 'package:stream_channel/stream_channel.dart';
 
 import 'shelf_request.dart';
 
+/// A response that is given to shelf to be sent.
 class ShelfResponseContext extends ResponseContext<ShelfResponseContext> {
+  /// The app that answers the request.
   final Angel angelApp;
 
   /// The body, once it is handed to shelf, or a stream is added to it.
@@ -63,12 +65,14 @@ class ShelfResponseContext extends ResponseContext<ShelfResponseContext> {
   bool _failed = false;
   bool _isHijacked = false;
 
+  /// Creates an empty response of [angelApp].
   ShelfResponseContext(this.angelApp) {
     app = angelApp;
   }
 
   ShelfRequestContext? _correspondingRequest;
 
+  /// Always `false`: it is not used.
   bool get wasClosedByHandler => _wasClosedByHandler;
 
   /// Leaves this open, once every handler has continued, for shelf to answer,

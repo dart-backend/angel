@@ -41,6 +41,7 @@ final List<bool> _tokenChars = () {
 /// A convenience wrapper around an outgoing HTTP request.
 abstract class ResponseContext<RawResponse>
     implements StreamConsumer<List<int>>, StreamSink<List<int>>, StringSink {
+  /// Values that handlers can keep with the response, by any key.
   final Map properties = {};
   final CaseInsensitiveMap<String> _headers = _ValidatingHeaders.defaults();
 
@@ -416,6 +417,7 @@ abstract class ResponseContext<RawResponse>
     headers['content-type'] = value.toString();
   }
 
+  /// The error of a change to a response that is closed.
   static StateError closed() => StateError('Cannot modify a closed response.');
 
   /// Sends a download as a response.
@@ -768,11 +770,14 @@ abstract class ResponseContext<RawResponse>
   }
 }
 
+/// A [BytesBuilder] that can be locked, after which it takes no more bytes.
 abstract class LockableBytesBuilder implements BytesBuilder {
+  /// Creates an empty, unlocked builder.
   factory LockableBytesBuilder() {
     return _LockableBytesBuilderImpl();
   }
 
+  /// Makes every further [add] and [addByte] fail with a [StateError].
   void lock();
 }
 
@@ -904,8 +909,10 @@ class _ValidatingHeaders extends CaseInsensitiveMap<String> {
 /// The error with which a response is closed abruptly, of an [error] that
 /// `abortErrorOf` cannot mark.
 class ResponseAborted implements Exception {
+  /// Why the response was aborted.
   final Object error;
 
+  /// Wraps [error].
   const ResponseAborted(this.error);
 
   @override

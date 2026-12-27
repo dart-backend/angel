@@ -45,6 +45,10 @@ Uri _withQuery(Uri url, Map<String, dynamic>? params) {
 bool _invalid(Response response) =>
     response.statusCode < 200 || response.statusCode >= 300;
 
+/// The exception that stands for the error response [response].
+///
+/// It is the server's own error if the body holds one. [message] is used if the
+/// body has none.
 AngelHttpException failure(
   Response response, {
   error,
@@ -113,6 +117,8 @@ AngelHttpException _failure(
   );
 }
 
+/// The base of the clients of each platform, which send their requests with a
+/// [BaseClient].
 abstract class BaseAngelClient extends Angel {
   final _log = Logger('BaseAngelClient');
   final StreamController<AngelAuthResult> _onAuthenticated =
@@ -127,6 +133,7 @@ abstract class BaseAngelClient extends Angel {
   /// this in, so that an earlier one, answered later, does not replace it.
   int _signInsSent = 0, _signedInBy = 0;
 
+  /// Sends the requests.
   final BaseClient client;
 
   final Context _p = Context(style: Style.url);
@@ -134,6 +141,7 @@ abstract class BaseAngelClient extends Angel {
   @override
   Stream<AngelAuthResult> get onAuthenticated => _onAuthenticated.stream;
 
+  /// Creates a client of the server at [baseUrl], a [String] or a [Uri].
   BaseAngelClient(this.client, baseUrl) : super(baseUrl);
 
   @override
@@ -383,8 +391,14 @@ class BaseAngelService<Id, Data> extends Service<Id, Data> {
 
   @override
   final BaseAngelClient app;
+
+  /// The URL of the service.
   final Uri baseUrl;
+
+  /// Sends the requests.
   final BaseClient client;
+
+  /// Turns the JSON of a record into a [Data].
   final AngelDeserializer<Data>? deserializer;
 
   final Context _p = Context(style: Style.url);
@@ -424,9 +438,15 @@ class BaseAngelService<Id, Data> extends Service<Id, Data> {
     _onRemoved.close(),
   ]);
 
+  /// Creates a client of the service at [baseUrl], a [String] or a [Uri].
+  ///
+  /// A [deserializer] is needed if the JSON of a record is not a [Data] itself.
   BaseAngelService(this.client, this.app, baseUrl, {this.deserializer})
     : baseUrl = baseUrl is Uri ? baseUrl : Uri.parse(baseUrl.toString());
 
+  /// Turns [x], decoded JSON, into a [Data] with the [deserializer].
+  ///
+  /// Without one, throws a [FormatException] if [x] is not a [Data] itself.
   Data? deserialize(dynamic x) {
     if (deserializer != null) return deserializer!(x);
     if (x is Data?) return x;
@@ -448,11 +468,13 @@ class BaseAngelService<Id, Data> extends Service<Id, Data> {
     );
   }
 
+  /// The body of a request that sends [x], as JSON.
   String makeBody(dynamic x) {
     //return json.encode(x);
     return jsonEncode(x);
   }
 
+  /// Sends [request], with the JWT of [app] if it is to the server of [app].
   Future<StreamedResponse> send(BaseRequest request) {
     if (app.authToken?.isNotEmpty == true && app._isOwnServer(request.url)) {
       request.headers['Authorization'] = 'Bearer ${app.authToken}';

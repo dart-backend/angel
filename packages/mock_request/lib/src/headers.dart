@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:charcode/ascii.dart';
 
+/// The headers of a mock request or response, kept in memory.
 class MockHttpHeaders implements HttpHeaders {
   final Map<String, List<String>> _data = {};
   final List<String> _noFolding = [];
@@ -10,6 +11,8 @@ class MockHttpHeaders implements HttpHeaders {
   String? _hostname;
   int _port = 80;
 
+  /// The names of the headers whose values are not joined with commas; see
+  /// [noFolding].
   List<String> get doNotFold => List<String>.unmodifiable(_noFolding);
 
   // Null when absent, and setting null removes it, as in dart:io.

@@ -10,10 +10,14 @@ import 'shelf_request.dart';
 import 'shelf_response.dart';
 import 'shelf_session.dart';
 
+/// An empty stream. [AngelShelf] listens to [AngelShelf.incomingRequests]
+/// instead.
 Future<Stream<Request>> process(dynamic param1, int param2) {
   return Future.value(Stream.empty());
 }
 
+/// Serves an Angel app through shelf: give its [handler] to a shelf server, or
+/// its [middleware] to a shelf pipeline.
 class AngelShelf
     extends
         Driver<
@@ -23,8 +27,11 @@ class AngelShelf
           ShelfRequestContext,
           ShelfResponseContext
         > {
+  /// The requests of the server that [startServer] starts. Those given to
+  /// [handler] or [middleware] do not pass through it.
   final StreamController<shelf.Request> incomingRequests = StreamController();
 
+  /// Makes the response of [handler] to a request that the app does not answer.
   final FutureOr<shelf.Response> Function()? notFound;
 
   /// The sessions of the clients.
@@ -33,6 +40,10 @@ class AngelShelf
   /// How long a session may go unused before it is discarded.
   Duration get sessionTimeout => _sessions.timeout;
 
+  /// Creates an adapter for [app].
+  ///
+  /// [notFound] defaults to a plain `404`, and [sessionTimeout] is how long a
+  /// session may go unused.
   AngelShelf(
     Angel app, {
     FutureOr<shelf.Response> Function()? notFound,
@@ -161,6 +172,7 @@ class AngelShelf
     return answer.future;
   }
 
+  /// Answers [request] with the app, or else with [notFound].
   Future<shelf.Response> handler(shelf.Request request) async {
     shelf.Request checked;
     try {
@@ -171,6 +183,8 @@ class AngelShelf
     return await _respond(checked) ?? await notFound!();
   }
 
+  /// Answers a request with the app, or else passes it on to [handler]. It is a
+  /// shelf `Middleware`.
   shelf.Handler middleware(shelf.Handler handler) {
     return (request) async {
       shelf.Request checked;

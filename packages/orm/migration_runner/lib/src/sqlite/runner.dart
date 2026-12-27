@@ -15,8 +15,10 @@ import 'schema.dart';
 /// migration that fails is neither run nor recorded. It is a transaction of
 /// its own, or a part of the one the database is in.
 class SqliteMigrationRunner extends SqlMigrationRunner<SqliteSchema> {
+  /// The database the migrations run on, which [close] closes.
   final CommonDatabase database;
 
+  /// Creates a runner of [migrations] on [database].
   SqliteMigrationRunner(
     this.database, {
     Iterable<Migration> migrations = const [],

@@ -25,6 +25,7 @@ part 'websocket_context.dart';
 
 part 'websocket_controller.dart';
 
+/// Turns an event into the text to send to a client.
 typedef WebSocketResponseSerializer = String Function(dynamic data);
 
 /// Broadcasts events from [HookedService]s, and handles incoming [WebSocketAction]s.
@@ -41,19 +42,20 @@ class AngelWebSocket {
   final StreamController<WebSocketContext> _onDisconnect =
       StreamController<WebSocketContext>.broadcast();
 
+  /// The application whose services the sockets reach.
   final Angel app;
 
   /// If this is not `true`, then all client-side service parameters will be
   /// discarded, other than `params['query']`.
   final bool allowClientParams;
 
-  /// An optional whitelist of allowed client origins, or [:null:].
+  /// An optional whitelist of allowed client origins, or `null`.
   ///
   /// A connection from another origin is refused before it is upgraded, with
   /// a `403 Forbidden`.
   final List<String> allowedOrigins;
 
-  /// An optional whitelist of allowed client protocols, or [:null:].
+  /// An optional whitelist of allowed client protocols, or `null`.
   ///
   /// A connection that asks only for other protocols is refused before it is
   /// upgraded, with a `400 Bad Request`; of those it asks for, the first that
@@ -110,6 +112,8 @@ class AngelWebSocket {
   /// Deserializes data from WebSockets.
   Function? deserializer;
 
+  /// Creates a WebSocket server for [app]. Configure the app with
+  /// [configureServer], and route a path to [handleRequest].
   AngelWebSocket(
     this.app, {
     this.sendErrors = false,
@@ -929,6 +933,10 @@ class AngelWebSocket {
     }
   }
 
+  /// Sends [e] to the client of [socket], and logs it.
+  ///
+  /// The client is told only that there was an error, unless [e] is an
+  /// [AngelHttpException] or [sendErrors] is `true`.
   void catchError(Object e, StackTrace st, WebSocketContext socket) {
     // Send an error
     if (e is AngelHttpException) {

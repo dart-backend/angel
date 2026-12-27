@@ -18,6 +18,7 @@ class ThrowingReflector extends Reflector {
       'class if you need reflection.';
   */
 
+  /// Creates a reflector whose errors have [errorMessage].
   const ThrowingReflector({
     this.errorMessage = ContainerConst.defaultErrorMessage,
   });

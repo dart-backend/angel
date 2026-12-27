@@ -9,6 +9,7 @@ export 'angel3_client.dart';
 
 /// Queries an Angel server via REST.
 class Rest extends BaseAngelClient {
+  /// Creates a client of the server at [path], a URL.
   Rest(String path) : super(http.Client() as http.BaseClient, path);
 
   @override

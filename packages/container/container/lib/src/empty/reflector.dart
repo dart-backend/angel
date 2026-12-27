@@ -10,6 +10,7 @@ class EmptyReflector extends Reflector {
   /// A [RegExp] that can be used to extract the name of a symbol without reflection.
   static final RegExp symbolRegex = RegExp(r'Symbol\("([^"]+)"\)');
 
+  /// Creates a reflector that describes nothing.
   const EmptyReflector();
 
   @override

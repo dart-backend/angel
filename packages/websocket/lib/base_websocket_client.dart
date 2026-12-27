@@ -153,6 +153,10 @@ abstract class BaseWebSocketClient extends BaseAngelClient {
     }
   }
 
+  /// Creates a client of the server at a base URL. Call [connect] to open the
+  /// socket.
+  ///
+  /// The time between attempts to reconnect defaults to 10 seconds.
   BaseWebSocketClient(
     super.client,
     super.baseUrl, {
@@ -710,6 +714,7 @@ class WebSocketsService<Id, Data> extends Service<Id, Data?> {
   @override
   Stream<Data?> get onRemoved => _onRemoved.stream;
 
+  /// Creates a client of the service at [path], and listens to its events.
   WebSocketsService(this.socket, this.app, this.path, {this.deserializer}) {
     listen();
   }
@@ -879,6 +884,7 @@ class WebSocketExtraneousEventHandler {
     if (controller != null && !controller.isClosed) controller.add(event);
   }
 
+  /// The events named [index].
   Stream<WebSocketEvent> operator [](String index) =>
       (_events[index] ??= StreamController<WebSocketEvent>.broadcast()).stream;
 

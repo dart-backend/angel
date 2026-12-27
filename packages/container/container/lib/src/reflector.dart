@@ -11,28 +11,44 @@ import 'exception.dart';
 /// [ReflectedType.newInstance] is taken for one that the constructor threw, and
 /// fails `Container.make`.
 abstract class Reflector {
+  /// Allows subclasses to have `const` constructors.
   const Reflector();
 
+  /// The name of [symbol], or `null` if it is not known.
   String? getName(Symbol symbol);
 
+  /// Describes the class [clazz], or returns `null` if it cannot.
   ReflectedClass? reflectClass(Type clazz);
 
+  /// Describes [function], or returns `null` if it cannot.
   ReflectedFunction? reflectFunction(Function function);
 
+  /// Describes [type], or returns `null` if it cannot.
   ReflectedType? reflectType(Type type);
 
+  /// Describes [object], or returns `null` if it cannot.
   ReflectedInstance? reflectInstance(Object object);
 
+  /// Describes the type `Future<type>`.
+  ///
+  /// Throws an [UnsupportedError] unless the reflector uses `dart:mirrors`.
   ReflectedType reflectFutureOf(Type type) {
     throw UnsupportedError('`reflectFutureOf` requires `dart:mirrors`.');
   }
 }
 
+/// An object, as a [Reflector] describes it.
 abstract class ReflectedInstance {
+  /// The type of the object.
   final ReflectedType type;
+
+  /// The class of the object.
   final ReflectedClass clazz;
+
+  /// The object itself.
   final Object? reflectee;
 
+  /// Describes [reflectee].
   const ReflectedInstance(this.type, this.clazz, this.reflectee);
 
   @override
@@ -42,14 +58,22 @@ abstract class ReflectedInstance {
   bool operator ==(other) =>
       other is ReflectedInstance && other.type == type && other.clazz == clazz;
 
+  /// Reads the member [name] of the object.
   ReflectedInstance getField(String name);
 }
 
+/// A type, as a [Reflector] describes it.
 abstract class ReflectedType {
+  /// The name of the type.
   final String name;
+
+  /// The type parameters that the type declares.
   final List<ReflectedTypeParameter> typeParameters;
+
+  /// The type itself.
   final Type reflectedType;
 
+  /// Describes [reflectedType].
   const ReflectedType(this.name, this.typeParameters, this.reflectedType);
 
   @override
@@ -75,14 +99,25 @@ abstract class ReflectedType {
     List<Type> typeArguments = const [],
   ]);
 
+  /// Whether a value of this type can be assigned to a variable of type [other].
+  ///
+  /// A reflector without `dart:mirrors` may only know whether the types are the
+  /// same.
   bool isAssignableTo(ReflectedType? other);
 }
 
+/// A class, as a [Reflector] describes it.
 abstract class ReflectedClass extends ReflectedType {
+  /// The annotations of the class.
   final List<ReflectedInstance> annotations;
+
+  /// The constructors of the class.
   final List<ReflectedFunction> constructors;
+
+  /// The members that the class declares.
   final List<ReflectedDeclaration> declarations;
 
+  /// Describes the class [reflectedType].
   const ReflectedClass(
     String name,
     List<ReflectedTypeParameter> typeParameters,
@@ -128,11 +163,18 @@ abstract class ReflectedClass extends ReflectedType {
       );
 }
 
+/// A member that a class declares.
 class ReflectedDeclaration {
+  /// The name of the member.
   final String name;
+
+  /// Whether the member is static.
   final bool isStatic;
+
+  /// The method, getter or setter, or `null` if the member is a field.
   final ReflectedFunction? function;
 
+  /// Describes the member [name].
   const ReflectedDeclaration(this.name, this.isStatic, this.function);
 
   @override
@@ -146,14 +188,27 @@ class ReflectedDeclaration {
       other.function == function;
 }
 
+/// A function, method or constructor, as a [Reflector] describes it.
 abstract class ReflectedFunction {
+  /// The name of the function: empty for an unnamed constructor.
   final String name;
+
+  /// The type parameters that the function declares.
   final List<ReflectedTypeParameter> typeParameters;
+
+  /// The annotations of the function.
   final List<ReflectedInstance> annotations;
+
+  /// The return type, or `null` if it is not known.
   final ReflectedType? returnType;
+
+  /// The parameters of the function, in order.
   final List<ReflectedParameter> parameters;
+
+  /// Whether the function is a getter or a setter.
   final bool isGetter, isSetter;
 
+  /// Describes the function [name].
   const ReflectedFunction(
     this.name,
     this.typeParameters,
@@ -205,20 +260,34 @@ abstract class ReflectedFunction {
       other.isGetter == isGetter &&
       other.isSetter == isSetter;
 
+  /// Calls the function with the arguments of [invocation].
+  ///
+  /// Throws an [UnsupportedError] if the reflector cannot call functions.
   ReflectedInstance invoke(Invocation invocation);
 }
 
+/// A parameter of a [ReflectedFunction].
 class ReflectedParameter {
+  /// The name of the parameter.
   final String name;
+
+  /// The annotations of the parameter.
   final List<ReflectedInstance> annotations;
+
+  /// The declared type of the parameter.
   final ReflectedType type;
+
+  /// Whether an argument must be given.
   final bool isRequired;
+
+  /// Whether the parameter is named, rather than positional.
   final bool isNamed;
 
   /// Whether the parameter declares a default value. `false` when the
   /// reflector cannot tell.
   final bool hasDefaultValue;
 
+  /// Describes the parameter [name].
   const ReflectedParameter(
     this.name,
     this.annotations,
@@ -252,9 +321,12 @@ class ReflectedParameter {
       other.hasDefaultValue == hasDefaultValue;
 }
 
+/// A type parameter, such as the `T` of `List<T>`.
 class ReflectedTypeParameter {
+  /// The name of the type parameter.
   final String name;
 
+  /// Describes the type parameter [name].
   const ReflectedTypeParameter(this.name);
 
   @override

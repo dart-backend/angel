@@ -22,6 +22,7 @@ ContextAwareMatcher wrapContextAwareMatcher(Object x) {
 ///
 /// It does not match `null`.
 abstract class ContextAwareMatcher extends Matcher {
+  /// Whether [item], the value of [key] in the data [context], matches.
   bool matchesWithContext(Object item, String key, Map context, Map matchState);
 
   @override

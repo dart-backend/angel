@@ -3,13 +3,22 @@ import 'reflected.dart';
 
 /// A [Reflector] implementation that performs simple [Map] lookups.
 ///
-/// `package:angel_container_generator` uses this to create reflectors from analysis metadata.
+/// `package:angel3_container_generator` uses this to create reflectors from analysis metadata.
 class StaticReflector extends Reflector {
+  /// The names of symbols, for [getName].
   final Map<Symbol, String> names;
+
+  /// The types described, classes included.
   final Map<Type, ReflectedType> types;
+
+  /// The functions described.
   final Map<Function, ReflectedFunction> functions;
+
+  /// The objects described. Another object is described by the class of its type
+  /// in [types].
   final Map<Object, ReflectedInstance> instances;
 
+  /// Creates a reflector that only knows what it is given.
   const StaticReflector({
     this.names = const {},
     this.types = const {},

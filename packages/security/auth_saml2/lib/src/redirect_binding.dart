@@ -45,10 +45,13 @@ class RedirectMessage {
   /// The message, inflated.
   final String xml;
 
+  /// The `RelayState` sent with the message, if any.
   final String? relayState;
 
   /// The `SigAlg` and `Signature`, if it is signed.
   final String? signatureAlgorithm;
+
+  /// The signature in base64, or `null` if the message is not signed.
   final String? signature;
 
   /// What the signature covers: the parameters as received.

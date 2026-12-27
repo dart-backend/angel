@@ -6,13 +6,14 @@ import 'package:postgres/postgres.dart';
 
 import '../angel3_orm_postgres.dart';
 
-/// A [QueryExecutor] that uses `package:postgres_pool` for connetions pooling.
+/// A [QueryExecutor] that uses a [Pool] of connections.
 class PostgreSqlPoolExecutor extends QueryExecutor {
   final Pool _pool;
 
   /// An optional [Logger] to print information to.
   late Logger logger;
 
+  /// Creates an executor on a pool of connections, that logs to [logger].
   PostgreSqlPoolExecutor(this._pool, {Logger? logger}) {
     this.logger = logger ?? Logger('PostgreSqlPoolExecutor');
   }

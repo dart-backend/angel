@@ -11,6 +11,8 @@ class AnonymousService<Id, Data> extends Service<Id, Data> {
   FutureOr<Data> Function(Data, [Map<String, dynamic>?])? _create;
   FutureOr<Data> Function(Id, Data, [Map<String, dynamic>?])? _modify, _update;
 
+  /// A service whose methods call the given functions. A method without one
+  /// behaves as [Service]'s own.
   AnonymousService({
     FutureOr<List<Data>> Function([Map<String, dynamic>? params])? index,
     FutureOr<Data> Function(Id id, [Map<String, dynamic>? params])? read,

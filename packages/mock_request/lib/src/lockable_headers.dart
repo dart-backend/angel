@@ -15,6 +15,8 @@ class LockableMockHttpHeaders extends MockHttpHeaders {
     }
   }
 
+  /// Makes every further change fail with a [StateError], as headers that were
+  /// sent do.
   void lock() {
     _locked = true;
   }

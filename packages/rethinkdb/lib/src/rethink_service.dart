@@ -7,7 +7,7 @@ import 'package:belatuk_rethinkdb/belatuk_rethinkdb.dart';
 import 'package:collection/collection.dart';
 import 'package:uuid/uuid.dart' as uuid;
 
-// Extends a RethinkDB query.
+/// Extends a RethinkDB query, such as with a filter.
 typedef QueryCallback = RqlQuery Function(RqlQuery query);
 
 /// Queries a single RethinkDB table or query.
@@ -20,6 +20,7 @@ class RethinkService extends Service<String, Map<String, dynamic>> {
   /// If set to `true`, parameters in `req.query` are applied to the database query.
   final bool allowQuery;
 
+  /// Not used.
   final bool debug;
 
   /// If set to `true`, then a HookedService mounted over this instance
@@ -28,6 +29,7 @@ class RethinkService extends Service<String, Map<String, dynamic>> {
   /// Good for scaling. ;)
   final bool listenForChanges;
 
+  /// The connection to the database.
   final Connection connection;
 
   /// Doesn't actually have to be a table, just a RethinkDB query.
@@ -35,6 +37,7 @@ class RethinkService extends Service<String, Map<String, dynamic>> {
   /// However, a table is the most common usecase.
   final RqlQuery table;
 
+  /// Creates a service of the records of [table].
   RethinkService(
     this.connection,
     this.table, {
@@ -44,6 +47,8 @@ class RethinkService extends Service<String, Map<String, dynamic>> {
     this.listenForChanges = true,
   }) : super();
 
+  /// The query [initialQuery], filtered by `params['query']`, and then changed
+  /// by `params['reql']`, a [QueryCallback], if they are given.
   RqlQuery buildQuery(RqlQuery initialQuery, Map params) {
     _setBroadcast(params);
 
@@ -376,6 +381,8 @@ class RethinkService extends Service<String, Map<String, dynamic>> {
     _feed = null;
   }
 
+  /// Follows the changes of the records of [query], and fires each as an event
+  /// of [hookedService].
   Future listenToQuery(RqlQuery query, HookedService hookedService) async {
     // Tracked from now, so that a write made while the feed starts is known.
     if (!_closed) _tracking = true;
@@ -606,8 +613,11 @@ class _FeedChange {
   _FeedChange(this.oldVal, this.newVal, this.fire);
 }
 
+/// The event of a change that RethinkDB pushed, fired when
+/// [RethinkService.listenForChanges] is `true`.
 class RethinkDbHookedServiceEvent
     extends HookedServiceEvent<String, Map<String, dynamic>, RethinkService> {
+  /// Creates an event.
   RethinkDbHookedServiceEvent(
     super.isAfter,
     super.request,

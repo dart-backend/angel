@@ -17,7 +17,7 @@ bool selectsInsertedRow(String query, String returningQuery) =>
 /// none, as of a trigger that ignores it.
 String returningId(String query) => '$query RETURNING id';
 
-/// The values of [returningQuery], with [insertIdParameter] bound to [id].
+/// The values of `returningQuery`, with [insertIdParameter] bound to [id].
 Map<String, dynamic> withInsertId(Map<String, dynamic> values, Object? id) => {
   ...values,
   insertIdParameter: id,
@@ -91,6 +91,6 @@ Object? encodeValue(Object? value) => switch (value) {
 };
 
 /// A value in a JSON [Map] or [List] that JSON has no value of: a [DateTime]
-/// as it is stored, and another as its `toJson()`, as [json.encode] gives it.
+/// as it is stored, and another as its `toJson()`, as `json.encode` gives it.
 Object? _toEncodable(dynamic value) =>
     value is DateTime ? SqliteDialect.formatDateTime(value) : value.toJson();

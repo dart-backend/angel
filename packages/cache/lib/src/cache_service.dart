@@ -23,6 +23,7 @@ class CacheService<Id, Data> extends Service<Id, Data> {
   /// If you want to return a cached result more-often-than-not, you may want to enable this.
   final bool ignoreParams;
 
+  /// How long a result is kept before it is read from the [database] again.
   final Duration timeout;
 
   final Map<Id, _CachedItem<Data>> _cache = {};
@@ -46,6 +47,7 @@ class CacheService<Id, Data> extends Service<Id, Data> {
   /// When ended entries were last removed from [_cache].
   DateTime? _lastPrune;
 
+  /// Creates a service that keeps the results of [database] in [cache].
   CacheService({
     required this.database,
     required this.cache,

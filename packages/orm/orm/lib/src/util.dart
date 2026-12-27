@@ -1,7 +1,10 @@
 import 'package:charcode/ascii.dart';
 
+/// Whether the character code [ch] is ASCII, from 0 to 127.
 bool isAscii(int ch) => ch >= $nul && ch <= $del;
 
+/// The date that [mapToDateTime] returns when there is none: January 1st, 1970
+/// at 00:00:00 UTC.
 final DateTime defaultDate = DateTime.utc(1970);
 
 /// Converts a value read from the database to a bool.
@@ -20,6 +23,8 @@ bool mapToBool(dynamic value) {
   return value != null ? value as bool : false;
 }
 
+/// Converts a value read from the database to a string. `null` gives an empty
+/// string.
 String mapToText(dynamic value) {
   if (value == null) {
     return '';

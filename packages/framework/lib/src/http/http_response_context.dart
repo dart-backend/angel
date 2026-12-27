@@ -20,6 +20,7 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
   final HttpRequestContext? _correspondingRequest;
   bool _isDetached = false, _isClosed = false, _streamInitialized = false;
 
+  /// Wraps [rawResponse], a response of [app].
   HttpResponseContext(
     this.rawResponse,
     Angel? app, [

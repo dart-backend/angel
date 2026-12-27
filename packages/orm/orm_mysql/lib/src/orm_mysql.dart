@@ -44,6 +44,9 @@ class _Transaction {
   }
 }
 
+/// A [QueryExecutor] for a MySQL connection of `mysql_dart`.
+///
+/// It stores a [DateTime] as local time; [MariaDbExecutor] stores it as UTC.
 class MySqlExecutor extends QueryExecutor {
   /// The [Logger] written to.
   Logger logger;
@@ -65,6 +68,8 @@ class MySqlExecutor extends QueryExecutor {
     'MySqlExecutor connection',
   );
 
+  /// Creates an executor on [connection], which must be open, that logs to
+  /// [logger].
   MySqlExecutor(MySQLConnection connection, {Logger? logger})
     : this._(connection, logger ?? Logger('MySqlExecutor'), utc: false);
 
@@ -106,6 +111,7 @@ class MySqlExecutor extends QueryExecutor {
     await _connection.close();
   }
 
+  /// The connection the queries run on.
   MySQLConnection get rawConnection => _connection;
 
   @override

@@ -83,6 +83,8 @@ class OpenIdRequest {
   /// of a request that is not [isOpenId].
   final bool hasScope;
 
+  /// Creates a request. The server does this from the parameters of an
+  /// authorization request.
   OpenIdRequest({
     required this.isOpenId,
     this.nonce,
@@ -235,6 +237,7 @@ class IdTokenResponse extends AuthorizationTokenResponse {
   /// The signed ID token.
   final String idToken;
 
+  /// Creates a response that gives an access token, and [idToken].
   const IdTokenResponse(
     super.accessToken, {
     required this.idToken,
@@ -286,6 +289,8 @@ abstract class OpenIdServer<Client, User>
   /// How long an ID token is valid. Default: 10 minutes.
   final Duration idTokenLifetime;
 
+  /// Creates a provider named [issuer], which signs its tokens with the first of
+  /// [signingKeys].
   OpenIdServer({
     required this.issuer,
     required List<OpenIdSigningKey> signingKeys,

@@ -28,14 +28,17 @@ TypeReference convertTypeReference(DartType? t) {
   });
 }
 
+/// Whether [e] must be given.
 bool isRequiredParameter(FormalParameterElement e) {
   return e.isRequired;
 }
 
+/// Whether [e] can be left out.
 bool isOptionalParameter(FormalParameterElement e) {
   return e.isOptional;
 }
 
+/// Converts [e] to a [Parameter], with its type and default.
 Parameter convertParameter(FormalParameterElement e) {
   return Parameter((b) {
     b
@@ -51,11 +54,18 @@ Parameter convertParameter(FormalParameterElement e) {
 UnsupportedError _unsupported() =>
     UnsupportedError('Not support in R/O build file system.');
 
+/// The files of a package in a build, as a file system that can only be read.
+///
+/// What is not supported throws an [UnsupportedError].
 class BuildFileSystem extends FileSystem {
+  /// Reads the files.
   final AssetReader reader;
+
+  /// The name of the package.
   final String package;
   Context _path = Context();
 
+  /// Creates a file system of the files of [package].
   BuildFileSystem(this.reader, this.package);
 
   @override
@@ -137,14 +147,20 @@ class BuildFileSystem extends FileSystem {
       throw _unsupported();
 }
 
+/// A file of a [BuildFileSystem].
 class BuildSystemFile extends File {
   @override
   final BuildFileSystem fileSystem;
+
+  /// Reads the file.
   final AssetReader reader;
+
+  /// The name of the package.
   final String package;
   @override
   final String path;
 
+  /// Creates the file at [path].
   BuildSystemFile(this.fileSystem, this.reader, this.package, this.path);
 
   @override
@@ -328,14 +344,20 @@ class BuildSystemFile extends File {
   }) => throw _unsupported();
 }
 
+/// A directory of a [BuildFileSystem].
 class BuildSystemDirectory extends Directory {
   @override
   final BuildFileSystem fileSystem;
+
+  /// Reads the files.
   final AssetReader reader;
+
+  /// The name of the package.
   final String package;
   @override
   final String path;
 
+  /// Creates the directory at [path].
   BuildSystemDirectory(this.fileSystem, this.reader, this.package, this.path);
 
   @override

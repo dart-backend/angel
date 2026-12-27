@@ -1,6 +1,6 @@
 import 'dart:io';
 
-/// A constant instance of [AngelEnv].
+/// A constant instance of [AngelEnvironment].
 const AngelEnvironment angelEnv = AngelEnvironment();
 
 /// Queries the environment's `ANGEL_ENV` value.

@@ -10,6 +10,8 @@ import 'schema.dart';
 /// MariaDB commits each change of a table on its own, so a migration is
 /// recorded in the `migrations` table once it has run.
 class MariaDbMigrationRunner extends MySqlFamilyMigrationRunner<MariaDbSchema> {
+  /// Creates a runner of [migrations] on [connection], which must be open.
+  /// [close] closes it.
   MariaDbMigrationRunner(
     MySQLConnection connection, {
     Iterable<Migration> migrations = const [],

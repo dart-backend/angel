@@ -38,6 +38,8 @@ class MigrationGenerator extends GeneratorForAnnotation<Orm> {
   /// If `true` (default), then field names will automatically be (de)serialized as snake_case.
   final bool autoSnakeCaseNames;
 
+  /// Creates a generator that names columns in snake case, unless
+  /// [autoSnakeCaseNames] is `false`.
   MigrationGenerator({this.autoSnakeCaseNames = true});
 
   @override
@@ -79,6 +81,8 @@ class MigrationGenerator extends GeneratorForAnnotation<Orm> {
         .format(lib.accept(DartEmitter(useNullSafetySyntax: true)).toString());
   }
 
+  /// Generates the migration of the model of [ctx], which creates and drops its
+  /// table.
   Library generateMigrationLibrary(
     OrmBuildContext ctx,
     ClassElement element,

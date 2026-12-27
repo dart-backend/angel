@@ -13,6 +13,7 @@ import 'package:meta/meta.dart';
 
 import 'http2_response_context.dart';
 
+/// A request received over HTTP/2.
 class Http2RequestContext extends RequestContext<ServerTransportStream?> {
   final StreamController<List<int>> _body = StreamController();
   @override
@@ -32,6 +33,7 @@ class Http2RequestContext extends RequestContext<ServerTransportStream?> {
   @override
   Stream<List<int>> get body => _body.stream;
 
+  /// Reads a request from [stream], whose session is one of [sessions].
   static Future<Http2RequestContext> from(
     ServerTransportStream stream,
     Socket socket,

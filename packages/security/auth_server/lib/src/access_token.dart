@@ -29,6 +29,7 @@ class AccessToken<Client, User> {
   /// introspection gives it as the `x5t#S256` of its `cnf`.
   final String? certificateThumbprint;
 
+  /// Describes an access token.
   const AccessToken({
     this.client,
     this.user,

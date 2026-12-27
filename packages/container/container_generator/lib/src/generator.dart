@@ -367,7 +367,7 @@ class StaticReflectionGenerator extends Generator {
     }
   }
 
-  /// The [HandlerAnnotation]s, and of a controller the `@Middleware`s, which
+  /// The `HandlerAnnotation`s, and of a controller the `@Middleware`s, which
   /// the framework does not inherit elsewhere, of the superclasses of [clazz], and of the
   /// mixins that it and they apply (see [_ancestors]), farthest first, as
   /// expressions of its library, which the framework applies to its

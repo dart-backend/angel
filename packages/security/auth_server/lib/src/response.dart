@@ -12,6 +12,7 @@ class AuthorizationTokenResponse {
   /// Optional, if identical to the scope requested by the client; otherwise, required.
   final Iterable<String>? scope;
 
+  /// Creates a response that gives [accessToken].
   const AuthorizationTokenResponse(
     this.accessToken, {
     this.refreshToken,
@@ -19,6 +20,7 @@ class AuthorizationTokenResponse {
     this.scope,
   });
 
+  /// This response as JSON, as RFC 6749 §5.1 defines it.
   Map<String, dynamic> toJson() {
     var map = <String, dynamic>{'access_token': accessToken};
     if (refreshToken?.isNotEmpty == true) map['refresh_token'] = refreshToken;
@@ -55,6 +57,7 @@ class DeviceCodeResponse {
   /// The lifetime, in *seconds* of the [deviceCode] and [userCode].
   final int expiresIn;
 
+  /// Creates a response that gives a device its codes.
   const DeviceCodeResponse(
     this.deviceCode,
     this.userCode,
@@ -64,6 +67,7 @@ class DeviceCodeResponse {
     this.interval,
   });
 
+  /// This response as JSON, as RFC 8628 §3.2 defines it.
   Map<String, dynamic> toJson() {
     var out = <String, dynamic>{
       'device_code': deviceCode,

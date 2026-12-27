@@ -19,7 +19,7 @@ typedef LocalAuthVerifier<User> = FutureOr<User?> Function(
 /// request, or, if [allowBasic] or [forceBasic], of an
 /// `Authorization: Basic` header.
 ///
-/// Of no user, it returns `null`, so that [AngelAuth.authenticate] tries
+/// Of no user, it returns `null`, so that `AngelAuth.authenticate` tries
 /// its next strategy, or, of the last, answers a 401, or redirects to its
 /// `failureRedirect`. A form that cannot be read, as malformed JSON, is a 400,
 /// and one that is too large a 413. Of Basic credentials that are not valid, or if
@@ -35,14 +35,30 @@ class LocalAuthStrategy<User> extends AuthStrategy<User> {
   /// with a 401, as those of a form are.
   final RegExp _rgxUsrPass = RegExp(r'^([^:]*):(.*)$', dotAll: true);
 
+  /// Finds the user of a username and password, or returns `null` if they are
+  /// wrong.
   LocalAuthVerifier<User> verifier;
+
+  /// The form field of the username.
   String usernameField;
+
+  /// The form field of the password.
   String passwordField;
+
+  /// The error message for a missing username or password, which is a `400`.
   String invalidMessage;
+
+  /// Whether an `Authorization: Basic` header is accepted as well as a form.
   final bool allowBasic;
+
+  /// Whether an `Authorization: Basic` header is accepted, and a failed login is
+  /// answered with a request for one, for which browsers show a login dialog.
   final bool forceBasic;
+
+  /// The realm of a request for `Basic` credentials, which browsers may show.
   String realm;
 
+  /// Creates a strategy that checks logins with [verifier].
   LocalAuthStrategy(
     this.verifier, {
     this.usernameField = 'username',

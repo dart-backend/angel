@@ -8,8 +8,10 @@ part of 'server.dart';
 /// found if the reflector describes the base class too. Without one, register
 /// the handler with [WebSocketController.exposeWs] instead.
 class ExposeWs {
+  /// The name of the action that calls the method.
   final String eventName;
 
+  /// Exposes a method as the action [eventName].
   const ExposeWs(this.eventName);
 }
 
@@ -47,6 +49,7 @@ class WebSocketController extends Controller {
   /// The handlers of the annotations of the class.
   List<RequestHandler> _guards = const [];
 
+  /// Creates a controller of the sockets of [ws].
   WebSocketController(this.ws) : super();
 
   /// Sends an event to all clients.

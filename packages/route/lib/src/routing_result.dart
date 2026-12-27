@@ -83,6 +83,7 @@ class RoutingResult<T> {
     return params;
   }
 
+  /// Creates the result of matching a path to a route.
   RoutingResult({
     required this.parseResult,
     Map<String, dynamic> params = const {},

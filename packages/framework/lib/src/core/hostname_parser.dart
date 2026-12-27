@@ -5,6 +5,7 @@ class HostnameSyntaxParser {
   final SpanScanner _scanner;
   final _safe = RegExp(r'[0-9a-zA-Z-_:]+');
 
+  /// Creates a parser of [hostname], a pattern such as `*.example.com`.
   HostnameSyntaxParser(String hostname)
     : _scanner = SpanScanner(hostname, sourceUrl: hostname);
 

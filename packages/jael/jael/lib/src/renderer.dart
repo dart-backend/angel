@@ -39,7 +39,9 @@ Document? parseDocument(
   return doc;
 }
 
+/// Renders a [Document] as HTML.
 class Renderer {
+  /// Creates a renderer, which has no state of its own.
   const Renderer();
 
   /// Render an error page.
@@ -118,6 +120,9 @@ class Renderer {
     );
   }
 
+  /// Renders [element], or runs it if it is a directive or a custom element.
+  ///
+  /// With [html5], a tag that closes itself ends in `>`, and otherwise in `/>`.
   void renderElement(
     Element element,
     CodeBuffer buffer,
@@ -216,6 +221,10 @@ class Renderer {
     }
   }
 
+  /// Renders [element] once for each item of its `for-each`.
+  ///
+  /// The item is called `item`, or as `as` says, and its index `i`, or as
+  /// `index-as` says.
   void renderForeach(
     Element element,
     CodeBuffer buffer,
@@ -267,6 +276,7 @@ class Renderer {
     }
   }
 
+  /// Renders [element] if the value of its `if` is `true`.
   void renderIf(
     Element element,
     CodeBuffer buffer,
@@ -313,6 +323,7 @@ class Renderer {
     renderElement(strippedElement, buffer, scope, html5);
   }
 
+  /// Renders the contents of a `<declare>`, with its attributes as constants.
   void renderDeclare(
     Element element,
     CodeBuffer buffer,
@@ -341,6 +352,8 @@ class Renderer {
     }
   }
 
+  /// Renders the contents of the first `<case>` of a `<switch>` that has its
+  /// value, or else of its `<default>`.
   void renderSwitch(
     Element element,
     CodeBuffer buffer,
@@ -398,6 +411,8 @@ class Renderer {
     }
   }
 
+  /// Renders [child], which is number [index] of the [total] children of
+  /// [parent].
   void renderElementChild(
     Element parent,
     ElementChild child,
@@ -431,6 +446,7 @@ class Renderer {
     }
   }
 
+  /// The name in the scope of the custom element [name].
   static String customElementName(String name) => 'elements@$name';
 
   /// The line of each buffer that the renderer ended last, by which
@@ -454,6 +470,10 @@ class Renderer {
     }
   }
 
+  /// Declares the custom element of an `<element>`.
+  ///
+  /// Throws a [JaelError] if it closes itself, has no name, or its name is
+  /// taken.
   void registerCustomElement(
     Element element,
     CodeBuffer buffer,
@@ -490,6 +510,10 @@ class Renderer {
     }
   }
 
+  /// Renders a custom element, in a `<div>` or the element that `as` names, or
+  /// in none if `as` is `false`.
+  ///
+  /// Attributes that start with `@` are given to it as constants.
   void renderCustomElement(
     Element element,
     CodeBuffer buffer,

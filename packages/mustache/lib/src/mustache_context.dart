@@ -10,13 +10,18 @@ bool _isNotFound(FileSystemException e) {
   return code == ErrorCodes.ENOENT || code == ErrorCodes.ENOTDIR;
 }
 
+/// Finds the files of views and partials.
 class MustacheContext {
+  /// The directory of the views.
   final Directory viewDirectory;
 
+  /// The directory of the partials.
   final Directory partialDirectory;
 
+  /// The extension of the files, with its dot.
   final String extension;
 
+  /// Creates a context of the files with [extension] in these directories.
   MustacheContext(this.viewDirectory, this.partialDirectory, this.extension);
 
   /// The file of the view [viewName], or `null` if there is none inside

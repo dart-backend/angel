@@ -46,6 +46,8 @@ class AngelHttp2
           Http2RequestContext,
           Http2ResponseContext
         > {
+  /// The HTTP/2 settings sent to each client, or `null` for the defaults of
+  /// `package:http2`.
   final ServerSettings? settings;
   AngelHttp? _http;
   final StreamController<HttpRequest> _onHttp1 = StreamController();
@@ -73,6 +75,7 @@ class AngelHttp2
 
   static const Duration _maxPruneInterval = Duration(minutes: 1);
 
+  /// The socket the server listens on, or `null` before it has started.
   SecureServerSocket? get socket => _artificial;
 
   AngelHttp2._(
@@ -128,6 +131,7 @@ class AngelHttp2
     );
   }
 
+  /// An HTTP/2 server on the socket that the given function binds, with [ctx].
   factory AngelHttp2.custom(
     Angel app,
     SecurityContext ctx,
@@ -167,11 +171,11 @@ class AngelHttp2
   final DefaultResponseHeaders _http2Defaults = DefaultResponseHeaders();
 
   /// The changes to the default headers, which the server of the HTTP/1
-  /// requests that [allowHttp1] serves gets as it starts.
+  /// requests that `allowHttp1` serves gets as it starts.
   final List<void Function(HttpHeaders)> _http1Defaults = [];
 
   /// Adds default headers to the responses, HTTP/2 ones and those of the
-  /// HTTP/1 requests that [allowHttp1] serves, by the rules of
+  /// HTTP/1 requests that `allowHttp1` serves, by the rules of
   /// [AngelHttp.addResponseHeader]: a header that a handler sets replaces one
   /// of the same name. Unlike that one, it may be called before
   /// [startServer] too.
@@ -251,7 +255,7 @@ class AngelHttp2
 
   Future<void>? _drainingHttp2;
 
-  /// Drains HTTP/1 requests too, which [allowHttp1] serves. Calling it again
+  /// Drains HTTP/1 requests too, which `allowHttp1` serves. Calling it again
   /// returns the same future.
   @override
   Future<void> drain() =>

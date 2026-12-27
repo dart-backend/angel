@@ -110,7 +110,7 @@ class HotReloader {
   /// page reloads in a client.
   Stream<WatchEvent> get onChange => _onChange.stream;
 
-  /// The maximum amount of time to queue incoming requests for if there is no [server] available.
+  /// The maximum amount of time to queue incoming requests for if there is no `server` available.
   ///
   /// If the timeout expires, then the request will be immediately terminated with a `502 Bad Gateway` error.
   /// Default: `5s`
@@ -235,6 +235,8 @@ class HotReloader {
     await _onChange.close();
   }
 
+  /// Answers [request] with an HTML page that describes the error [e], of the
+  /// HTTP status [status], titled [title_].
   void sendError(HttpRequest request, int status, String title_, e) {
     var doc = html(
       lang: 'en',

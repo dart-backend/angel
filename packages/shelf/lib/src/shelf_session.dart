@@ -17,6 +17,7 @@ class ShelfSessions {
   final Map<String, ShelfSession> _sessions = {};
   DateTime _lastPrune = DateTime.now();
 
+  /// Creates a store of sessions that end once unused for [timeout].
   ShelfSessions(this.timeout);
 
   /// The session of [id], or `null` if there is none, or it has expired.

@@ -4,12 +4,19 @@ import 'package:belatuk_symbol_table/belatuk_symbol_table.dart';
 
 import '../ast/ast.dart';
 
+/// A string in quotes.
 class StringLiteral extends Literal {
+  /// The string in the source, with its quotes.
   final Token string;
+
+  /// The text, with its escapes replaced.
   final String value;
 
+  /// Creates a string of the text [value].
   StringLiteral(this.string, this.value);
 
+  /// The text of [string], without its quotes, and with escapes such as `\n` and
+  /// `\u0041` replaced.
   static String parseValue(Token string) {
     var buf = StringBuffer();
 

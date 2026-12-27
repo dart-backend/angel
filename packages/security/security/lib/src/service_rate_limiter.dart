@@ -5,7 +5,7 @@ import 'package:angel3_framework/angel3_framework.dart';
 import 'rate_limiter.dart';
 import 'rate_limiting_window.dart';
 
-/// A RateLimiter] implementation that uses a [Service]
+/// A [RateLimiter] implementation that uses a [Service]
 /// to store rate limiting information.
 class ServiceRateLimiter<Id> extends RateLimiter<Id> {
   /// The underlying [Service] used to store data.
@@ -14,6 +14,8 @@ class ServiceRateLimiter<Id> extends RateLimiter<Id> {
   /// A callback used to compute the current user ID.
   final FutureOr<Id> Function(RequestContext, ResponseContext) getId;
 
+  /// Creates a rate limiter that knows a user by [getId], and keeps its windows
+  /// in [service].
   ServiceRateLimiter(
     super.maxPointsPerWindow,
     super.windowDuration,

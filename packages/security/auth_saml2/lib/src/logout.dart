@@ -14,8 +14,13 @@ import 'xml_util.dart';
 
 /// Status codes of a `<LogoutResponse>`.
 abstract final class LogoutStatus {
+  /// The user was logged out.
   static const success = statusSuccess;
+
+  /// The application that was asked failed.
   static const responder = 'urn:oasis:names:tc:SAML:2.0:status:Responder';
+
+  /// The request was wrong.
   static const requester = 'urn:oasis:names:tc:SAML:2.0:status:Requester';
 }
 
@@ -25,14 +30,22 @@ abstract final class LogoutStatus {
 /// Keep it with the user's session, as [toJson], to log them out of the IdP
 /// with `Saml2Strategy.logoutUrl`.
 class Saml2Subject {
+  /// The user's `NameID`.
   final String nameId;
+
+  /// The format of [nameId], if the IdP gave it.
   final String? nameIdFormat;
+
+  /// The `NameQualifier` of [nameId], if the IdP gave it.
   final String? nameQualifier;
+
+  /// The `SPNameQualifier` of [nameId], if the IdP gave it.
   final String? spNameQualifier;
 
   /// The IdP's session, from the assertion's `<AuthnStatement>`.
   final String? sessionIndex;
 
+  /// Creates a subject. `Saml2Assertion.subject` gives that of a login.
   const Saml2Subject({
     required this.nameId,
     this.nameIdFormat,
@@ -41,6 +54,7 @@ class Saml2Subject {
     this.sessionIndex,
   });
 
+  /// Reads a subject of [toJson].
   factory Saml2Subject.fromJson(Map<String, dynamic> json) => Saml2Subject(
     nameId: json['nameId'] as String,
     nameIdFormat: json['nameIdFormat'] as String?,
@@ -49,6 +63,7 @@ class Saml2Subject {
     sessionIndex: json['sessionIndex'] as String?,
   );
 
+  /// This subject as JSON, to keep in the user's session.
   Map<String, String> toJson() => {
     'nameId': nameId,
     'nameIdFormat': ?nameIdFormat,
@@ -78,11 +93,19 @@ String _instant(DateTime t) =>
 /// A `<LogoutRequest>` of this application, asking the IdP to end the
 /// session of [subject], and the user's sessions at its other SPs.
 class LogoutRequest {
+  /// The request's `ID`, which the response's `InResponseTo` names.
   final String id;
+
+  /// When the request was made, in UTC.
   final DateTime issueInstant;
+
+  /// The options of the strategy that makes the request.
   final Saml2Options options;
+
+  /// The user to log out.
   final Saml2Subject subject;
 
+  /// Creates a request, by default with a new random [id], made now.
   LogoutRequest(
     this.options,
     this.subject, {
@@ -95,6 +118,7 @@ class LogoutRequest {
       options.idp.sloUrl ??
       (throw StateError('The IdP has no single logout URL.'));
 
+  /// The request as XML.
   String toXml() {
     final builder = XmlBuilder();
     builder.element(
@@ -135,14 +159,23 @@ class LogoutRequest {
 /// The `<LogoutResponse>` of this application to the IdP's
 /// `<LogoutRequest>` [inResponseTo].
 class LogoutResponse {
+  /// The response's `ID`.
   final String id;
+
+  /// When the response was made, in UTC.
   final DateTime issueInstant;
+
+  /// The options of the strategy that makes the response.
   final Saml2Options options;
+
+  /// The `ID` of the request that this answers.
   final String inResponseTo;
 
   /// A [LogoutStatus].
   final String status;
 
+  /// Creates a response, by default a successful one with a new random [id],
+  /// made now.
   LogoutResponse(
     this.options, {
     required this.inResponseTo,
@@ -157,6 +190,7 @@ class LogoutResponse {
       options.idp.sloUrl ??
       (throw StateError('The IdP has no single logout URL.'));
 
+  /// The response as XML.
   String toXml() {
     final builder = XmlBuilder();
     builder.element(
@@ -211,6 +245,7 @@ class Saml2LogoutRequest {
   /// The IdP's `RelayState`, given back with the response.
   final String? relayState;
 
+  /// Creates a request. [LogoutValidator] does this from one it has checked.
   Saml2LogoutRequest({
     required this.id,
     required this.subject,
@@ -234,10 +269,12 @@ class LogoutMessage {
   /// The `RelayState` of a `POST`.
   final String? postedRelayState;
 
+  /// A message in the query of a `GET` request.
   const LogoutMessage.redirect(String this.query)
     : posted = null,
       postedRelayState = null;
 
+  /// A message in a form that was posted.
   const LogoutMessage.post(String this.posted, {String? relayState})
     : query = null,
       postedRelayState = relayState;
@@ -254,11 +291,15 @@ class LogoutMessage {
 /// [Saml2Options.requestLifetime], and is accepted once; a response must
 /// answer a request of the browser that brings it.
 class LogoutValidator {
+  /// What the messages are checked against.
   final Saml2Options options;
+
+  /// Remembers the requests that were accepted.
   final Saml2Store store;
   final DateTime Function() _now;
   final SignatureChecker _signatures;
 
+  /// Creates a validator. [clock] gives the time, for tests.
   LogoutValidator(this.options, this.store, {DateTime Function()? clock})
     : _now = clock ?? DateTime.now,
       _signatures = SignatureChecker(

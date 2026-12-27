@@ -12,7 +12,7 @@ class SqliteSchema extends Schema {
   final StringBuffer _buf = StringBuffer();
 
   /// Runs the SQL of the schema on [database], and throws if it fails. It is
-  /// not run in a transaction of its own: [SqliteMigrationRunner] runs it in
+  /// not run in a transaction of its own: `SqliteMigrationRunner` runs it in
   /// one with the record of its migration.
   void run(CommonDatabase database) {
     var sql = compile();
@@ -25,6 +25,7 @@ class SqliteSchema extends Schema {
     }
   }
 
+  /// The SQL of the changes made so far.
   String compile() => _buf.toString();
 
   /// Drops the table [tableName]. SQLite has no `CASCADE`, so [cascade] is

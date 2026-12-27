@@ -1,8 +1,12 @@
 part of 'serialize_generator.dart';
 
+/// Generates a TypeScript definition (`.d.ts`) of each model that asks for one
+/// with [Serializers.typescript].
 class TypeScriptDefinitionBuilder implements Builder {
+  /// Whether the serialized names of the fields are in snake case.
   final bool autoSnakeCaseNames;
 
+  /// Creates the builder.
   const TypeScriptDefinitionBuilder({this.autoSnakeCaseNames = true});
 
   @override
@@ -12,6 +16,8 @@ class TypeScriptDefinitionBuilder implements Builder {
     };
   }
 
+  /// The TypeScript type of the field [fieldName], of the Dart type [type]. The
+  /// files it refers to are added to [refs].
   Future<String> compileToTypeScriptType(
     BuildContext? ctx,
     String fieldName,

@@ -231,6 +231,7 @@ class MappedSource<Id, Data> {
   /// found [Hooks] on it.
   Service<Id, Data> service;
 
+  /// Marks a service mapped from [service].
   MappedSource(this.service);
 
   /// Adds the [Hooks] of the service mapped, which see its own data, not that

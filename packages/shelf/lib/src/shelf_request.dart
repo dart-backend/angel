@@ -10,7 +10,9 @@ import 'package:shelf/shelf.dart' as shelf;
 import 'parsed_body.dart';
 import 'shelf_session.dart';
 
+/// A request that shelf passed to the app.
 class ShelfRequestContext extends RequestContext {
+  /// The app that answers the request.
   final Angel angelApp;
 
   @override
@@ -35,6 +37,8 @@ class ShelfRequestContext extends RequestContext {
   @override
   final MockHttpHeaders headers = MockHttpHeaders();
 
+  /// Wraps [request], a request of [angelApp] for [path]. See [framingError] if
+  /// its framing headers are not valid.
   ShelfRequestContext(
     Angel angelApp,
     Container container,
@@ -131,7 +135,7 @@ class ShelfRequestContext extends RequestContext {
   String get originalMethod => rawRequest.method;
 
   /// The address of the client, as `shelf_io` gives it, or as the request has
-  /// it that [embedShelf] made this one of.
+  /// it that `embedShelf` made this one of.
   ///
   /// Other shelf adapters may not tell: it is `127.0.0.1` then, of every client,
   /// so a check of it, as `enforceIp` of `angel3_auth`, lets all pass. That is
@@ -164,7 +168,7 @@ class ShelfRequestContext extends RequestContext {
   /// The client gets its id in a `DARTSESSID` cookie: read this before the
   /// response is streamed, or the session is lost.
   ///
-  /// In an app that [embedShelf] serves, it is that of the outer request. It is
+  /// In an app that `embedShelf` serves, it is that of the outer request. It is
   /// `null` if this was not made by an `AngelShelf`.
   @override
   HttpSession? get session {

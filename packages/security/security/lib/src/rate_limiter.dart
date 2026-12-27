@@ -32,6 +32,7 @@ abstract class RateLimiter<User> {
   /// [rejectRequest].
   final String errorMessage;
 
+  /// Allows each user [maxPointsPerWindow] points in each [windowDuration].
   RateLimiter(
     this.maxPointsPerWindow,
     this.windowDuration, {

@@ -45,13 +45,16 @@ class MockBodySink {
        _copy = copy,
        _buf = BytesBuilder(copy: copy);
 
+  /// How many bytes were written.
   int get bytesWritten => _bytesWritten;
 
   /// The encoding [write] kept from the first write, if there was one.
   Encoding? get writeEncoding => _writeEncoding;
 
+  /// What was written.
   Stream<Uint8List> get stream => _controller.stream;
 
+  /// Completes when the sink is closed.
   Future get done => _done.future;
 
   // Like dart:io's IOSink: closed and bound sinks reject writes.
@@ -63,6 +66,7 @@ class MockBodySink {
     }
   }
 
+  /// Writes the bytes [data], and locks the headers unless it is empty.
   void add(List<int> data) {
     _checkWritable();
     _add(data);
@@ -84,6 +88,7 @@ class MockBodySink {
     }
   }
 
+  /// Adds [error] to the [stream], after the bytes written before it.
   void addError(Object error, [StackTrace? stackTrace]) {
     _checkWritable();
     // Bytes added earlier go first, as in dart:io.
@@ -132,6 +137,7 @@ class MockBodySink {
     return done;
   }
 
+  /// Sends the buffered bytes to the [stream].
   Future flush() {
     if (_isBound) throw StateError('$_name is bound to a stream.');
     if (!_done.isCompleted && _buf.isNotEmpty) {
@@ -153,11 +159,14 @@ class MockBodySink {
     _writeEncoding ??= encoding;
   }
 
+  /// Writes each of [objects] as text, with [separator] between them.
   void writeAll(Iterable objects, [String separator = '']) {
     write(objects.join(separator));
   }
 
+  /// Writes the character of [charCode].
   void writeCharCode(int charCode) => write(String.fromCharCode(charCode));
 
+  /// Writes [obj] as text, and a line break.
   void writeln([Object? obj = '']) => write('$obj\n');
 }

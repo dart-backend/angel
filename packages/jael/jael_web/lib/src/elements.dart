@@ -25,6 +25,11 @@ Map<String, dynamic> _apply(
   return map.cast<String, dynamic>();
 }
 
+/// Creates an `<a>` element.
+///
+/// As in the other functions here, [p] holds more attributes, by name, and
+/// replaces those given by a parameter, and [c] holds the children. `props` and
+/// `children` are their old names.
 DomNode a({
   String? href,
   String? rel,
@@ -52,6 +57,7 @@ DomNode a({
   [...c, ...children],
 );
 
+/// Creates an `<abbr>` element.
 DomNode abbr({
   String? title,
   String? id,
@@ -70,6 +76,7 @@ DomNode abbr({
   [...c, ...children],
 );
 
+/// Creates an `<address>` element.
 DomNode address({
   String? id,
   className,
@@ -84,6 +91,7 @@ DomNode address({
   [...c, ...children],
 );
 
+/// Creates an `<area>` element.
 DomNode area({
   String? alt,
   Iterable<num>? coordinates,
@@ -124,6 +132,7 @@ DomNode area({
   ),
 );
 
+/// Creates an `<article>` element.
 DomNode article({
   dynamic className,
   dynamic style,
@@ -136,6 +145,7 @@ DomNode article({
   ...children,
 ]);
 
+/// Creates an `<aside>` element.
 DomNode aside({
   String? id,
   className,
@@ -150,6 +160,7 @@ DomNode aside({
   [...c, ...children],
 );
 
+/// Creates an `<audio>` element.
 DomNode audio({
   bool? autoplay,
   bool? controls,
@@ -183,6 +194,7 @@ DomNode audio({
   [...c, ...children],
 );
 
+/// Creates a `<b>` element.
 DomNode b({
   String? id,
   className,
@@ -197,6 +209,7 @@ DomNode b({
   [...c, ...children],
 );
 
+/// Creates a `<base>` element.
 DomNode base({
   String? href,
   String? target,
@@ -219,6 +232,7 @@ DomNode base({
   ),
 );
 
+/// Creates a `<bdi>` element.
 DomNode bdi({
   String? id,
   className,
@@ -233,6 +247,7 @@ DomNode bdi({
   [...c, ...children],
 );
 
+/// Creates a `<bdo>` element.
 DomNode bdo({
   String? dir,
   String? id,
@@ -251,6 +266,7 @@ DomNode bdo({
   [...c, ...children],
 );
 
+/// Creates a `<blockquote>` element.
 DomNode blockquote({
   String? cite,
   String? id,
@@ -269,6 +285,7 @@ DomNode blockquote({
   [...c, ...children],
 );
 
+/// Creates a `<body>` element.
 DomNode body({
   String? id,
   className,
@@ -283,8 +300,10 @@ DomNode body({
   [...c, ...children],
 );
 
+/// Creates a `<br>` element.
 DomNode br() => h('br');
 
+/// Creates a `<button>` element.
 DomNode button({
   bool? autofocus,
   bool? disabled,
@@ -328,6 +347,7 @@ DomNode button({
   [...c, ...children],
 );
 
+/// Creates a `<canvas>` element.
 DomNode canvas({
   num? height,
   num? width,
@@ -353,6 +373,7 @@ DomNode canvas({
   [...c, ...children],
 );
 
+/// Creates a `<cite>` element.
 DomNode cite({
   String? id,
   className,
@@ -367,6 +388,7 @@ DomNode cite({
   [...c, ...children],
 );
 
+/// Creates a `<caption>` element.
 DomNode caption({
   String? id,
   className,
@@ -381,6 +403,7 @@ DomNode caption({
   [...c, ...children],
 );
 
+/// Creates a `<code>` element.
 DomNode code({
   String? id,
   className,
@@ -395,6 +418,7 @@ DomNode code({
   [...c, ...children],
 );
 
+/// Creates a `<col>` element.
 DomNode col({
   num? span,
   String? id,
@@ -413,6 +437,7 @@ DomNode col({
   [...c, ...children],
 );
 
+/// Creates a `<colgroup>` element.
 DomNode colgroup({
   num? span,
   String? id,
@@ -431,6 +456,7 @@ DomNode colgroup({
   [...c, ...children],
 );
 
+/// Creates a `<datalist>` element.
 DomNode datalist({
   String? id,
   className,
@@ -445,6 +471,7 @@ DomNode datalist({
   [...c, ...children],
 );
 
+/// Creates a `<dd>` element.
 DomNode dd({
   String? id,
   className,
@@ -459,6 +486,7 @@ DomNode dd({
   [...c, ...children],
 );
 
+/// Creates a `<del>` element.
 DomNode del({
   String? cite,
   String? datetime,
@@ -484,6 +512,7 @@ DomNode del({
   [...c, ...children],
 );
 
+/// Creates a `<details>` element.
 DomNode details({
   bool? open,
   String? id,
@@ -502,6 +531,7 @@ DomNode details({
   [...c, ...children],
 );
 
+/// Creates a `<dfn>` element.
 DomNode dfn({
   String? title,
   String? id,
@@ -520,6 +550,7 @@ DomNode dfn({
   [...c, ...children],
 );
 
+/// Creates a `<dialog>` element.
 DomNode dialog({
   bool? open,
   String? id,
@@ -538,6 +569,7 @@ DomNode dialog({
   [...c, ...children],
 );
 
+/// Creates a `<div>` element.
 DomNode div({
   String? id,
   className,
@@ -552,6 +584,7 @@ DomNode div({
   [...c, ...children],
 );
 
+/// Creates a `<dl>` element.
 DomNode dl({
   String? id,
   className,
@@ -566,6 +599,7 @@ DomNode dl({
   [...c, ...children],
 );
 
+/// Creates a `<dt>` element.
 DomNode dt({
   String? id,
   className,
@@ -580,6 +614,7 @@ DomNode dt({
   [...c, ...children],
 );
 
+/// Creates an `<em>` element.
 DomNode em({
   String? id,
   className,
@@ -594,6 +629,7 @@ DomNode em({
   [...c, ...children],
 );
 
+/// Creates an `<embed>` element.
 DomNode embed({
   num? height,
   String? src,
@@ -620,6 +656,7 @@ DomNode embed({
   ),
 );
 
+/// Creates a `<fieldset>` element.
 DomNode fieldset({
   bool? disabled,
   String? form,
@@ -647,6 +684,7 @@ DomNode fieldset({
   [...c, ...children],
 );
 
+/// Creates a `<figcaption>` element.
 DomNode figcaption({
   String? id,
   className,
@@ -661,6 +699,7 @@ DomNode figcaption({
   [...c, ...children],
 );
 
+/// Creates a `<figure>` element.
 DomNode figure({
   String? id,
   className,
@@ -675,6 +714,7 @@ DomNode figure({
   [...c, ...children],
 );
 
+/// Creates a `<footer>` element.
 DomNode footer({
   String? id,
   className,
@@ -689,6 +729,7 @@ DomNode footer({
   [...c, ...children],
 );
 
+/// Creates a `<form>` element.
 DomNode form({
   String? accept,
   String? acceptCharset,
@@ -730,6 +771,7 @@ DomNode form({
   [...c, ...children],
 );
 
+/// Creates an `<h1>` element.
 DomNode h1({
   String? id,
   className,
@@ -744,6 +786,7 @@ DomNode h1({
   [...c, ...children],
 );
 
+/// Creates an `<h2>` element.
 DomNode h2({
   String? id,
   className,
@@ -757,6 +800,8 @@ DomNode h2({
   _apply([p, props], {'id': id, 'class': className, 'style': style}),
   [...c, ...children],
 );
+
+/// Creates an `<h3>` element.
 DomNode h3({
   String? id,
   className,
@@ -771,6 +816,7 @@ DomNode h3({
   [...c, ...children],
 );
 
+/// Creates an `<h4>` element.
 DomNode h4({
   String? id,
   className,
@@ -785,6 +831,7 @@ DomNode h4({
   [...c, ...children],
 );
 
+/// Creates an `<h5>` element.
 DomNode h5({
   String? id,
   className,
@@ -799,6 +846,7 @@ DomNode h5({
   [...c, ...children],
 );
 
+/// Creates an `<h6>` element.
 DomNode h6({
   String? id,
   className,
@@ -813,6 +861,7 @@ DomNode h6({
   [...c, ...children],
 );
 
+/// Creates a `<head>` element.
 DomNode head({
   String? id,
   className,
@@ -827,6 +876,7 @@ DomNode head({
   [...c, ...children],
 );
 
+/// Creates a `<header>` element.
 DomNode header({
   String? id,
   className,
@@ -841,8 +891,10 @@ DomNode header({
   [...c, ...children],
 );
 
+/// Creates an `<hr>` element.
 DomNode hr() => h('hr');
 
+/// Creates an `<html>` element.
 DomNode html({
   String? manifest,
   String? xmlns,
@@ -870,6 +922,7 @@ DomNode html({
   [...c, ...children],
 );
 
+/// Creates an `<i>` element.
 DomNode i({
   String? id,
   className,
@@ -884,6 +937,7 @@ DomNode i({
   [...c, ...children],
 );
 
+/// Creates an `<iframe>` element.
 DomNode iframe({
   num? height,
   String? name,
@@ -914,6 +968,7 @@ DomNode iframe({
   ),
 );
 
+/// Creates an `<img>` element.
 DomNode img({
   String? alt,
   String? crossorigin,
@@ -952,6 +1007,7 @@ DomNode img({
   ),
 );
 
+/// Creates an `<input>` element.
 DomNode input({
   String? accept,
   String? alt,
@@ -1032,6 +1088,7 @@ DomNode input({
   ),
 );
 
+/// Creates an `<ins>` element.
 DomNode ins({
   String? cite,
   String? datetime,
@@ -1057,6 +1114,7 @@ DomNode ins({
   [...c, ...children],
 );
 
+/// Creates a `<kbd>` element.
 DomNode kbd({
   String? id,
   className,
@@ -1071,6 +1129,7 @@ DomNode kbd({
   [...c, ...children],
 );
 
+/// Creates a `<keygen>` element.
 DomNode keygen({
   bool? autofocus,
   String? challenge,
@@ -1104,6 +1163,7 @@ DomNode keygen({
   [...c, ...children],
 );
 
+/// Creates a `<label>` element.
 DomNode label({
   String? for_,
   String? form,
@@ -1123,6 +1183,7 @@ DomNode label({
   [...c, ...children],
 );
 
+/// Creates a `<legend>` element.
 DomNode legend({
   String? id,
   className,
@@ -1137,6 +1198,7 @@ DomNode legend({
   [...c, ...children],
 );
 
+/// Creates an `<li>` element.
 DomNode li({
   num? value,
   String? id,
@@ -1155,6 +1217,7 @@ DomNode li({
   [...c, ...children],
 );
 
+/// Creates a `<link>` element.
 DomNode link({
   String? crossorigin,
   String? href,
@@ -1203,6 +1266,7 @@ DomNode main({
   [...c, ...children],
 );
 
+/// Creates a `<map>` element.
 DomNode map({
   String? name,
   String? id,
@@ -1221,6 +1285,7 @@ DomNode map({
   [...c, ...children],
 );
 
+/// Creates a `<mark>` element.
 DomNode mark({
   String? id,
   className,
@@ -1235,6 +1300,7 @@ DomNode mark({
   [...c, ...children],
 );
 
+/// Creates a `<menu>` element.
 DomNode menu({
   String? label,
   String? type,
@@ -1260,6 +1326,7 @@ DomNode menu({
   [...c, ...children],
 );
 
+/// Creates a `<menuitem>` element.
 DomNode menuitem({
   bool? checked,
   command,
@@ -1297,6 +1364,7 @@ DomNode menuitem({
   [...c, ...children],
 );
 
+/// Creates a `<meta>` element.
 DomNode meta({
   String? charset,
   String? content,
@@ -1323,6 +1391,7 @@ DomNode meta({
   ),
 );
 
+/// Creates a `<nav>` element.
 DomNode nav({
   String? id,
   className,
@@ -1337,6 +1406,7 @@ DomNode nav({
   [...c, ...children],
 );
 
+/// Creates a `<noscript>` element.
 DomNode noscript({
   String? id,
   className,
@@ -1351,6 +1421,7 @@ DomNode noscript({
   [...c, ...children],
 );
 
+/// Creates an `<object>` element.
 DomNode object({
   String? data,
   String? form,
@@ -1386,6 +1457,7 @@ DomNode object({
   [...c, ...children],
 );
 
+/// Creates an `<ol>` element.
 DomNode ol({
   bool? reversed,
   num? start,
@@ -1413,6 +1485,7 @@ DomNode ol({
   [...c, ...children],
 );
 
+/// Creates an `<optgroup>` element.
 DomNode optgroup({
   bool? disabled,
   String? label,
@@ -1438,6 +1511,7 @@ DomNode optgroup({
   [...c, ...children],
 );
 
+/// Creates an `<option>` element.
 DomNode option({
   bool? disabled,
   String? label,
@@ -1467,6 +1541,7 @@ DomNode option({
   [...c, ...children],
 );
 
+/// Creates an `<output>` element.
 DomNode output({
   String? for_,
   String? form,
@@ -1494,6 +1569,7 @@ DomNode output({
   [...c, ...children],
 );
 
+/// Creates a `<p>` element.
 DomNode p({
   String? id,
   className,
@@ -1508,6 +1584,7 @@ DomNode p({
   [...c, ...children],
 );
 
+/// Creates a `<param>` element.
 DomNode param({
   String? name,
   value,
@@ -1530,6 +1607,7 @@ DomNode param({
   ),
 );
 
+/// Creates a `<picture>` element.
 DomNode picture({
   String? id,
   className,
@@ -1544,6 +1622,7 @@ DomNode picture({
   [...c, ...children],
 );
 
+/// Creates a `<pre>` element.
 DomNode pre({
   String? id,
   className,
@@ -1558,6 +1637,7 @@ DomNode pre({
   [...c, ...children],
 );
 
+/// Creates a `<progress>` element.
 DomNode progress({
   num? max,
   num? value,
@@ -1577,6 +1657,7 @@ DomNode progress({
   [...c, ...children],
 );
 
+/// Creates a `<q>` element.
 DomNode q({
   String? cite,
   String? id,
@@ -1595,6 +1676,7 @@ DomNode q({
   [...c, ...children],
 );
 
+/// Creates a `<rp>` element.
 DomNode rp({
   String? id,
   className,
@@ -1609,6 +1691,7 @@ DomNode rp({
   [...c, ...children],
 );
 
+/// Creates a `<rt>` element.
 DomNode rt({
   String? id,
   className,
@@ -1623,6 +1706,7 @@ DomNode rt({
   [...c, ...children],
 );
 
+/// Creates a `<ruby>` element.
 DomNode ruby({
   String? id,
   className,
@@ -1637,6 +1721,7 @@ DomNode ruby({
   [...c, ...children],
 );
 
+/// Creates an `<s>` element.
 DomNode s({
   String? id,
   className,
@@ -1651,6 +1736,7 @@ DomNode s({
   [...c, ...children],
 );
 
+/// Creates a `<samp>` element.
 DomNode samp({
   String? id,
   className,
@@ -1665,6 +1751,7 @@ DomNode samp({
   [...c, ...children],
 );
 
+/// Creates a `<script>` element.
 DomNode script({
   bool? async,
   String? charset,
@@ -1696,6 +1783,7 @@ DomNode script({
   [...c, ...children],
 );
 
+/// Creates a `<section>` element.
 DomNode section({
   String? id,
   className,
@@ -1710,6 +1798,7 @@ DomNode section({
   [...c, ...children],
 );
 
+/// Creates a `<select>` element.
 DomNode select({
   bool? autofocus,
   bool? disabled,
@@ -1743,6 +1832,7 @@ DomNode select({
   [...c, ...children],
 );
 
+/// Creates a `<small>` element.
 DomNode small({
   String? id,
   className,
@@ -1757,6 +1847,7 @@ DomNode small({
   [...c, ...children],
 );
 
+/// Creates a `<source>` element.
 DomNode source({
   String? src,
   String? srcset,
@@ -1785,6 +1876,7 @@ DomNode source({
   ),
 );
 
+/// Creates a `<span>` element.
 DomNode span({
   String? id,
   className,
@@ -1799,6 +1891,7 @@ DomNode span({
   [...c, ...children],
 );
 
+/// Creates a `<strong>` element.
 DomNode strong({
   String? id,
   className,
@@ -1813,6 +1906,7 @@ DomNode strong({
   [...c, ...children],
 );
 
+/// Creates a `<style>` element.
 DomNode style({
   String? media,
   bool? scoped,
@@ -1831,6 +1925,7 @@ DomNode style({
   [...c, ...children],
 );
 
+/// Creates a `<sub>` element.
 DomNode sub({
   String? id,
   className,
@@ -1845,6 +1940,7 @@ DomNode sub({
   [...c, ...children],
 );
 
+/// Creates a `<summary>` element.
 DomNode summary({
   String? id,
   className,
@@ -1859,6 +1955,7 @@ DomNode summary({
   [...c, ...children],
 );
 
+/// Creates a `<sup>` element.
 DomNode sup({
   String? id,
   className,
@@ -1873,6 +1970,7 @@ DomNode sup({
   [...c, ...children],
 );
 
+/// Creates a `<table>` element.
 DomNode table({
   bool? sortable,
   String? id,
@@ -1891,6 +1989,7 @@ DomNode table({
   [...c, ...children],
 );
 
+/// Creates a `<tbody>` element.
 DomNode tbody({
   String? id,
   className,
@@ -1905,6 +2004,7 @@ DomNode tbody({
   [...c, ...children],
 );
 
+/// Creates a `<td>` element.
 DomNode td({
   num? colspan,
   headers,
@@ -1932,6 +2032,7 @@ DomNode td({
   [...c, ...children],
 );
 
+/// Creates a `<textarea>` element.
 DomNode textarea({
   bool? autofocus,
   num? cols,
@@ -1977,6 +2078,7 @@ DomNode textarea({
   [...c, ...children],
 );
 
+/// Creates a `<tfoot>` element.
 DomNode tfoot({
   String? id,
   className,
@@ -1991,6 +2093,7 @@ DomNode tfoot({
   [...c, ...children],
 );
 
+/// Creates a `<th>` element.
 DomNode th({
   String? abbr,
   num? colspan,
@@ -2024,6 +2127,7 @@ DomNode th({
   [...c, ...children],
 );
 
+/// Creates a `<thead>` element.
 DomNode thead({
   String? id,
   className,
@@ -2038,6 +2142,7 @@ DomNode thead({
   [...c, ...children],
 );
 
+/// Creates a `<time>` element.
 DomNode time({
   String? datetime,
   String? id,
@@ -2056,6 +2161,7 @@ DomNode time({
   [...c, ...children],
 );
 
+/// Creates a `<title>` element.
 DomNode title({
   String? id,
   className,
@@ -2070,6 +2176,7 @@ DomNode title({
   [...c, ...children],
 );
 
+/// Creates a `<tr>` element.
 DomNode tr({
   String? id,
   className,
@@ -2084,6 +2191,7 @@ DomNode tr({
   [...c, ...children],
 );
 
+/// Creates a `<track>` element.
 DomNode track({
   bool? default_,
   String? kind,
@@ -2112,6 +2220,7 @@ DomNode track({
   ),
 );
 
+/// Creates a `<u>` element.
 DomNode u({
   String? id,
   className,
@@ -2126,6 +2235,7 @@ DomNode u({
   [...c, ...children],
 );
 
+/// Creates a `<ul>` element.
 DomNode ul({
   String? id,
   className,
@@ -2140,6 +2250,7 @@ DomNode ul({
   [...c, ...children],
 );
 
+/// Creates a `<var>` element.
 DomNode var_({
   String? id,
   className,
@@ -2154,6 +2265,7 @@ DomNode var_({
   [...c, ...children],
 );
 
+/// Creates a `<video>` element.
 DomNode video({
   bool? autoplay,
   bool? controls,
@@ -2193,6 +2305,7 @@ DomNode video({
   [...c, ...children],
 );
 
+/// Creates a `<wbr>` element.
 DomNode wbr({
   String? id,
   className,

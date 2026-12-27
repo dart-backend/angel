@@ -16,6 +16,8 @@ export 'angel3_websocket.dart';
 
 /// Queries an Angel server via WebSockets.
 class WebSockets extends BaseWebSocketClient {
+  /// Creates a client of the server at [baseUrl]. Call [connect] to open the
+  /// socket.
   WebSockets(
     String baseUrl, {
     super.reconnectOnClose,

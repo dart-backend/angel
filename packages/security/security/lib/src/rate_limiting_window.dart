@@ -13,23 +13,24 @@ class RateLimitingWindow<User> {
 
   /// The maximum amount of points allowed within a single window.
   ///
-  /// This field is typically only set by the [RateLimiter] middleware,
+  /// This field is typically only set by the `RateLimiter` middleware,
   /// and is therefore optional in the constructor.
   int? pointLimit;
 
   /// The amount of points the user can consume before hitting the
   /// rate limit for the current window.
   ///
-  /// This field is typically only set by the [RateLimiter] middleware,
+  /// This field is typically only set by the `RateLimiter` middleware,
   /// and is therefore optional in the constructor.
   int? remainingPoints;
 
   /// The time at which the window will reset.
   ///
-  /// This field is typically only set by the [RateLimiter] middleware,
+  /// This field is typically only set by the `RateLimiter` middleware,
   /// and is therefore optional in the constructor.
   DateTime? resetTime;
 
+  /// Creates a window of [user] that began at [startTime].
   RateLimitingWindow(
     this.user,
     this.startTime,
@@ -39,6 +40,7 @@ class RateLimitingWindow<User> {
     this.resetTime,
   });
 
+  /// Reads a window of [toJson].
   factory RateLimitingWindow.fromJson(Map<String, dynamic> map) {
     return RateLimitingWindow(
       (map['user'] as User),
@@ -47,6 +49,7 @@ class RateLimitingWindow<User> {
     );
   }
 
+  /// This window as JSON: its [user], [startTime] and [pointsConsumed].
   Map<String, dynamic> toJson() {
     return {
       'user': user,

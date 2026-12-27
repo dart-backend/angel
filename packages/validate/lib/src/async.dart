@@ -82,6 +82,8 @@ AngelMatcher idExistsInService(
 
 /// An asynchronous [Matcher] that runs in the context of an [Angel] app.
 abstract class AngelMatcher extends ContextAwareMatcher {
+  /// Whether [item], the value of [key] in the data [context], matches, which
+  /// may depend on [app].
   Future<bool> matchesWithAngel(
     Object item,
     String key,

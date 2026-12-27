@@ -1,6 +1,8 @@
 part of 'serialize_generator.dart';
 
+/// Generates the class of each model annotated with [Serializable].
 class JsonModelGenerator extends GeneratorForAnnotation<Serializable> {
+  /// Creates the generator.
   const JsonModelGenerator();
 
   @override
@@ -150,6 +152,7 @@ class JsonModelGenerator extends GeneratorForAnnotation<Serializable> {
     );
   }
 
+  /// Whether the generated class can have a `const` constructor.
   bool shouldBeConstant(BuildContext ctx) {
     // Check if all fields are without a getter
     return !isAssignableToModel(ctx.clazz.thisType) &&
@@ -365,6 +368,8 @@ class JsonModelGenerator extends GeneratorForAnnotation<Serializable> {
     }
   }
 
+  /// Returns a function that writes the code that compares two values of [type],
+  /// given the code of each.
   static String Function(String, String) generateComparator(
     DartType type, [
     LibraryElement? library,
@@ -377,6 +382,7 @@ class JsonModelGenerator extends GeneratorForAnnotation<Serializable> {
     return (a, b) => '$eq.equals($a, $b)';
   }
 
+  /// Adds a `hashCode` of the fields to [clazz].
   void generateHashCode(BuildContext? ctx, ClassBuilder clazz) {
     clazz.methods.add(
       Method((method) {
@@ -420,6 +426,7 @@ class JsonModelGenerator extends GeneratorForAnnotation<Serializable> {
     );
   }
 
+  /// Adds a `toString` that lists the fields to [clazz].
   void generateToString(BuildContext? ctx, ClassBuilder clazz) {
     clazz.methods.add(
       Method((b) {
@@ -441,6 +448,7 @@ class JsonModelGenerator extends GeneratorForAnnotation<Serializable> {
     );
   }
 
+  /// Adds an `operator ==` that compares the fields to [clazz].
   void generateEqualsOperator(
     BuildContext? ctx,
     ClassBuilder clazz,

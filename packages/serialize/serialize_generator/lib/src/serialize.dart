@@ -1,8 +1,11 @@
 part of 'serialize_generator.dart';
 
+/// Generates the serializer of each model annotated with [Serializable].
 class SerializerGenerator extends GeneratorForAnnotation<Serializable> {
+  /// Whether the serialized names of the fields are in snake case.
   final bool autoSnakeCaseNames;
 
+  /// Creates the generator.
   const SerializerGenerator({this.autoSnakeCaseNames = true});
 
   @override
@@ -148,6 +151,7 @@ class ${pascal}Decoder extends Converter<Map, $pascal> {
   }
 
   // Generate toMapMethod
+  /// Adds a `toMap` method to [clazz].
   void generateToMapMethod(
     ClassBuilder clazz,
     BuildContext ctx,
@@ -300,6 +304,7 @@ class ${pascal}Decoder extends Converter<Map, $pascal> {
   }
 
   // Generate fromMapMethod
+  /// Adds a `fromMap` method to [clazz].
   void generateFromMapMethod(
     ClassBuilder clazz,
     BuildContext ctx,
@@ -526,6 +531,8 @@ class ${pascal}Decoder extends Converter<Map, $pascal> {
     );
   }
 
+  /// Adds a class of the serialized names of the fields to [file], such as
+  /// `TodoFields`.
   void generateFieldsClass(BuildContext ctx, LibraryBuilder file) {
     //log.fine('Generate serializer fields');
 

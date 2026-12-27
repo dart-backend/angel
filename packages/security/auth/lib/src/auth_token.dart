@@ -7,7 +7,7 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:logging/logging.dart';
 
-/// Calls [BASE64URL], but also works for strings with lengths
+/// Calls [base64Url], but also works for strings with lengths
 /// that are *not* multiples of 4.
 ///
 /// Throws a [FormatException] if [str] is not base64url, or not UTF-8.
@@ -42,6 +42,8 @@ bool _constantTimeEquals(String a, String b) {
   return diff == 0;
 }
 
+/// The content of a JWT that signs a user in: who they are, how long it is
+/// valid, and any other data in its [payload].
 class AuthToken {
   static final _log = Logger('AuthToken');
 
@@ -50,6 +52,7 @@ class AuthToken {
     'typ': 'JWT',
   });
 
+  /// The IP address of the client that signed in, if it is known.
   String? ipAddress;
 
   /// How long the token is valid after [issuedAt], in milliseconds, or `-1`
@@ -59,10 +62,18 @@ class AuthToken {
   /// Give one that you calculate as `max(0, left)`: a time that ended 1 ms ago is
   /// `-1` too.
   num lifeSpan;
+
+  /// The id of the user, as the serializer of `AngelAuth` gives it.
   String userId;
+
+  /// When the token was issued.
   late DateTime issuedAt;
+
+  /// More data to keep in the token, which must be JSON. The client can read it,
+  /// but not change it.
   Map<String, dynamic> payload = {};
 
+  /// Creates a token for the user [userId], issued now by default.
   AuthToken({
     this.ipAddress,
     this.lifeSpan = -1,
@@ -99,6 +110,7 @@ class AuthToken {
     return expiry != null && !expiry.isAfter(now ?? DateTime.now());
   }
 
+  /// Reads the claims of a token from JSON text; see [AuthToken.fromMap].
   factory AuthToken.fromJson(String jsons) =>
       AuthToken.fromMap(json.decode(jsons) as Map<String, dynamic>);
 
@@ -154,7 +166,7 @@ class AuthToken {
     );
   }
 
-  /// Reads a JWT without checking its signature; see [validate].
+  /// Reads a JWT without checking its signature; see [AuthToken.validate].
   ///
   /// Throws a 401 [AngelHttpException] if it is not a JWT of [toJson].
   factory AuthToken.parse(String jwt) {
@@ -210,6 +222,7 @@ class AuthToken {
     }
   }
 
+  /// The JWT, signed with [hmac].
   String serialize(Hmac hmac) {
     var headerString = base64Url.encode(json.encode(_header).codeUnits);
     var payloadString = base64Url.encode(utf8.encode(json.encode(toJson())));

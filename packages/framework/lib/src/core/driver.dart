@@ -23,7 +23,11 @@ abstract class Driver<
   RequestContextType extends RequestContext,
   ResponseContextType extends ResponseContext
 > {
+  /// The application that answers the requests.
   final Angel app;
+
+  /// Whether each request runs in an error zone of its own, which also catches
+  /// the errors of futures that its handlers do not await.
   final bool useZone;
   bool _closed = false;
 
@@ -43,6 +47,8 @@ abstract class Driver<
   /// The function used to bind this instance to a server..
   final Future<Server> Function(dynamic, int) serverGenerator;
 
+  /// Creates a driver that serves [app] on the server that [serverGenerator]
+  /// binds.
   Driver(this.app, this.serverGenerator, {this.useZone = true});
 
   /// The path at which this server is listening for requests.
@@ -51,6 +57,7 @@ abstract class Driver<
   /// The native server running this instance.
   Server? server;
 
+  /// Binds a server to [address] and [port], with [serverGenerator].
   Future<Server> generateServer(Object? address, int port) =>
       serverGenerator(address, port);
 
@@ -312,7 +319,7 @@ abstract class Driver<
   /// [connectionsClosed]); any still open then are closed (see
   /// [closeServer]). Unlike [close], it neither runs the
   /// shutdown hooks nor closes the app, so that a driver that shares its app
-  /// with another (as [AngelHttp2] does for HTTP/1) can be drained alongside
+  /// with another (as `AngelHttp2` does for HTTP/1) can be drained alongside
   /// it. Calling it again returns the same future.
   Future<void> drain() => _draining ??= _drain();
 
@@ -346,21 +353,27 @@ abstract class Driver<
     }
   }
 
+  /// Creates the [RequestContext] of a raw [request].
   Future<RequestContextType> createRequestContext(
     Request request,
     Response response,
   );
 
+  /// Creates the [ResponseContext] of a raw [response], which answers
+  /// [correspondingRequest].
   Future<ResponseContextType> createResponseContext(
     Request request,
     Response response, [
     RequestContextType? correspondingRequest,
   ]);
 
+  /// Sets the header [key] of [response] to [value].
   void setHeader(Response response, String key, String value);
 
+  /// Sets the content length of [response], in bytes.
   void setContentLength(Response response, int length);
 
+  /// Sets whether [response] is sent with chunked transfer encoding.
   void setChunkedEncoding(Response response, bool value);
 
   /// Whether the client of [request] can receive a chunked response; HTTP/1.0
@@ -386,14 +399,19 @@ abstract class Driver<
   @protected
   bool leaveUnanswered(ResponseContextType response) => false;
 
+  /// Sets the status code of [response].
   void setStatusCode(Response response, int value);
 
+  /// Adds [cookies] to [response].
   void addCookies(Response response, Iterable<Cookie> cookies);
 
+  /// Writes text to the body of [response].
   void writeStringToResponse(Response response, String value);
 
+  /// Writes bytes to the body of [response].
   void writeToResponse(Response response, List<int> data);
 
+  /// Ends [response], so that no more can be written to it.
   Future closeResponse(Response response);
 
   /// Ends the raw [response] of a handler that [ResponseContext.detach]ed it,
@@ -403,12 +421,14 @@ abstract class Driver<
   /// whose connection it took, as a WebSocket upgrade does, is left as it
   /// is. It must not throw.
   ///
-  /// The default does nothing; [AngelHttp] and [AngelHttp2] end theirs.
+  /// The default does nothing; `AngelHttp` and `AngelHttp2` end theirs.
   Future<void> endFailedDetachedResponse(
     Response response,
     Object error,
   ) async {}
 
+  /// The raw responses to give for [request]: one for each request of a
+  /// connection that carries several, as an HTTP/2 one does.
   Stream<Response> createResponseStreamFromRawRequest(Request request);
 
   /// Like [handleRawRequest], but never fails: errors that happen outside the
