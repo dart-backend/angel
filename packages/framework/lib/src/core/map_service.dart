@@ -26,10 +26,12 @@ class MapService extends Service<String?, Map<String, dynamic>>
   /// If set to `true` (default), then the keys `created_at` and `updated_at` will automatically be snake_cased.
   final bool autoSnakeCaseNames;
 
+  /// The records, in the order they were created.
   final List<Map<String, dynamic>> items = [];
 
   int _idCounter = 0;
 
+  /// Creates a service without records.
   MapService({
     this.allowRemoveAll = false,
     this.allowQuery = true,
@@ -37,9 +39,11 @@ class MapService extends Service<String?, Map<String, dynamic>>
     this.autoSnakeCaseNames = true,
   }) : super();
 
+  /// The key of a record's creation date, which depends on [autoSnakeCaseNames].
   String get createdAtKey =>
       autoSnakeCaseNames == false ? 'createdAt' : 'created_at';
 
+  /// The key of a record's last update, which depends on [autoSnakeCaseNames].
   String get updatedAtKey =>
       autoSnakeCaseNames == false ? 'updatedAt' : 'updated_at';
 

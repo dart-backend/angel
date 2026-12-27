@@ -4,7 +4,9 @@ import 'package:belatuk_symbol_table/belatuk_symbol_table.dart';
 import 'ast_node.dart';
 import 'token.dart';
 
+/// Something in a template that has a value.
 abstract class Expression extends AstNode {
+  /// The value of this expression, whose identifiers are looked up in [scope].
   dynamic compute(SymbolTable? scope);
 }
 
@@ -44,12 +46,18 @@ Object? computeLink(Expression expression, SymbolTable? scope) =>
 bool isLenient(SymbolTable? scope) =>
     scope?.resolve('!strict!')?.value == false;
 
+/// A value that is written in the template itself.
 abstract class Literal extends Expression {}
 
+/// The opposite of a condition, `!expression`.
 class Negation extends Expression {
+  /// The `!`.
   final Token exclamation;
+
+  /// The condition.
   final Expression expression;
 
+  /// Creates the opposite of [expression].
   Negation(this.exclamation, this.expression);
 
   @override

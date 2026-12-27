@@ -326,10 +326,10 @@ void main() {
         await render('<{{v}}>', {'v': 'not <a> link'}),
         contains('&lt;not &lt;a&gt; link&gt;'),
       );
-      // As Markdown's own autolink syntax takes it, `<` and all.
+      // An autolink cannot hold a `<` or a `>`, as CommonMark says.
       expect(
         await render('<{{u}}>', {'u': 'http://a<b'}),
-        contains('<a href="http://a%3Cb">http://a&lt;b</a>'),
+        contains('&lt;http://a&lt;b&gt;'),
       );
       expect(
         await render('<{{u}}>', {'u': 'http://a>b'}),

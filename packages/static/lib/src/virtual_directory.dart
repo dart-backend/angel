@@ -47,7 +47,10 @@ class VirtualDirectory {
   /// An optional callback to run before serving files.
   final Function(File file, RequestContext req, ResponseContext res)? callback;
 
+  /// The application that serves the files.
   final Angel app;
+
+  /// The file system that holds the files.
   final FileSystem fileSystem;
 
   /// Filenames to be resolved within directories as indices.
@@ -69,6 +72,7 @@ class VirtualDirectory {
   /// served, as if it did not exist.
   final bool followLinksOutsideSource;
 
+  /// Serves the files of the directory [source].
   VirtualDirectory(
     this.app,
     this.fileSystem, {

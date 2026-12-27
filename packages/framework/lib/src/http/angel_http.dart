@@ -25,6 +25,7 @@ import 'headers.dart';
 import 'http_request_context.dart';
 import 'http_response_context.dart';
 
+/// Binds an [HttpServer] to an address and a port, as [HttpServer.bind] does.
 typedef ServerGeneratorType = Future<HttpServer> Function(dynamic, int);
 
 /// Adapts `dart:io`'s [HttpServer] to serve Angel.
@@ -55,6 +56,7 @@ class AngelHttp
     this._secure = false,
   ]) : super(useZone: useZone);
 
+  /// Serves [app] over HTTP/1.1.
   factory AngelHttp(Angel app, {bool useZone = true}) {
     return AngelHttp._(app, HttpServer.bind, useZone);
   }
@@ -223,7 +225,7 @@ class AngelHttp
   /// The headers of each response before its handler runs: the
   /// [HttpServer.defaultResponseHeaders], at the time, of the server it is
   /// of, which may not be this driver's, as the HTTP/1 one of an
-  /// [AngelHttp2].
+  /// `AngelHttp2`.
   final Expando<List<(String, List<String>)>> _defaultHeaders = Expando();
 
   /// Those of a response's framing and connection are left out: `dart:io`

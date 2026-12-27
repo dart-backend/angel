@@ -25,8 +25,8 @@ final _log = Logger('OAuth2Strategy');
 /// during a deploy.
 const _cookieKeyPrefix = 'angel3_auth_oauth2:';
 
-/// The outcome of a callback: the user of [verifier], or the response of
-/// [onError], which must never be taken for a user.
+/// The outcome of a callback: the user of `verifier`, or the response of
+/// `onError`, which must never be taken for a user.
 sealed class _Outcome {}
 
 class _Verified extends _Outcome {
@@ -173,6 +173,8 @@ class OAuth2Strategy<User> implements AuthStrategy<User> {
 
   final Random _random = Random.secure();
 
+  /// Creates a strategy that signs users in at the provider with these
+  /// endpoints.
   OAuth2Strategy(
     this.options,
     this.authorizationEndpoint,

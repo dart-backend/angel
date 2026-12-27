@@ -200,6 +200,8 @@ Future<Document?> _applyInheritance(
   }
 }
 
+/// The `<block>` elements directly in [tmpl], by name. Of two with the same
+/// name, the last is used.
 Map<String, RegularElement> findBlockOverrides(
   Element tmpl,
   void Function(JaelError e)? onError,
@@ -295,15 +297,28 @@ Future<DocumentHierarchy?> _resolveHierarchy(
   return DocumentHierarchy(doc, extendsTemplates);
 }
 
+/// A template, and those that extend it.
 class DocumentHierarchy {
+  /// The template that extends no other.
   final Document rootDocument;
+
+  /// The templates that extend it, from the one that extends [rootDocument] to
+  /// the first one read.
   final Queue<Element> extendsTemplates; // FIFO
 
+  /// Creates a hierarchy.
   DocumentHierarchy(this.rootDocument, this.extendsTemplates);
 
+  /// The element of [rootDocument] that holds all others.
   Element get root => rootDocument.root;
 }
 
+/// What [element] becomes when each `<block>` in it, or [element] itself, is
+/// replaced by the contents of its override in [definedOverrides].
+///
+/// A block without an override becomes its own contents if [replaceWithDefault]
+/// is `true` and [anyTemplatesRemain] is `false`, and is otherwise kept. One
+/// without a name is kept, and reported to [onError].
 Iterable<ElementChild> replaceBlocks(
   Element element,
   Map<String?, RegularElement> definedOverrides,
@@ -391,6 +406,7 @@ Iterable<ElementChild> replaceBlocks(
   }
 }
 
+/// [el], with the blocks in it replaced as [replaceBlocks] does.
 Element replaceChildrenOfElement(
   Element el,
   Map<String, RegularElement> definedOverrides,
@@ -411,6 +427,7 @@ Element replaceChildrenOfElement(
   }
 }
 
+/// [el], with the blocks in it replaced as [replaceBlocks] does.
 RegularElement replaceChildrenOfRegularElement(
   RegularElement el,
   Map<String?, RegularElement> definedOverrides,
@@ -438,6 +455,7 @@ RegularElement replaceChildrenOfRegularElement(
   );
 }
 
+/// The children of [el], with their blocks replaced as [replaceBlocks] does.
 List<ElementChild> allChildrenOfRegularElement(
   RegularElement el,
   Map<String?, RegularElement> definedOverrides,

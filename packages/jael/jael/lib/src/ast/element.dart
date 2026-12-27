@@ -6,18 +6,27 @@ import 'attribute.dart';
 import 'identifier.dart';
 import 'token.dart';
 
+/// What an [Element] can hold: another element, text, an `Interpolation` or a
+/// comment.
 abstract class ElementChild extends AstNode {}
 
+/// Text in an element.
+///
+/// The parser creates a `Text` instead.
 class TextNode extends ElementChild {
+  /// The text.
   final Token text;
 
+  /// Creates a text.
   TextNode(this.text);
 
   @override
   FileSpan get span => text.span;
 }
 
+/// An HTML element, or a directive such as `<include>`.
 abstract class Element extends ElementChild {
+  /// The names of the elements that have no closing tag.
   static const List<String> selfClosing = [
     'include',
     'base',
@@ -34,18 +43,27 @@ abstract class Element extends ElementChild {
     'param',
   ];
 
+  /// The name of the element.
   Identifier get tagName;
 
+  /// The attributes, in the order of the source.
   Iterable<Attribute> get attributes;
 
+  /// The contents of the element.
   Iterable<ElementChild> get children;
 
+  /// The first attribute called [name], or `null` if there is none.
   Attribute? getAttribute(String name) =>
       attributes.firstWhereOrNull((a) => a.name == name);
 }
 
+/// An element without contents and without a closing tag, such as `<br>` or
+/// `<img />`.
 class SelfClosingElement extends Element {
+  /// The `/` before the `>`, if there is one.
   final Token? slash;
+
+  /// The `<` and the `>`.
   final Token lt, gt;
 
   @override
@@ -57,6 +75,7 @@ class SelfClosingElement extends Element {
   @override
   Iterable<ElementChild> get children => [];
 
+  /// Creates an element called [tagName].
   SelfClosingElement(
     this.lt,
     this.tagName,
@@ -77,18 +96,25 @@ class SelfClosingElement extends Element {
   }
 }
 
+/// An element with a closing tag, such as `<p>text</p>`.
 class RegularElement extends Element {
+  /// The `>` of the closing tag.
   final Token? gt2;
+
+  /// The `<` and `/` of the closing tag, and the `<` and `>` of the opening tag.
   final Token lt2, slash, lt, gt;
 
   @override
   final Identifier tagName;
+
+  /// The name in the closing tag.
   final Identifier tagName2;
   @override
   final Iterable<Attribute> attributes;
   @override
   final Iterable<ElementChild> children;
 
+  /// Creates an element called [tagName], with [children].
   RegularElement(
     this.lt,
     this.tagName,

@@ -96,7 +96,11 @@ class RunnerOptions {
     return value;
   }
 
+  /// The address to listen on, of `--address`.
   final String hostname;
+
+  /// The PEM files of the server's certificate and key, and their passwords, if
+  /// they have any.
   final String? certificateFile, keyFile, certificatePassword, keyPassword;
 
   /// The PEM file of the CAs that may sign client certificates, of
@@ -108,9 +112,21 @@ class RunnerOptions {
   /// Whether a client that presents no certificate fails the TLS
   /// handshake, of `--require-client-certificate`. Needs [clientCaFile].
   final bool requireClientCertificate;
+
+  /// How many instances to run, each in an isolate of its own, and the port they
+  /// share.
   final int concurrency, port;
+
+  /// The flags `--use-zone`, `--respawn`, `--quiet`, `--ssl` and `--http2`:
+  /// whether each request runs in an error zone, whether an instance that
+  /// crashes is started again, whether logs are left out, and whether to serve
+  /// HTTPS or HTTP/2.
   final bool useZone, respawn, quiet, ssl, http2;
+
+  /// The default headers to remove. A `Runner` adds those it was given.
   final Map<String, Object?> removeResponseHeaders = {};
+
+  /// The headers to add to each response. A `Runner` adds those it was given.
   final Map<String, Object> responseHeaders = {};
 
   /// Throws an [ArgumentError] of [ssl] or [http2] without a
@@ -167,6 +183,10 @@ class RunnerOptions {
     return null;
   }
 
+  /// Reads the options of the command line.
+  ///
+  /// Throws an [ArgParserException] if one is not valid, or lacks another that
+  /// it needs.
   factory RunnerOptions.fromArgResults(ArgResults argResults) {
     var ssl = argResults['ssl'] as bool? ?? false;
     var http2 = argResults['http2'] as bool? ?? false;

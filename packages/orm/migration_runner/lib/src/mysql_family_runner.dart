@@ -14,8 +14,10 @@ import 'sql_migration_runner.dart';
 /// migration is recorded in the `migrations` table once it has run.
 abstract class MySqlFamilyMigrationRunner<S extends MySqlFamilySchema>
     extends SqlMigrationRunner<S> {
+  /// The connection the migrations run on, which [close] closes.
   final MySQLConnection connection;
 
+  /// Creates a runner of [migrations] on [connection], which must be open.
   MySqlFamilyMigrationRunner(
     this.connection,
     Logger log,

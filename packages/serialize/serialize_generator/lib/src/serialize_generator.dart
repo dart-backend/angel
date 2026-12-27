@@ -27,16 +27,19 @@ part 'serialize.dart';
 
 part 'typescript.dart';
 
+/// The builder of model classes, for `build.yaml`.
 Builder jsonModelBuilder(_) {
   return SharedPartBuilder(const [JsonModelGenerator()], 'angel3_serialize');
 }
 
+/// The builder of serializers, for `build.yaml`.
 Builder serializerBuilder(_) {
   return SharedPartBuilder(const [
     SerializerGenerator(),
   ], 'angel3_serialize_serializer');
 }
 
+/// The builder of TypeScript definitions, for `build.yaml`.
 Builder typescriptDefinitionBuilder(_) {
   return TypeScriptDefinitionBuilder();
 }
@@ -222,6 +225,7 @@ String _importPrefix(LibraryElement? library, String name, [Element? element]) {
   return '';
 }
 
+/// The Dart code of the constant [v].
 String? dartObjectToString(DartObject v) {
   var type = v.type;
   if (v.isNull) return 'null';
@@ -322,22 +326,27 @@ bool isModelClass(DartType? t) {
   }
 }
 
+/// Whether [t] is a [List], but not a [Uint8List].
 bool isListType(DartType t) {
   return const TypeChecker.typeNamed(List).isAssignableFromType(t) &&
       !const TypeChecker.typeNamed(Uint8List).isAssignableFromType(t);
 }
 
+/// Whether [t] is a [Map].
 bool isMapType(DartType t) {
   return const TypeChecker.typeNamed(Map).isAssignableFromType(t) &&
       !const TypeChecker.typeNamed(Uint8List).isAssignableFromType(t);
 }
 
+/// Whether [t] is a [List] or a [Map], but not a [Uint8List].
 bool isListOrMapType(DartType t) {
   return (const TypeChecker.typeNamed(List).isAssignableFromType(t) ||
           const TypeChecker.typeNamed(Map).isAssignableFromType(t)) &&
       !const TypeChecker.typeNamed(Uint8List).isAssignableFromType(t);
 }
 
+/// Meant to tell whether [t] is an enum, but always `false`. Check whether its
+/// [InterfaceType.element] is an [EnumElement] instead.
 bool isEnumType(DartType t) {
   if (t is InterfaceType) {
     return t.element is Enum;
@@ -360,6 +369,7 @@ bool isMapToModelType(InterfaceType t) {
       isModelClass(t.typeArguments[1]);
 }
 
+/// Whether [type] is a [Model].
 bool isAssignableToModel(DartType type) =>
     const TypeChecker.typeNamed(Model).isAssignableFromType(type);
 

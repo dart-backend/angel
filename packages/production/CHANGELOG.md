@@ -4,48 +4,44 @@
 
 ### Changes in 10.3.0
 
-* **SDK:** Requires Dart 3.14 or later, where it required 3.13
+* **SDK:** Requires Dart 3.14 or later
 
 ## 10.2.0
 
 ### New in 10.2.0
 
-* **Environment:** `Runner` runs its instances in production mode unless `ANGEL_ENV` is set, so that routes are cached; set `ANGEL_ENV=development` for development mode. `Runner.environment` gives the mode. In production mode, routes are read once, as an instance starts: add them in `configureServer`
+* **Environment:** `Runner` runs in production mode unless `ANGEL_ENV` is set, so add all routes in `configureServer`. Set `ANGEL_ENV=development` for development. See `Runner.environment`
 
 ## 10.1.0
 
 ### New in 10.1.0
 
-* **Mutual TLS:** `--client-ca-file`, with `--ssl` or `--http2`, asks clients for a certificate signed by one of its CAs, which a handler reads as `req.clientCertificate`. `--require-client-certificate` refuses a client without one. `RunnerOptions` has `clientCaFile` and `requireClientCertificate`. Requires `angel3_framework` 10.2.0
+* **Mutual TLS:** `--client-ca-file` asks clients for a certificate, and `--require-client-certificate` refuses those without one. Read it with `req.clientCertificate`. Requires `angel3_framework` 10.2.0
 
 ### Fixes in 10.1.0
 
-* **Docs:** The README says to set `ANGEL_ENV=production` for the runner, which does not set it, as instances are much slower without it
-* **Docs:** The README has a Metrics section: how to serve the metrics of each instance on a port of its own, for Prometheus, with `angel3_prometheus`
-* **Options:** `RunnerOptions` throws an `ArgumentError` of `ssl` or `http2` without a `certificateFile` and a `keyFile`, so `spawnIsolate` refuses them as `run` does, where an instance failed to start
+* **Options:** `RunnerOptions` throws an `ArgumentError` for `ssl` or `http2` without a `certificateFile` and a `keyFile`
 
 ## 10.0.0
 
 ### Breaking changes in 10.0.0
 
-* **Breaking:** An instance that fails to start ends `run` with exit code 70, instead of leaving the runner up with nothing serving
+* **Breaking:** An instance that fails to start ends `run` with exit code 70
 * **Breaking:** `InstanceInfo.id` is a non-nullable `int`
-* **Breaking:** `Runner.isolateMain` sends the runner's own messages on `RunnerArgs.loggingSendPort`, not `LogRecord`s, and the instance it starts runs until the runner stops it. Start instances with `run` or `spawnIsolate` instead of spawning `isolateMain` with a port of your own
+* **Breaking:** `Runner.isolateMain` sends the runner's own messages, not `LogRecord`s. Start instances with `run` or `spawnIsolate`
 
 ### New in 10.0.0
 
-* Graceful shutdown on `SIGINT`, `SIGTERM` and `Runner.stop()`: requests in progress finish and shutdown hooks run, within `shutdownTimeout`, then the process exits. `Runner.stop()` while no instance runs makes the next `run` return at once
-* Key and certificate passwords can come from the `ANGEL_KEY_PASSWORD` and `ANGEL_CERTIFICATE_PASSWORD` environment variables
+* **Graceful shutdown:** On `SIGINT`, `SIGTERM` and `Runner.stop()`, requests in progress finish and shutdown hooks run, within `shutdownTimeout`
+* **Passwords:** Read from `ANGEL_KEY_PASSWORD` and `ANGEL_CERTIFICATE_PASSWORD`
 
 ### Fixes in 10.0.0
 
-* **Logs:** Each record is printed once, at its own level and with the time it was logged at, including records logged during `configureServer`. The runner prints the records of every logger, so a listener that `configureServer` adds to print them prints each one twice
-* **Respawn:** Crashed instances are respawned with a backoff from 1 s to 30 s, also when their isolate fails to spawn again, and no longer leak ports
-* **Arguments:** An invalid `--port` or `--concurrency` is a usage error; `--help` comes before other checks
-* **HTTP/2:** `responseHeaders` and `removeResponseHeaders` apply with `--http2` too, also to its HTTP/1 requests. They set defaults, which a handler's own headers replace. Its HTTP/1 requests finish on shutdown
-* **`removeResponseHeaders`:** A list removes each of its values, where it removed nothing, and `null` removes the header whatever its value. Values match ignoring case if none matches exactly
-* **Docs:** The README tells how to install and use the package, and how to migrate from 9.x
-
+* **Logs:** Each record is printed once, at its own level. Do not print them yourself in `configureServer`
+* **Respawn:** Crashed instances are respawned, after 1 s to 30 s
+* **Arguments:** An invalid `--port` or `--concurrency` is a usage error
+* **HTTP/2:** `responseHeaders` and `removeResponseHeaders` also apply with `--http2`
+* **`removeResponseHeaders`:** A list removes each of its values, and `null` the whole header
 
 ## 9.1.0
 

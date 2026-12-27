@@ -13,10 +13,13 @@ import 'util.dart';
 
 var _upper = RegExp(r'^[A-Z]');
 
+/// The builder that generates the `render` method of components.
 Builder jaelComponentBuilder(_) {
   return SharedPartBuilder([JaelComponentGenerator()], 'jael3_web_cmp');
 }
 
+/// Generates the `render` method of a class with a `@Jael` or `@Dsx` annotation
+/// from its template.
 class JaelComponentGenerator extends GeneratorForAnnotation<Jael> {
   @override
   Future<String> generateForAnnotatedElement(
@@ -144,6 +147,10 @@ class JaelComponentGenerator extends GeneratorForAnnotation<Jael> {
     }
   }
 
+  /// The Dart expression that creates the node of [child].
+  ///
+  /// An element whose name starts with a capital letter is created as a
+  /// component of that class, without its children.
   Expression compileElementChild(jael.ElementChild child) {
     if (child is jael.TextNode || child is jael.Text) {
       return refer('text').call([literalString(child.span.text)]);

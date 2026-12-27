@@ -68,8 +68,13 @@ typedef Saml2LoggedOutHandler = FutureOr<void> Function(
 /// it is set; [AngelAuth] then answers as for any failed login, with
 /// `failureRedirect` or a 401.
 class Saml2Strategy<User> extends AuthStrategy<User> {
+  /// This application, and the identity provider it trusts.
   final Saml2Options options;
+
+  /// Finds the user of an assertion, or returns `null` to refuse it.
   final Saml2Verifier<User> verifier;
+
+  /// Remembers the assertions that were used, so that each is accepted once.
   final Saml2Store store;
 
   /// Called with a refused response, as to show an error page.

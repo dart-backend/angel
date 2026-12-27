@@ -17,17 +17,20 @@ class AuthnRequest {
   /// The request's `ID`, which the response's `InResponseTo` must name.
   final String id;
 
+  /// When the request was made, in UTC.
   final DateTime issueInstant;
 
+  /// The options of the strategy that makes the request.
   final Saml2Options options;
 
+  /// Creates a request, by default with a new random [id], made now.
   AuthnRequest(this.options, {String? id, DateTime? issueInstant})
     : id = id ?? newSamlId(),
       issueInstant = (issueInstant ?? DateTime.now()).toUtc();
 
   /// The request as XML.
   String toXml() {
-    final builder = XmlBuilder();
+    final builder = XmlNodeBuilder();
     final instant = issueInstant
         .copyWith(millisecond: 0, microsecond: 0)
         .toIso8601String();

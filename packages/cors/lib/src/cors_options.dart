@@ -54,13 +54,15 @@ class CorsOptions {
   /// Default: `'*'`
   final dynamic origin;
 
-  /// If `false`, then the [cors] handler will terminate the response to a
+  /// If `false`, then the `cors` handler will terminate the response to a
   /// preflight request after performing its logic. If `true`, it leaves the
   /// response open, for the handlers after it.
   ///
   /// Default: `false`
   final bool preflightContinue;
 
+  /// Creates the options of `cors`. The defaults allow every origin, without
+  /// credentials.
   CorsOptions({
     Iterable<String> allowedHeaders = const [],
     this.credentials = false,

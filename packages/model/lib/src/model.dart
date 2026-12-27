@@ -9,6 +9,7 @@ class Model {
   /// The last time at which this item was updated.
   DateTime? updatedAt;
 
+  /// Creates a record.
   Model({this.id, this.createdAt, this.updatedAt});
 
   /// Returns the [id], parsed as an [int], or `-1` if it is `null` or not an
@@ -34,6 +35,7 @@ class AuditableModel extends Model {
   /// The user who updated the record last time.
   String? updatedBy;
 
+  /// Creates a record.
   AuditableModel({
     super.id,
     super.createdAt,
@@ -45,6 +47,7 @@ class AuditableModel extends Model {
 
 /// Data type to represent no data. Final, so equality stays symmetric.
 final class None {
+  /// The only value, as every [None] is equal.
   const None();
 
   // Every None means the same thing, const or not.

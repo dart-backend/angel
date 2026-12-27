@@ -8,16 +8,21 @@ abstract class QueryWhere {
   final Set<QueryWhere> _or = {};
   final Set<String> _raw = {};
 
+  /// The builders of the conditions, one for each column.
   Iterable<SqlExpressionBuilder> get expressionBuilders;
 
+  /// Requires the conditions of [other] too.
   void and(QueryWhere other) {
     _and.add(other);
   }
 
+  /// Requires the conditions of [other] not to hold.
   void not(QueryWhere other) {
     _not.add(other);
   }
 
+  /// Also accepts rows that match the conditions of [other], whatever the other
+  /// conditions are.
   void or(QueryWhere other) {
     _or.add(other);
   }

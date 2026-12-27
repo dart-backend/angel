@@ -4,16 +4,25 @@ import 'dialect/current.dart';
 import 'dialect/dialect.dart';
 import 'query.dart';
 
+/// Formats a date as `yyyy-MM-dd`.
 final DateFormat dateYmd = DateFormat('yyyy-MM-dd');
+
+/// Formats a date and time as `yyyy-MM-dd HH:mm:ss`.
 final DateFormat dateYmdHms = DateFormat('yyyy-MM-dd HH:mm:ss');
 
+/// Builds the condition of a `WHERE` clause on one column, whose values are of
+/// type [T].
 abstract class SqlExpressionBuilder<T> {
+  /// The query the condition is for, which holds its values.
   final Query query;
+
+  /// The name of the column.
   final String columnName;
   String? _cast;
   bool _isProperty = false;
   String? _substitution;
 
+  /// Creates a builder without a condition.
   SqlExpressionBuilder(this.query, this.columnName);
 
   /// What the names of the parameters of this builder start with: not the
@@ -25,6 +34,8 @@ abstract class SqlExpressionBuilder<T> {
   /// which is `NULL` of a value of another type.
   String? _nullColumn;
 
+  /// The name of the substitution value of this builder, reserved in [query]
+  /// when first read.
   String get substitution =>
       _substitution ??= query.reserveName(_parameterName);
 
@@ -41,8 +52,12 @@ abstract class SqlExpressionBuilder<T> {
     _bound.clear();
   }
 
+  /// Whether a condition was set.
   bool get hasValue;
 
+  /// The condition as SQL, or `null` if there is none.
+  ///
+  /// Most builders leave out the column name, as in `= 3`; [compileFor] adds it.
   String? compile();
 
   /// The predicate on [column] (e.g. `table.column`), or `null` if it has
@@ -62,6 +77,8 @@ const _noRow = 'FALSE';
 /// `NOT IN` no values, which is true of every row, even of a `NULL`.
 const _everyRow = 'TRUE';
 
+/// Builds the condition on a column of numbers. A new condition replaces the
+/// last.
 class NumericSqlExpressionBuilder<T extends num>
     extends SqlExpressionBuilder<T> {
   bool _hasValue = false;
@@ -69,6 +86,7 @@ class NumericSqlExpressionBuilder<T extends num>
   String? _raw;
   T? _value;
 
+  /// Creates a builder for the column [columnName] of [query].
   NumericSqlExpressionBuilder(super.query, super.columnName);
 
   @override
@@ -95,69 +113,89 @@ class NumericSqlExpressionBuilder<T extends num>
     return '$_op $v';
   }
 
+  /// Requires the column to be less than [value].
   bool operator <(T value) => _change('<', value);
 
+  /// Requires the column to be greater than [value].
   bool operator >(T value) => _change('>', value);
 
+  /// Requires the column to be less than or equal to [value].
   bool operator <=(T value) => _change('<=', value);
 
+  /// Requires the column to be greater than or equal to [value].
   bool operator >=(T value) => _change('>=', value);
 
+  /// Requires the column to be `NULL`. Reading this getter sets the condition.
   void get isNull {
     _raw = 'IS NULL';
     _hasValue = true;
   }
 
+  /// Requires the column not to be `NULL`. Reading this getter sets the
+  /// condition.
   void get isNotNull {
     _raw = 'IS NOT NULL';
     _hasValue = true;
   }
 
+  /// Requires the column to be less than [value].
   void lessThan(T value) {
     _change('<', value);
   }
 
+  /// Requires the column to be less than or equal to [value].
   void lessThanOrEqualTo(T value) {
     _change('<=', value);
   }
 
+  /// Requires the column to be greater than [value].
   void greaterThan(T value) {
     _change('>', value);
   }
 
+  /// Requires the column to be greater than or equal to [value].
   void greaterThanOrEqualTo(T value) {
     _change('>=', value);
   }
 
+  /// Requires the column to be equal to [value].
   void equals(T value) {
     _change('=', value);
   }
 
+  /// Requires the column not to be equal to [value].
   void notEquals(T value) {
     _change('!=', value);
   }
 
+  /// Requires the column to be from [lower] to [upper], both included.
   void isBetween(T lower, T upper) {
     _raw = 'BETWEEN $lower AND $upper';
     _hasValue = true;
   }
 
+  /// Requires the column to be less than [lower] or greater than [upper].
   void isNotBetween(T lower, T upper) {
     _raw = 'NOT BETWEEN $lower AND $upper';
     _hasValue = true;
   }
 
+  /// Requires the column to be one of [values]. No row matches an empty list.
   void isIn(Iterable<T> values) {
     _raw = values.isEmpty ? _noRow : 'IN (${values.join(', ')})';
     _hasValue = true;
   }
 
+  /// Requires the column to be none of [values]. Every row matches an empty
+  /// list.
   void isNotIn(Iterable<T> values) {
     _raw = values.isEmpty ? _everyRow : 'NOT IN (${values.join(', ')})';
     _hasValue = true;
   }
 }
 
+/// Builds the condition on a column of enum values. A new condition replaces the
+/// last.
 class EnumSqlExpressionBuilder<T> extends SqlExpressionBuilder<T> {
   final int Function(T) _getValue;
   bool _hasValue = false;
@@ -165,6 +203,8 @@ class EnumSqlExpressionBuilder<T> extends SqlExpressionBuilder<T> {
   String? _raw;
   int? _value;
 
+  /// Creates a builder for the column [columnName] of [query]. The function
+  /// given turns a value into the one that is stored.
   EnumSqlExpressionBuilder(super.query, super.columnName, this._getValue);
 
   @override
@@ -191,33 +231,43 @@ class EnumSqlExpressionBuilder<T> extends SqlExpressionBuilder<T> {
     return '$_op $_value';
   }
 
+  /// Requires the column to be `NULL`. Reading this getter sets the condition.
   void get isNull {
     _raw = 'IS NULL';
     _hasValue = true;
   }
 
+  /// Requires the column not to be `NULL`. Reading this getter sets the
+  /// condition.
   void get isNotNull {
     _raw = 'IS NOT NULL';
     _hasValue = true;
   }
 
+  /// Requires the column to be equal to [value].
   void equals(T value) {
     _change('=', value);
   }
 
+  /// Requires the column not to be equal to [value].
   void notEquals(T value) {
     _change('!=', value);
   }
 
+  /// Always throws an [UnsupportedError], as enums have no order.
   void isBetween(T lower, T upper) => throw _unsupported();
 
+  /// Always throws an [UnsupportedError], as enums have no order.
   void isNotBetween(T lower, T upper) => throw _unsupported();
 
+  /// Requires the column to be one of [values]. No row matches an empty list.
   void isIn(Iterable<T> values) {
     _raw = values.isEmpty ? _noRow : 'IN (${values.map(_getValue).join(', ')})';
     _hasValue = true;
   }
 
+  /// Requires the column to be none of [values]. Every row matches an empty
+  /// list.
   void isNotIn(Iterable<T> values) {
     _raw = values.isEmpty
         ? _everyRow
@@ -226,17 +276,23 @@ class EnumSqlExpressionBuilder<T> extends SqlExpressionBuilder<T> {
   }
 }
 
+/// Builds the condition on a column of text. A new condition replaces the last.
 class StringSqlExpressionBuilder extends SqlExpressionBuilder<String> {
   bool _hasValue = false;
   String? _op = '=', _raw, _value;
 
+  /// Creates a builder for the column [columnName] of [query].
   StringSqlExpressionBuilder(super.query, super.columnName);
 
   @override
   bool get hasValue => _hasValue;
 
+  /// The name of the substitution value of the lower bound of [isBetween] and
+  /// [isNotBetween].
   String get lowerName => '${substitution}_lower';
 
+  /// The name of the substitution value of the upper bound of [isBetween] and
+  /// [isNotBetween].
   String get upperName => '${substitution}_upper';
 
   bool _change(String op, String value) {
@@ -256,19 +312,22 @@ class StringSqlExpressionBuilder extends SqlExpressionBuilder<String> {
     return '$_op @$substitution';
   }
 
+  /// Requires the column to be an empty string. `NULL` does not match.
   void isEmpty() => equals('');
 
+  /// Requires the column to be equal to [value].
   void equals(String value) {
     _change('=', value);
   }
 
+  /// Requires the column not to be equal to [value].
   void notEquals(String value) {
     _change('!=', value);
   }
 
   /// Builds a `LIKE` predicate.
   ///
-  /// The [pattern] is passed to the [QueryExecutor] as a parameter, never
+  /// The [pattern] is passed to the `QueryExecutor` as a parameter, never
   /// written into the SQL, so it is safe to build from user input. Its `%`
   /// and `_` are still wildcards; escape them in user input that should match
   /// literally.
@@ -285,24 +344,29 @@ class StringSqlExpressionBuilder extends SqlExpressionBuilder<String> {
     _change('LIKE', sanitize == null ? pattern : sanitize(pattern));
   }
 
+  /// Requires the column to be from [lower] to [upper], both included.
   void isBetween(String lower, String upper) {
     _bindBounds(lower, upper);
     _raw = 'BETWEEN @$lowerName AND @$upperName';
     _hasValue = true;
   }
 
+  /// Requires the column to be less than [lower] or greater than [upper].
   void isNotBetween(String lower, String upper) {
     _bindBounds(lower, upper);
     _raw = 'NOT BETWEEN @$lowerName AND @$upperName';
     _hasValue = true;
   }
 
+  /// Requires the column to be `NULL`. Reading this getter sets the condition.
   void get isNull {
     _unbind();
     _raw = 'IS NULL';
     _hasValue = true;
   }
 
+  /// Requires the column not to be `NULL`. Reading this getter sets the
+  /// condition.
   void get isNotNull {
     _unbind();
     _raw = 'IS NOT NULL';
@@ -325,12 +389,15 @@ class StringSqlExpressionBuilder extends SqlExpressionBuilder<String> {
     }).join(', ')})';
   }
 
+  /// Requires the column to be one of [values]. No row matches an empty list.
   void isIn(Iterable<String> values) {
     _unbind();
     _raw = values.isEmpty ? _noRow : _in(values);
     _hasValue = true;
   }
 
+  /// Requires the column to be none of [values]. Every row matches an empty
+  /// list.
   void isNotIn(Iterable<String> values) {
     _unbind();
     _raw = values.isEmpty ? _everyRow : 'NOT ${_in(values)}';
@@ -338,11 +405,14 @@ class StringSqlExpressionBuilder extends SqlExpressionBuilder<String> {
   }
 }
 
+/// Builds the condition on a column of booleans. A new condition replaces the
+/// last.
 class BooleanSqlExpressionBuilder extends SqlExpressionBuilder<bool> {
   bool _hasValue = false;
   String? _op = '=', _raw;
   bool? _value;
 
+  /// Creates a builder for the column [columnName] of [query].
   BooleanSqlExpressionBuilder(super.query, super.columnName);
 
   @override
@@ -364,29 +434,40 @@ class BooleanSqlExpressionBuilder extends SqlExpressionBuilder<bool> {
     return '$_op $v';
   }
 
+  /// Requires the column to be `TRUE`. Reading this getter sets the condition.
   void get isTrue => equals(true);
 
+  /// Requires the column to be `FALSE`. Reading this getter sets the condition.
   void get isFalse => equals(false);
 
+  /// Requires the column to be `NULL`. Reading this getter sets the condition.
   void get isNull {
     _raw = 'IS NULL';
     _hasValue = true;
   }
 
+  /// Requires the column not to be `NULL`. Reading this getter sets the
+  /// condition.
   void get isNotNull {
     _raw = 'IS NOT NULL';
     _hasValue = true;
   }
 
+  /// Requires the column to be equal to [value].
   void equals(bool value) {
     _change('=', value);
   }
 
+  /// Requires the column not to be equal to [value].
   void notEquals(bool value) {
     _change('!=', value);
   }
 }
 
+/// Builds the conditions on a column of dates or times.
+///
+/// A condition on the whole value replaces the last. Those on its parts, such as
+/// [year], are added to it.
 class DateTimeSqlExpressionBuilder extends SqlExpressionBuilder<DateTime> {
   NumericSqlExpressionBuilder<int>? _year,
       _month,
@@ -398,18 +479,30 @@ class DateTimeSqlExpressionBuilder extends SqlExpressionBuilder<DateTime> {
   /// A predicate for the column it is given, when one was set directly.
   String Function(String column)? _raw;
 
+  /// Creates a builder for the column [columnName] of [query].
   DateTimeSqlExpressionBuilder(super.query, super.columnName);
 
+  /// Builds a condition on the year of the column.
   NumericSqlExpressionBuilder<int> get year =>
       _year ??= NumericSqlExpressionBuilder(query, 'year');
+
+  /// Builds a condition on the month of the column.
   NumericSqlExpressionBuilder<int> get month =>
       _month ??= NumericSqlExpressionBuilder(query, 'month');
+
+  /// Builds a condition on the day of the column.
   NumericSqlExpressionBuilder<int> get day =>
       _day ??= NumericSqlExpressionBuilder(query, 'day');
+
+  /// Builds a condition on the hour of the column.
   NumericSqlExpressionBuilder<int> get hour =>
       _hour ??= NumericSqlExpressionBuilder(query, 'hour');
+
+  /// Builds a condition on the minute of the column.
   NumericSqlExpressionBuilder<int> get minute =>
       _minute ??= NumericSqlExpressionBuilder(query, 'minute');
+
+  /// Builds a condition on the second of the column.
   NumericSqlExpressionBuilder<int> get second =>
       _second ??= NumericSqlExpressionBuilder(query, 'second');
 
@@ -449,30 +542,44 @@ class DateTimeSqlExpressionBuilder extends SqlExpressionBuilder<DateTime> {
     return true;
   }
 
+  /// Requires the column to be before [value].
   bool operator <(DateTime value) => _change('<', value, true);
 
+  /// Requires the column to be at or before [value].
   bool operator <=(DateTime value) => _change('<=', value, true);
 
+  /// Requires the column to be after [value].
   bool operator >(DateTime value) => _change('>', value, true);
 
+  /// Requires the column to be at or after [value].
   bool operator >=(DateTime value) => _change('>=', value, true);
 
+  /// Requires the column to be equal to [value], or to its date if [includeTime]
+  /// is `false`.
   void equals(DateTime value, {bool includeTime = true}) {
     _change('=', value, includeTime != false);
   }
 
+  /// Requires the column to be before [value], or its date if [includeTime] is
+  /// `false`.
   void lessThan(DateTime value, {bool includeTime = true}) {
     _change('<', value, includeTime != false);
   }
 
+  /// Requires the column to be at or before [value], or its date if
+  /// [includeTime] is `false`.
   void lessThanOrEqualTo(DateTime value, {bool includeTime = true}) {
     _change('<=', value, includeTime != false);
   }
 
+  /// Requires the column to be after [value], or its date if [includeTime] is
+  /// `false`.
   void greaterThan(DateTime value, {bool includeTime = true}) {
     _change('>', value, includeTime != false);
   }
 
+  /// Requires the column to be at or after [value], or its date if [includeTime]
+  /// is `false`.
   void greaterThanOrEqualTo(DateTime value, {bool includeTime = true}) {
     _change('>=', value, includeTime != false);
   }
@@ -485,6 +592,8 @@ class DateTimeSqlExpressionBuilder extends SqlExpressionBuilder<DateTime> {
         placeholders.isEmpty ? 'FALSE' : '$column IN ($placeholders)';
   }
 
+  /// Requires the column to be none of [values]. Every row matches an empty
+  /// list.
   void isNotIn(Iterable<DateTime> values) {
     var placeholders = _bindAll(values);
     _raw = (column) =>
@@ -496,23 +605,28 @@ class DateTimeSqlExpressionBuilder extends SqlExpressionBuilder<DateTime> {
     return values.map(_bind).join(', ');
   }
 
+  /// Requires the column to be from [lower] to [upper], both included.
   void isBetween(DateTime lower, DateTime upper) {
     _unbind();
     var l = _bind(lower), u = _bind(upper);
     _raw = (column) => '$column BETWEEN $l AND $u';
   }
 
+  /// Requires the column to be less than [lower] or greater than [upper].
   void isNotBetween(DateTime lower, DateTime upper) {
     _unbind();
     var l = _bind(lower), u = _bind(upper);
     _raw = (column) => '$column NOT BETWEEN $l AND $u';
   }
 
+  /// Requires the column to be `NULL`. Reading this getter sets the condition.
   void get isNull {
     _unbind();
     _raw = (column) => '${_nullColumn ?? column} IS NULL';
   }
 
+  /// Requires the column not to be `NULL`. Reading this getter sets the
+  /// condition.
   void get isNotNull {
     _unbind();
     _raw = (column) => '${_nullColumn ?? column} IS NOT NULL';
@@ -549,6 +663,8 @@ class DateTimeSqlExpressionBuilder extends SqlExpressionBuilder<DateTime> {
   }
 }
 
+/// Builds the conditions on a column of JSON, whose value is a [T] with
+/// properties named by a [K]. All of them must hold.
 abstract class JsonSqlExpressionBuilder<T, K> extends SqlExpressionBuilder<T> {
   final List<JsonSqlExpressionBuilderProperty> _properties = [];
   bool _hasValue = false;
@@ -556,8 +672,10 @@ abstract class JsonSqlExpressionBuilder<T, K> extends SqlExpressionBuilder<T> {
   String? _op;
   String? _raw;
 
+  /// Creates a builder for the column [columnName] of [query].
   JsonSqlExpressionBuilder(super.query, super.columnName);
 
+  /// A new builder of conditions on the property [name] of the JSON.
   JsonSqlExpressionBuilderProperty operator [](K name) {
     var p = _property(name);
     _properties.add(p);
@@ -572,6 +690,7 @@ abstract class JsonSqlExpressionBuilder<T, K> extends SqlExpressionBuilder<T> {
     for (var p in _properties) ...?p.typed?.boundParameterNames,
   ];
 
+  /// Whether the column is tested for `NULL`, or a property has a condition.
   bool get hasRaw => _raw != null || _properties.any((p) => p.hasValue);
 
   @override
@@ -587,11 +706,14 @@ abstract class JsonSqlExpressionBuilder<T, K> extends SqlExpressionBuilder<T> {
     return _hasValue = true;
   }
 
+  /// Requires the column to be `NULL`. Reading this getter sets the condition.
   void get isNull {
     _raw = 'IS NULL';
     _hasValue = true;
   }
 
+  /// Requires the column not to be `NULL`. Reading this getter sets the
+  /// condition.
   void get isNotNull {
     _raw = 'IS NOT NULL';
     _hasValue = true;
@@ -611,16 +733,20 @@ abstract class JsonSqlExpressionBuilder<T, K> extends SqlExpressionBuilder<T> {
     for (var p in _properties) ...p._predicates(column),
   ].join(' AND ');
 
+  /// Requires the JSON to contain [value], as PostgreSQL's `@>` does.
   void contains(T value) {
     _change('@>', value);
   }
 
+  /// Requires the column to be equal to [value].
   void equals(T value) {
     _change('=', value);
   }
 }
 
+/// Builds the conditions on a column of JSON objects.
 class MapSqlExpressionBuilder extends JsonSqlExpressionBuilder<Map, String> {
+  /// Creates a builder for the column [columnName] of [query].
   MapSqlExpressionBuilder(super.query, super.columnName);
 
   @override
@@ -628,16 +754,21 @@ class MapSqlExpressionBuilder extends JsonSqlExpressionBuilder<Map, String> {
     return JsonSqlExpressionBuilderProperty(this, name, false);
   }
 
+  /// Requires the object to have the key [key], with a value that is not `null`.
   void containsKey(String key) {
     this[key].isNotNull;
   }
 
+  /// Requires the object to have the key [key], with the value [value].
   void containsPair(dynamic key, dynamic value) {
     contains({key: value});
   }
 }
 
+/// Builds the conditions on a column of JSON arrays, whose properties are named
+/// by their index.
 class ListSqlExpressionBuilder extends JsonSqlExpressionBuilder<List, int> {
+  /// Creates a builder for the column [columnName] of [query].
   ListSqlExpressionBuilder(super.query, super.columnName);
 
   @override
@@ -649,21 +780,36 @@ class ListSqlExpressionBuilder extends JsonSqlExpressionBuilder<List, int> {
   }
 }
 
+/// Builds the conditions on a property of a JSON column.
+///
+/// To compare its value, read it as a type first, such as with [asString]. It
+/// can be read as one type only: another throws a [StateError].
 class JsonSqlExpressionBuilderProperty {
+  /// The builder of the column.
   final JsonSqlExpressionBuilder builder;
+
+  /// The key or index of the property.
   final String name;
+
+  /// Whether [name] is the index of an array, not a key.
   final bool isInt;
   SqlExpressionBuilder? _typed;
 
+  /// Creates a builder for the property [name] of the column of [builder].
   JsonSqlExpressionBuilderProperty(this.builder, this.name, this.isInt);
 
   /// `IS NULL` or `IS NOT NULL`, when checked.
   String? _nullCheck;
 
+  /// The builder of the type the property is read as, or `null` if none was
+  /// chosen.
   SqlExpressionBuilder? get typed => _typed;
 
+  /// Whether a condition was set.
   bool get hasValue => _nullCheck != null || _typed?.hasValue == true;
 
+  /// The condition on the typed value, or `null` if there is none. The tests of
+  /// [isNull] and [isNotNull] are not part of it.
   String? compile() => _typed?.compile();
 
   /// This property's predicates, on the JSON in [column], in the SQL of the
@@ -715,6 +861,7 @@ class JsonSqlExpressionBuilderProperty {
     }
   }
 
+  /// The property as text, in the SQL of the current dialect.
   String get nameString => nameFor(builder.columnName);
 
   /// The index or the key of this property, as PostgreSQL's SQL: a `'` in a
@@ -753,42 +900,53 @@ class JsonSqlExpressionBuilderProperty {
   String nameFor(String column) =>
       _JsonSql.of(currentDialect).text(column, this);
 
+  /// Requires the property to exist and not to be a JSON `null`. Reading this
+  /// getter sets the condition.
   void get isNotNull {
     _nullCheck = 'IS NOT NULL';
   }
 
+  /// Requires the property to be missing or a JSON `null`. Reading this getter
+  /// sets the condition.
   void get isNull {
     _nullCheck = 'IS NULL';
   }
 
+  /// Reads the property as text.
   StringSqlExpressionBuilder? get asString {
     return _set(() => StringSqlExpressionBuilder(builder.query, nameString));
   }
 
+  /// Reads the property as a boolean.
   BooleanSqlExpressionBuilder? get asBool {
     return _set(() => BooleanSqlExpressionBuilder(builder.query, nameString));
   }
 
+  /// Reads the property as a date and time.
   DateTimeSqlExpressionBuilder? get asDateTime {
     return _set(() => DateTimeSqlExpressionBuilder(builder.query, nameString));
   }
 
+  /// Reads the property as a number.
   NumericSqlExpressionBuilder<double>? get asDouble {
     return _set(
       () => NumericSqlExpressionBuilder<double>(builder.query, nameString),
     );
   }
 
+  /// Reads the property as an integer.
   NumericSqlExpressionBuilder<int>? get asInt {
     return _set(
       () => NumericSqlExpressionBuilder<int>(builder.query, nameString),
     );
   }
 
+  /// Reads the property as a JSON object.
   MapSqlExpressionBuilder? get asMap {
     return _set(() => MapSqlExpressionBuilder(builder.query, nameString));
   }
 
+  /// Reads the property as a JSON array.
   ListSqlExpressionBuilder? get asList {
     return _set(() => ListSqlExpressionBuilder(builder.query, nameString));
   }

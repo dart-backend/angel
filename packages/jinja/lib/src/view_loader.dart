@@ -25,6 +25,7 @@ class ViewLoader extends Loader {
   /// The normalized absolute path of the views directory.
   final String root;
 
+  /// The extensions a template may have, without their dots.
   final Set<String> extensions;
 
   /// Whether symbolic links within the views directory are followed. Links
@@ -37,6 +38,8 @@ class ViewLoader extends Loader {
   /// The sources read, by path; `null` for one that is not found.
   final Map<String, String?> _sources = {};
 
+  /// Creates a loader of the views directory [path]. Tags start with
+  /// [blockStart] in its templates.
   ViewLoader(
     String path, {
     required this.extensions,
@@ -93,7 +96,7 @@ class ViewLoader extends Loader {
     return p.isWithin(root, filePath) ? filePath : null;
   }
 
-  /// Whether [resolvedFilePath], the file at [filePath] with links resolved,
+  /// Whether [resolvedFile], the file at [filePath] with links resolved,
   /// stays inside [resolvedRoot], and follows no link unless [followLinks].
   bool _isAllowed(String filePath, String resolvedRoot, String resolvedFile) {
     if (!p.isWithin(resolvedRoot, resolvedFile)) return false;

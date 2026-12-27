@@ -53,6 +53,7 @@ class TwitterStrategy<TUser> extends AuthStrategy<TUser> {
   // Request token -> its secret, oldest first.
   final LinkedHashMap<String, (String, DateTime)> _pending = LinkedHashMap();
 
+  /// Creates a strategy that signs users in with Twitter.
   TwitterStrategy(
     this.options,
     this.verifier,
@@ -261,6 +262,7 @@ class TwitterStrategy<TUser> extends AuthStrategy<TUser> {
   }
 }
 
+/// An error of a login with Twitter.
 class TwitterAuthorizationException implements Exception {
   /// The message associated with this exception.
   final String message;
@@ -268,6 +270,7 @@ class TwitterAuthorizationException implements Exception {
   /// Whether the user denied the authorization attempt.
   final bool isDenial;
 
+  /// Creates an exception of [message].
   TwitterAuthorizationException(this.message, this.isDenial);
 
   @override

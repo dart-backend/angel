@@ -1,5 +1,6 @@
 import 'schema.dart';
 
+/// A change of the database's schema, which can be undone.
 abstract class Migration {
   /// The name of the migration, which identifies it in the `migrations` table
   /// of the database, so it must be unique.
@@ -19,6 +20,9 @@ abstract class Migration {
   /// run cannot be told otherwise.
   String? get legacyPath => null;
 
+  /// Makes the change, on [schema].
   void up(Schema schema);
+
+  /// Undoes the change that [up] makes, on [schema].
   void down(Schema schema);
 }

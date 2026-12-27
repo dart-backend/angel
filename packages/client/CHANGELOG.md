@@ -1,46 +1,53 @@
 # Change Log
 
+## 10.1.1
+
+### Fixes in 10.1.1
+
+* **Security:** A sign-in no longer logs its response headers, which hold the JWT. Delete such entries from logs you keep
+* **Security:** In a browser, `logout` also removes the `user` from the `localStorage`
+* **Security:** The `authToken` is sent only to the server of the base URL. For another server of yours, set the `authorization` header yourself
+* **Relative URLs:** `get`, `post` and the others resolve relative URLs against the client's base URL. `foo` is under its path, `/foo` is at the root of its host
+* **Signing in:** The `Rest` of `io.dart` and `flutter.dart` keeps the token of a sign-in for later requests, as in a browser
+* **Signing in:** A sign-in with credentials is sent without the earlier token. Of several at once, the last to succeed counts, and none counts after a `logout` or `close`
+* **WebSockets clients:** `get`, `post`, `authenticate` and the others work with a `ws` or `wss` base URL
+* **`ServiceList`:** Items without an id are no longer mistaken for each other, and an item that cannot be compared is an error of `onChange`
+* **`reviveJwt`:** Works in a browser when the `localStorage` has no token
+* **Blocked popups:** `authenticateViaPopup` gives a `401` if the browser blocks the popup, instead of never ending
+
 ## 10.1.0
 
 ### Changes in 10.1.0
 
-* **SDK:** Requires Dart 3.14 or later, where it required 3.13
-* **Dev dependencies:** `build_web_compilers` 4.10.0 or later, where it was 4.8.0
+* **SDK:** Requires Dart 3.14 or later
+* **Dev dependencies:** `build_web_compilers` 4.10.0
 
 ## 10.0.1
 
 ### Fixes in 10.0.1
 
-* **Browser:** An app that imports `package:angel3_client/browser.dart` compiles to JavaScript, where dart2js failed with `Function converted via 'toJS' contains invalid types in its function signature` (in `authenticateViaPopup`)
+* **Browser:** Apps that import `package:angel3_client/browser.dart` compile to JavaScript
 
 ## 10.0.0
 
 ### Breaking changes in 10.0.0
 
-* **Breaking:** The streams of the client, its services and `ServiceList` are broadcast streams: events are not kept for later listeners, so memory no longer grows without bound, and `close()` completes without listeners, where it never returned
-* **Breaking:** A REST service is a `Service<Id, Data>`, so `service<String, Todo>()` works, where only a nullable type such as `Todo?` did. Its methods return `Data` and throw an `AngelHttpException` on an error, also when its stream has a listener, where they returned `null`
-* **Breaking:** Removed `belatuk_json_serializer` and the `type` parameter of `service()`, which needed `dart:mirrors`. Pass a `deserializer` instead, such as `(x) => TodoSerializer.fromMap(x as Map)`; without one, a service returns the decoded JSON. Objects sent to the server need a `toJson()`
-* **Breaking:** Removed `RestService`: `Rest.service()` returns a `BaseAngelService`, like the other clients
-* **Breaking:** An id is encoded as one segment of the URL path: `read('a/b')` requests `/todos/a%2Fb`, not `/todos/a/b`. Pass ids unencoded, or they are encoded twice. An empty id, `.` and `..` throw an `ArgumentError`
-* **Breaking:** A list param is sent as one param per value, `?tag=a&tag=b`, not `?tag=[a, b]`, and an empty list throws an `ArgumentError`. The query of the client's base URL is kept when params are passed
+* **Breaking:** All streams are broadcast streams: events are not kept for later listeners
+* **Breaking:** A REST service is a `Service<Id, Data>`, so use `service<String, Todo>()`, without `?`. Its methods throw an `AngelHttpException` on an error, instead of returning `null`
+* **Breaking:** Removed the `type` parameter of `service()`, which needed `dart:mirrors`. Pass a `deserializer`, such as `(x) => TodoSerializer.fromMap(x as Map)`. Objects sent to the server need a `toJson()`
+* **Breaking:** Removed `RestService`: `Rest.service()` returns a `BaseAngelService`
+* **Breaking:** Ids are encoded in the URL: `read('a/b')` requests `/todos/a%2Fb`. Pass them unencoded. An empty id, `.` and `..` throw an `ArgumentError`
+* **Breaking:** A list param is sent as `?tag=a&tag=b`, not `?tag=[a, b]`. An empty list throws an `ArgumentError`
 
 ### Fixes in 10.0.0
 
-* **Errors:** A JSON body that is not an object no longer hides the server's error, and an error reports the response's status, also when the body has another `status_code`
-* **Failures after a successful response:** A failure such as a deserializer error is a 500, not the response's 2xx. The `AngelHttpException` carries the original error as `error`
-* **Error responses:** Reported once: a listener of `onIndexed`, `onRead` and the other streams gets only the `AngelHttpException`, without a second error from reading the body
-* **`Rest.service`:** Uses the `deserializer` it is given
-* **Data that cannot be encoded:** `create`, `modify` and `update` throw an `ArgumentError` for an object without a `toJson()`. An error thrown by a `toJson()` is thrown as it is
-* **Closed clients:** An `authenticate` response that arrives after `close()` is returned, where adding it to the closed `onAuthenticated` threw a `StateError`. A request still being sent when `close()` closes the HTTP client fails as before
-* **Closed services:** A response that arrives after the service is closed is returned or thrown, where adding it to the closed stream threw a `StateError`
-* **Typed services without a deserializer:** The error says to pass a `deserializer` when the JSON is not a `Data`, and says so when the body of `read`, `create`, `modify`, `update` or `remove` is `null`, where it was an unhandled exception. `index` still skips items deserialized to `null`
-* **Error responses that are not JSON:** The `AngelHttpException` has no `error` or stack trace of the internal `FormatException`, and an error response added to a stream has a stack trace
-* **Mapped services:** `create` passes on its `params`, and `index` passes on a `null` result, such as from a WebSocket service, where it threw
+* **Errors:** An `AngelHttpException` has the response's status and the server's message, and is reported once. A failure in the client itself, such as in a deserializer, is a `500` with the original `error`
+* **Invalid data:** `create`, `modify` and `update` throw an `ArgumentError` for an object without a `toJson()`. The error for undecoded data says to pass a `deserializer`
+* **Closing:** A response that arrives after a client or service is closed no longer throws a `StateError`
+* **`Rest.service`:** Uses its `deserializer`
+* **Mapped services:** `create` passes on its `params`, and `index` a `null` result
 * **URLs:** No longer end in `?` without params
-* **`ServiceList`:** Passes the errors of the service's streams on to `onChange`, where they were uncaught, and `close` cancels its subscriptions to the service
-* **Tests:** No longer use `MirrorsReflector`
-* **Docs:** The README tells how to install and use the package
-
+* **`ServiceList`:** Passes service errors to `onChange`, and `close` cancels its subscriptions
 
 ## 9.1.0
 

@@ -13,7 +13,7 @@ Add the following to your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  angel3_rethinkdb: ^10.1.0
+  angel3_rethinkdb: ^10.1.1
 ```
 
 `belatuk-rethinkdb` driver will be used for connecting to RethinkDB.
@@ -63,6 +63,14 @@ A listener on the server that should run once per change can skip the events who
 `remove(null)`, which removes every record matching the query, is told by the changefeed's events of each record, which are broadcast, and not by its own event, which has `broadcast: false`: a `ws:filter` in its `params` does not apply to them.
 
 `create` gives a record without a primary key a random UUID under it, as RethinkDB does, so that the changefeed's event of it is known for the service's change. The primary key is the table's (from `info`), `id` unless it was created with another. If `info` fails, as for a user not allowed it, the service takes it to be `id`, logs a warning, and looks it up again on its next write.
+
+A changefeed takes a moment to start. Before a change that must fire its event, as in a test, wait for `changefeedStarted`:
+
+```dart
+var service = RethinkService(conn, r.table('todos'));
+app.use('/todos', service);
+await service.changefeedStarted;
+```
 
 ## CRUD
 
@@ -150,4 +158,4 @@ The breaking changes of each release are listed in the [CHANGELOG](CHANGELOG.md)
 
 * **One record**: `read`, `modify`, `update` and `remove` of one record ignore `query`, which could make them reach every record it matched.
 * **Ids**: `modify` and `update` act on the id in the path, not an `id` in the body. `modify` of a missing id is a `404`, and `update` creates it.
-* **Driver**: requires `belatuk_rethinkdb` 2.0.0. A query on a closed connection throws an `RqlDriverError`, and the queries waiting for a reply fail when the connection closes; see its changelog.
+* **Driver**: requires `belatuk_rethinkdb` 2.0.0 (2.1.0 since version 10.1.1). A query on a closed connection throws an `RqlDriverError`, and the queries waiting for a reply fail when the connection closes; see its changelog.

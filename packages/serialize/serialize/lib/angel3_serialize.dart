@@ -7,6 +7,7 @@ export 'package:collection/collection.dart';
 /// ignored by `fromMap`, unless [canSerialize] or [canDeserialize] allow one
 /// direction.
 class Exclude extends SerializableField {
+  /// Excludes a field, in both directions by default.
   const Exclude({super.canDeserialize, super.canSerialize})
     : super(exclude: true);
 }
@@ -18,15 +19,18 @@ class Exclude extends SerializableField {
 /// Marks a field as not accepting `null` values.
 const SerializableField notNull = SerializableField(isNullable: false);
 
+/// Excludes a field from serialization, as `@exclude`; see [Exclude].
 const Exclude exclude = Exclude();
 
 /// Shorthand for [SerializableField].
 class DefaultsTo extends SerializableField {
+  /// Gives a field the default value [value].
   const DefaultsTo(dynamic value) : super(defaultValue: value);
 }
 
 /// Shorthand for [SerializableField].
 class HasAlias extends SerializableField {
+  /// Gives a field the name [name] in its serialized form.
   const HasAlias(String name) : super(alias: name);
 }
 
@@ -74,6 +78,7 @@ class SerializableField {
   /// specify `serializesTo: String`.
   final Type? serializesTo;
 
+  /// Creates the options of a field.
   const SerializableField({
     this.alias,
     this.defaultValue,
@@ -90,6 +95,7 @@ class SerializableField {
 
 /// Marks a class as eligible for serialization.
 class Serializable {
+  /// Creates the options of a class.
   const Serializable({
     this.serializers = const [Serializers.map, Serializers.json],
     this.autoSnakeCaseNames = true,
@@ -107,13 +113,18 @@ class Serializable {
   final List<Object> includeAnnotations;
 }
 
+/// Marks a class as eligible for serialization, as `@serializable`, with the
+/// default options of [Serializable].
 const Serializable serializable = Serializable();
 
-/// Used by `package:angel_serialize_generator` to reliably identify generated models.
+/// Used by `package:angel3_serialize_generator` to reliably identify generated models.
 class GeneratedSerializable {
+  /// Marks a generated model. Generated code does this.
   const GeneratedSerializable();
 }
 
+/// Marks a generated model, as `@generatedSerializable`; see
+/// [GeneratedSerializable].
 const GeneratedSerializable generatedSerializable = GeneratedSerializable();
 
 /// The supported serialization types.

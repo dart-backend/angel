@@ -4,58 +4,53 @@
 
 ### Changes in 10.3.0
 
-* **SDK:** Requires Dart 3.14 or later, where it required 3.13
+* **SDK:** Requires Dart 3.14 or later
 
 ### Fixes in 10.3.0
 
-* **Reconnecting:** A query on a connection that the server closed, as on a restart, is sent again on a new connection with `postgres` 3.7.1 too, whose changed error message was not recognized
+* **Reconnecting:** A query on a connection that the server closed is sent again, also with `postgres` 3.7.1
 
 ## 10.2.0
 
 ### New in 10.2.0
 
-* **Errors:** `PostgreSqlExecutor` and `PostgreSqlPoolExecutor` classify the errors of the database (`classifyError`), as a unique, `NOT NULL` or foreign key violation, or an invalid value, with the column and constraint. `classifyPostgresError` is the function they use. Requires `angel3_orm` 10.3.0
+* **Errors:** The executors classify database errors (`classifyError`), such as a unique violation. Requires `angel3_orm` 10.3.0
 
 ## 10.1.0
 
 ### Breaking changes in 10.1.0
 
-* **Breaking:** PostgreSQL 16 or later is required, where it was 14
+* **Breaking:** PostgreSQL 16 or later is required, not 14
 
 ### Fixes in 10.1.0
 
-* **Queries:** `PostgreSqlExecutor` and `PostgreSqlPoolExecutor` leave out a value a query does not use, which the driver names as it rejects it, so that one set by hand and named only in a comment of `where.raw` does not fail the query
+* **Queries:** A value that a query does not use no longer makes it fail
 
 ## 10.0.3
 
 ### New in 10.0.3
 
-* **`PostgreSqlPoolExecutor`:** Runs its queries as `PostgreSqlExecutor` does, so it logs them, and the errors of the database, at `FINE`
+* **Logging:** `PostgreSqlPoolExecutor` logs its queries and errors at `FINE`
 
 ### Fixes in 10.0.3
 
-* **Logging:** The values of a query, which may be passwords or personal data, are logged only in debug mode, with assertions enabled, where `PostgreSqlExecutor` logged them at `FINE`. Requires `angel3_orm` 10.0.2
-* **Logging:** An error of the database is logged without the values of the row, which its detail, hint and quoted text may hold, but with its code, message, table, column and constraint. In debug mode, it is logged in full
-* **Logging:** An error of a query is logged at `FINE`, with its stack trace, where it was logged at `WARNING` without it, as it is thrown to the caller, who may expect it, as a unique violation. A broken connection is still logged at `WARNING`
-* **`PostgreSqlExecutor`:** Queries that fail on a broken connection at the same time share one new session, where each opened one, and all but one were left open; the broken connection is closed, forced, and a failure to close it is logged, where it was an unhandled error
-* **`PostgreSqlExecutor`:** With an endpoint, a connection that broke, as during a query, is replaced before the next query runs; a query that was sent when it broke is thrown, not sent again, as it may have run, and only one that was not sent is sent again, on the new connection
-* **`PostgreSqlExecutor`:** After `close`, no new connection is opened, and one being opened to replace a broken connection is closed once opened, where it was left open
-* **`PostgreSqlExecutor`:** With an endpoint, `transaction` runs on a new connection when the one it has broke, as when the database restarted, where it failed until a query replaced it; it shares the new connection with the queries that replace it at the same time
-* **`PostgreSqlExecutor`:** Without an endpoint, a query on a broken connection throws the error of the connection, not `Unable to create new connection`. It warns once that the connection cannot be replaced. To let it reconnect, give its `endpoint` and `settings`
-* **Docs:** The fix of `PostgreSqlPoolExecutor` in 10.0.2 made a delete work too, which failed with the same `syntax error at or near "RETURNING"` as an insert; its entry names inserts only
+* **Security:** Values of queries and rows are logged only in debug mode, as they may be personal data. Requires `angel3_orm` 10.0.2
+* **Logging:** Query errors are logged at `FINE`, as they are also thrown. Broken connections are logged at `WARNING`
+* **Reconnecting:** `PostgreSqlExecutor` with an `endpoint` replaces a broken connection once, also for a `transaction`, and not after `close`. A query that may have run is not sent again
+* **Reconnecting:** Without an `endpoint`, it cannot reconnect: a query throws the connection's error. Give the `endpoint` and `settings`
 
 ## 10.0.2
 
 ### Fixes in 10.0.2
 
-* **`PostgreSqlPoolExecutor`:** An insert works, where it failed with `syntax error at or near "RETURNING"`, as the executor added a `RETURNING` clause after the one `angel3_orm` 10 puts in the insert's `WITH` clause. Its queries are run as given, as by `PostgreSqlExecutor`
+* **`PostgreSqlPoolExecutor`:** Inserts and deletes work, where they failed with `syntax error at or near "RETURNING"`
 
 ## 10.0.1
 
 ### Breaking changes in 10.0.1
 
-* **Breaking:** A local `DateTime` is stored as UTC, and read back as the same moment, where it was shifted by its time-zone offset. Rows written before by an app outside UTC hold local time, and are still read shifted. To fix them, run `SET created_at = created_at AT TIME ZONE '<the app's time zone>' AT TIME ZONE 'UTC'` in an `UPDATE` of each `timestamp` column
-* **Breaking:** A `DateTime` written to a `date` column is the date of its UTC time, so a local midnight east of UTC is the day before. Write a date as `DateTime.utc(year, month, day)`
+* **Breaking:** A local `DateTime` is stored as UTC. Rows that an app outside UTC wrote before are read shifted. To fix them, `UPDATE` each `timestamp` column with `SET created_at = created_at AT TIME ZONE '<the app's time zone>' AT TIME ZONE 'UTC'`
+* **Breaking:** A `DateTime` in a `date` column is the date of its UTC time. Write a date as `DateTime.utc(year, month, day)`
 
 ### Fixes in 10.0.1
 
@@ -65,18 +60,16 @@
 
 ### Breaking changes in 10.0.0
 
-* **Breaking:** An error of a `transaction`, such as a `PgException` of the database or one its callback throws, is thrown as it is, where it was a `StateError('The transaction was cancelled.')` without the error or its stack trace
-* **Breaking:** Requires `angel3_orm` 10, and `postgres` 3.5.20, which handles failed transactions and savepoints correctly
+* **Breaking:** A failed `transaction` throws the original error, such as a `PgException`, not a `StateError`
+* **Breaking:** Requires `angel3_orm` 10 and `postgres` 3.5.20
 
 ### New in 10.0.0
 
-* A transaction can be nested: `transaction` on the executor its callback is given runs in a savepoint, which is rolled back alone if it throws. It threw a `TypeError`. Savepoints at one level run one at a time, and the outer transaction waits for them, even if not awaited. Calling `transaction` on the connection's own executor from inside the callback still throws
+* **Nested transactions:** Call `transaction` on the executor given to the callback: it runs in a savepoint, rolled back alone if it throws
 
 ### Fixes in 10.0.0
 
-* **Pool:** `PostgreSqlPoolExecutor.transaction` behaves as that of `PostgreSqlExecutor`, with savepoints for a transaction nested through the executor its callback is given
-* **Transactions:** A failed transaction is rolled back once, where a second rollback could fail as an uncaught error. Its failure is logged at `fine`, as it is thrown to the caller
-* **Docs:** The README tells how to install and use the package, and how to migrate from 9.x
+* **Transactions:** `PostgreSqlPoolExecutor.transaction` works as that of `PostgreSqlExecutor`. A failed one is rolled back once
 
 ## 9.1.0
 

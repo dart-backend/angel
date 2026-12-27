@@ -16,6 +16,7 @@ class PostgresSchema extends Schema {
 
   PostgresSchema._(this._buf, this._indent);
 
+  /// Creates a schema without changes.
   factory PostgresSchema() => PostgresSchema._(StringBuffer(), 0);
 
   /// Runs the SQL of the schema with [session], and throws if it fails: in a
@@ -41,6 +42,7 @@ class PostgresSchema extends Schema {
     return result.affectedRows;
   }
 
+  /// The SQL of the changes made so far.
   String compile() => _buf.toString();
 
   void _writeln(String str) {

@@ -5,6 +5,7 @@ import 'package:logging/logging.dart';
 import 'package:angel3_framework/angel3_framework.dart';
 
 import '../options.dart';
+import '../request_user.dart';
 import '../strategy.dart';
 
 /// Determines the validity of an incoming username and password.
@@ -15,11 +16,13 @@ typedef LocalAuthVerifier<User> = FutureOr<User?> Function(
 );
 
 /// Authenticates a user of a username and password, of the form of the
-/// request, or, if [allowBasic], of an `Authorization: Basic` header.
+/// request, or, if [allowBasic] or [forceBasic], of an
+/// `Authorization: Basic` header.
 ///
-/// Of no user, it returns `null`, so that [AngelAuth.authenticate] tries
+/// Of no user, it returns `null`, so that `AngelAuth.authenticate` tries
 /// its next strategy, or, of the last, answers a 401, or redirects to its
-/// `failureRedirect`. Of Basic credentials that are not valid, or if
+/// `failureRedirect`. A form that cannot be read, as malformed JSON, is a 400,
+/// and one that is too large a 413. Of Basic credentials that are not valid, or if
 /// [forceBasic], it answers the request itself, of a 401 and a Basic
 /// challenge, and no other strategy is tried.
 class LocalAuthStrategy<User> extends AuthStrategy<User> {
@@ -32,14 +35,30 @@ class LocalAuthStrategy<User> extends AuthStrategy<User> {
   /// with a 401, as those of a form are.
   final RegExp _rgxUsrPass = RegExp(r'^([^:]*):(.*)$', dotAll: true);
 
+  /// Finds the user of a username and password, or returns `null` if they are
+  /// wrong.
   LocalAuthVerifier<User> verifier;
+
+  /// The form field of the username.
   String usernameField;
+
+  /// The form field of the password.
   String passwordField;
+
+  /// The error message for a missing username or password, which is a `400`.
   String invalidMessage;
+
+  /// Whether an `Authorization: Basic` header is accepted as well as a form.
   final bool allowBasic;
+
+  /// Whether an `Authorization: Basic` header is accepted, and a failed login is
+  /// answered with a request for one, for which browsers show a login dialog.
   final bool forceBasic;
+
+  /// The realm of a request for `Basic` credentials, which browsers may show.
   String realm;
 
+  /// Creates a strategy that checks logins with [verifier].
   LocalAuthStrategy(
     this.verifier, {
     this.usernameField = 'username',
@@ -61,8 +80,8 @@ class LocalAuthStrategy<User> extends AuthStrategy<User> {
     User? verificationResult;
 
     // Basic, if allowed and sent; the fields of the body otherwise.
-    var basic = allowBasic
-        ? _rgxBasic.firstMatch(req.headers?.value('authorization') ?? '')
+    var basic = allowBasic || forceBasic
+        ? _rgxBasic.firstMatch(authorizationOf(req) ?? '')
         : null;
 
     if (basic != null) {
@@ -79,10 +98,7 @@ class LocalAuthStrategy<User> extends AuthStrategy<User> {
         return null;
       }
     } else {
-      var body = await req
-          .parseBody()
-          .then((_) => req.bodyAsMap)
-          .catchError((_) => <String, dynamic>{});
+      var body = await _bodyOf(req);
       if (_validateString(body[usernameField]?.toString()) &&
           _validateString(body[passwordField]?.toString())) {
         verificationResult = await verifier(
@@ -114,6 +130,27 @@ class LocalAuthStrategy<User> extends AuthStrategy<User> {
     // or, of the last, answers a 401, or redirects to its `failureRedirect`.
     _log.info('Not authenticated');
     return null;
+  }
+
+  /// The fields of the body of [req]: none of an empty one. Throws the error of
+  /// one that cannot be read, as a 400 or a 413, unless [forceBasic], which asks
+  /// for a password anyway.
+  Future<Map<String, dynamic>> _bodyOf(RequestContext req) async {
+    try {
+      await req.parseBody();
+      return req.bodyAsMap;
+    } on AngelHttpException catch (e) {
+      var headers = req.headers;
+      var isEmpty =
+          headers == null ||
+          (headers.contentLength <= 0 && headers['transfer-encoding'] == null);
+      if (!isEmpty && !forceBasic) rethrow;
+      if (!isEmpty) _log.warning('The body of a login could not be read: $e');
+    } catch (e, st) {
+      // As of a handler that has read the stream of the body itself.
+      _log.warning('The body of a login could not be read', e, st);
+    }
+    return {};
   }
 
   /// The username and password of the base64 [credentials] of a Basic

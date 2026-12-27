@@ -10,6 +10,7 @@ import 'detach_test.dart' as detach;
 import 'download_test.dart' as download;
 import 'encoders_buffer_test.dart' as encoders_buffer;
 import 'env_test.dart' as env;
+import 'error_headers_test.dart' as error_headers;
 import 'exception_test.dart' as exception;
 import 'extension_test.dart' as extension_test;
 import 'find_one_test.dart' as find_one;
@@ -52,6 +53,7 @@ void main() {
   group('download', download.main);
   group('encoders_buffer', encoders_buffer.main);
   group('env', env.main);
+  group('error_headers', error_headers.main);
   group('exception', exception.main);
   group('extension', extension_test.main);
   group('find_one', find_one.main);

@@ -210,7 +210,7 @@ Future<bool> _runAround(
   return completed ?? await running;
 }
 
-/// The handlers of the routes of [pipeline], one after another, each route's
+/// The handlers of the routes of `pipeline`, one after another, each route's
 /// with those of the annotations of the last (see [withAnnotationHandlers]).
 class PipelineHandlers implements Iterator<RequestHandler> {
   final Iterator<RoutingResult<RequestHandler>> _routes;
@@ -220,6 +220,8 @@ class PipelineHandlers implements Iterator<RequestHandler> {
   /// Those of the app that serves the request, and of the apps mounted on it.
   late final List<Reflector> _reflectors = reflectorsOf(_app);
 
+  /// Iterates over the handlers of [pipeline], for a request that the app
+  /// served.
   PipelineHandlers(
     MiddlewarePipelineIterator<RequestHandler> pipeline,
     this._app,

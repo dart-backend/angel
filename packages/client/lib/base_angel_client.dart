@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:http/http.dart';
 import 'package:path/path.dart';
 import 'package:logging/logging.dart';
+import 'package:meta/meta.dart';
 
 import 'angel3_client.dart';
 
@@ -44,6 +45,10 @@ Uri _withQuery(Uri url, Map<String, dynamic>? params) {
 bool _invalid(Response response) =>
     response.statusCode < 200 || response.statusCode >= 300;
 
+/// The exception that stands for the error response [response].
+///
+/// It is the server's own error if the body holds one. [message] is used if the
+/// body has none.
 AngelHttpException failure(
   Response response, {
   error,
@@ -112,11 +117,23 @@ AngelHttpException _failure(
   );
 }
 
+/// The base of the clients of each platform, which send their requests with a
+/// [BaseClient].
 abstract class BaseAngelClient extends Angel {
   final _log = Logger('BaseAngelClient');
   final StreamController<AngelAuthResult> _onAuthenticated =
       StreamController<AngelAuthResult>.broadcast();
   final List<Service> _services = [];
+
+  /// How often this was signed out, or closed, so that a sign-in that was sent
+  /// before does not sign it in again.
+  int _signOuts = 0;
+
+  /// How many sign-ins were sent, and which of them the last was that signed
+  /// this in, so that an earlier one, answered later, does not replace it.
+  int _signInsSent = 0, _signedInBy = 0;
+
+  /// Sends the requests.
   final BaseClient client;
 
   final Context _p = Context(style: Style.url);
@@ -124,6 +141,7 @@ abstract class BaseAngelClient extends Angel {
   @override
   Stream<AngelAuthResult> get onAuthenticated => _onAuthenticated.stream;
 
+  /// Creates a client of the server at [baseUrl], a [String] or a [Uri].
   BaseAngelClient(this.client, baseUrl) : super(baseUrl);
 
   @override
@@ -133,6 +151,8 @@ abstract class BaseAngelClient extends Angel {
     String authEndpoint = '/auth',
   }) async {
     type ??= 'token';
+    var signOuts = _signOuts;
+    var signIn = ++_signInsSent;
 
     var segments = baseUrl.pathSegments
         .followedBy(_p.split(authEndpoint))
@@ -140,17 +160,24 @@ abstract class BaseAngelClient extends Angel {
 
     //var p1 = p.joinAll(segments).replaceAll('\\', '/');
 
-    var url = baseUrl.replace(path: _p.joinAll(segments));
+    var url = _overHttp(baseUrl).replace(path: _p.joinAll(segments));
     Response response;
 
     if (credentials != null) {
-      response = await post(
-        url,
-        body: json.encode(credentials),
-        headers: _writeHeaders,
-      );
+      var body = json.encode(credentials);
+      // Without the token of an earlier sign-in, whose user the server would
+      // keep. A request reads [authToken] before it first waits.
+      var token = authToken;
+      authToken = null;
+      Future<Response> sent;
+      try {
+        sent = sendUnstreamed('POST', url, _writeHeaders, body);
+      } finally {
+        authToken = token;
+      }
+      response = await sent;
     } else {
-      response = await post(url, headers: _writeHeaders);
+      response = await sendUnstreamed('POST', url, _writeHeaders);
     }
 
     if (_invalid(response)) {
@@ -158,9 +185,6 @@ abstract class BaseAngelClient extends Angel {
     }
 
     try {
-      //var v = json.decode(response.body);
-      _log.info(response.headers);
-
       var v = jsonDecode(response.body);
 
       if (v is! Map || !v.containsKey('data') || !v.containsKey('token')) {
@@ -170,6 +194,11 @@ abstract class BaseAngelClient extends Angel {
       }
 
       var r = AngelAuthResult.fromMap(v);
+      // Signed out, or closed, since: the user is not to be signed in again. Nor
+      // to be replaced by that of an earlier sign-in.
+      if (signOuts != _signOuts || signIn < _signedInBy) return r;
+      _signedInBy = signIn;
+      signedIn(r);
       if (!_onAuthenticated.isClosed) _onAuthenticated.add(r);
       return r;
     } on AngelHttpException {
@@ -180,8 +209,19 @@ abstract class BaseAngelClient extends Angel {
     }
   }
 
+  /// Called with the [result] of each sign-in, before [onAuthenticated] gets it.
+  ///
+  /// Not of one that was sent before a [logout] or [close], or before another
+  /// that has signed this in since.
+  ///
+  /// The `Rest` clients keep its token as their [authToken]. By default, this
+  /// does nothing.
+  @protected
+  void signedIn(AngelAuthResult result) {}
+
   @override
   Future<void> close() async {
+    _signOuts++;
     client.close();
     await _onAuthenticated.close();
     await Future.wait(_services.map((s) => s.close())).then((_) {
@@ -191,12 +231,33 @@ abstract class BaseAngelClient extends Angel {
 
   @override
   Future<void> logout() async {
+    _signOuts++;
     authToken = null;
   }
 
+  /// [url], for a request over HTTP: the [baseUrl] of a client of WebSockets is
+  /// of the scheme `ws` or `wss`.
+  static Uri _overHttp(Uri url) => switch (url.scheme) {
+    'ws' => url.replace(scheme: 'http'),
+    'wss' => url.replace(scheme: 'https'),
+    _ => url,
+  };
+
+  /// Whether [url] is of the server of the [baseUrl]: of its scheme, host and
+  /// port. Only requests to it are sent the [authToken].
+  bool _isOwnServer(Uri url) {
+    var own = _overHttp(Uri.base.resolveUri(baseUrl));
+    var other = _overHttp(Uri.base.resolveUri(url));
+    return own.scheme == other.scheme &&
+        own.host == other.host &&
+        own.port == other.port;
+  }
+
+  /// Sends [request], with the [authToken] if it is to the server of the
+  /// [baseUrl]. For another server, set the `authorization` header yourself.
   @override
   Future<StreamedResponse> send(BaseRequest request) async {
-    if (authToken?.isNotEmpty == true) {
+    if (authToken?.isNotEmpty == true && _isOwnServer(request.url)) {
       request.headers['authorization'] ??= 'Bearer $authToken';
     }
     return client.send(request);
@@ -253,16 +314,29 @@ abstract class BaseAngelClient extends Angel {
     return s;
   }
 
+  /// The URL of [url] on the host of the [baseUrl], unless it has its own.
+  ///
+  /// It is under the path of the [baseUrl], unless it starts with a slash. The
+  /// query of the [baseUrl] is kept.
   Uri _join(dynamic url) {
     var u = url is Uri ? url : Uri.parse(url.toString());
     if (u.hasScheme || u.hasAuthority) return u;
-    return u.replace(path: _p.join(baseUrl.path, u.path));
+    var query = [baseUrl.query, u.query].where((q) => q.isNotEmpty).join('&');
+    return _overHttp(baseUrl).replace(
+      path: _p.join(baseUrl.path, u.path),
+      query: query.isEmpty ? null : query,
+    );
   }
 
-  //@override
-  //Future<Response> delete(url, {Map<String, String> headers}) async {
-  //  return sendUnstreamed('DELETE', _join(url), headers);
-  //}
+  @override
+  Future<Response> delete(
+    url, {
+    body,
+    Map<String, String>? headers,
+    Encoding? encoding,
+  }) async {
+    return sendUnstreamed('DELETE', _join(url), headers, body, encoding);
+  }
 
   @override
   Future<Response> get(url, {Map<String, String>? headers}) async {
@@ -317,8 +391,14 @@ class BaseAngelService<Id, Data> extends Service<Id, Data> {
 
   @override
   final BaseAngelClient app;
+
+  /// The URL of the service.
   final Uri baseUrl;
+
+  /// Sends the requests.
   final BaseClient client;
+
+  /// Turns the JSON of a record into a [Data].
   final AngelDeserializer<Data>? deserializer;
 
   final Context _p = Context(style: Style.url);
@@ -358,9 +438,15 @@ class BaseAngelService<Id, Data> extends Service<Id, Data> {
     _onRemoved.close(),
   ]);
 
+  /// Creates a client of the service at [baseUrl], a [String] or a [Uri].
+  ///
+  /// A [deserializer] is needed if the JSON of a record is not a [Data] itself.
   BaseAngelService(this.client, this.app, baseUrl, {this.deserializer})
     : baseUrl = baseUrl is Uri ? baseUrl : Uri.parse(baseUrl.toString());
 
+  /// Turns [x], decoded JSON, into a [Data] with the [deserializer].
+  ///
+  /// Without one, throws a [FormatException] if [x] is not a [Data] itself.
   Data? deserialize(dynamic x) {
     if (deserializer != null) return deserializer!(x);
     if (x is Data?) return x;
@@ -382,13 +468,15 @@ class BaseAngelService<Id, Data> extends Service<Id, Data> {
     );
   }
 
+  /// The body of a request that sends [x], as JSON.
   String makeBody(dynamic x) {
     //return json.encode(x);
     return jsonEncode(x);
   }
 
+  /// Sends [request], with the JWT of [app] if it is to the server of [app].
   Future<StreamedResponse> send(BaseRequest request) {
-    if (app.authToken != null && app.authToken!.isNotEmpty) {
+    if (app.authToken?.isNotEmpty == true && app._isOwnServer(request.url)) {
       request.headers['Authorization'] = 'Bearer ${app.authToken}';
     }
 

@@ -19,7 +19,7 @@ import 'package:logging/logging.dart';
 /// A response of a matching path is buffered to be stored, so it is not
 /// streamed: match only paths whose responses are small and shared.
 class ResponseCache {
-  /// A set of [Patterns] for which responses will be cached.
+  /// A set of [Pattern]s for which responses will be cached.
   ///
   /// For example, you can pass a `Glob` matching `**/*.png` files to catch all PNG images.
   final List<Pattern> patterns = [];
@@ -51,8 +51,10 @@ class ResponseCache {
   /// If `true` (default: `false`), then caching of results will discard URI query parameters and fragments.
   final bool ignoreQueryAndFragment;
 
+  /// Logs the errors of the cache.
   final log = Logger('ResponseCache');
 
+  /// Creates a cache whose responses are kept for [timeout].
   ResponseCache({
     this.timeout = const Duration(minutes: 10),
     this.ignoreQueryAndFragment = false,

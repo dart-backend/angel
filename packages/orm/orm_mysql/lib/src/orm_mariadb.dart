@@ -6,6 +6,8 @@ part of 'orm_mysql.dart';
 /// Of a connection of `mysql_dart`, as [MySqlExecutor]; it works with MySQL
 /// as well as MariaDB.
 class MariaDbExecutor extends MySqlExecutor {
+  /// Creates an executor on [connection], which must be open, that logs to
+  /// [logger].
   MariaDbExecutor(MySQLConnection connection, {Logger? logger})
     : super._(connection, logger ?? Logger('MariaDbExecutor'), utc: true);
 

@@ -17,8 +17,8 @@ abstract class Query<T, Where extends QueryWhere> extends QueryBase<T> {
   final Set<String> _reservedNames = {};
   final List<OrderBy> _orderBy = [];
 
-  // An optional "parent query". If provided, [reserveName] will operate in
-  // the parent's context.
+  /// An optional "parent query". If provided, [reserveName] will operate in
+  /// the parent's context.
   final Query? parent;
 
   /// A map of field names to explicit SQL expressions. The expressions will be aliased
@@ -28,6 +28,8 @@ abstract class Query<T, Where extends QueryWhere> extends QueryBase<T> {
   String? _crossJoin, _groupBy;
   int? _limit, _offset;
 
+  /// Creates a query, which shares its substitution values with [parent] if it
+  /// is given.
   Query({this.parent});
 
   @override
@@ -44,7 +46,7 @@ abstract class Query<T, Where extends QueryWhere> extends QueryBase<T> {
   /// This is usually a generated class.
   QueryValues? get values;
 
-  /// Preprends the [tableName] to the [String], [s].
+  /// Prepends the [tableName] to the [String], [s].
   String adornWithTableName(String s) {
     if (expressions.containsKey(s)) {
       return '(${expressions[s]})';
@@ -146,7 +148,7 @@ abstract class Query<T, Where extends QueryWhere> extends QueryBase<T> {
   ].join();
 
   /// Returns a unique version of [name], which will not produce a collision within
-  /// the context of this [query].
+  /// the context of this query.
   String reserveName(String name) {
     if (parent != null) {
       return parent!.reserveName(name);
@@ -228,7 +230,7 @@ abstract class Query<T, Where extends QueryWhere> extends QueryBase<T> {
 
   /// The records of this query whose [column] is one of [keys], with their
   /// relations, by the value of [column], as text, so that a key of a
-  /// [Model], a `String`, matches that of the column, an `int`: for a
+  /// `Model`, a `String`, matches that of the column, an `int`: for a
   /// relation of records being loaded ([loadRelations]).
   Future<Map<String, List<T>>> getByKeys(
     QueryExecutor executor,
@@ -971,6 +973,9 @@ abstract class Query<T, Where extends QueryWhere> extends QueryBase<T> {
     }
   }
 
+  /// Deletes the rows as [delete] does, and returns the first, if any.
+  ///
+  /// It does not limit the delete to one row: use [limit] for that.
   Future<Optional<T>> deleteOne(QueryExecutor executor) {
     return delete(executor).then(
       (it) =>
@@ -1016,6 +1021,8 @@ abstract class Query<T, Where extends QueryWhere> extends QueryBase<T> {
     };
   }
 
+  /// Inserts [values], and returns the row inserted. The conditions of this
+  /// query are ignored.
   Future<Optional<T>> insert(QueryExecutor executor) =>
       inDialectOf(executor, () => _insert(executor));
 
@@ -1208,6 +1215,9 @@ abstract class Query<T, Where extends QueryWhere> extends QueryBase<T> {
     (it) => it.isEmpty ? Optional.empty() : Optional.of(it.first),
   );
 
+  /// Updates the rows as [update] does, and returns the first, if any.
+  ///
+  /// It does not limit the update to one row: use [limit] for that.
   Future<Optional<T>> updateOne(QueryExecutor executor) {
     return update(executor).then(
       (it) => it.isEmpty ? Optional.empty() : Optional.ofNullable(it.first),

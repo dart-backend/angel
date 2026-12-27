@@ -11,7 +11,7 @@ import 'package:pool/pool.dart';
 /// Values are kept as JSON has them: a [DateTime] given to [create],
 /// [modify] or [update] is stored, and returned, as its ISO 8601 string. To
 /// work with typed values, such as dates, convert them where the meaning of
-/// a field is known, e.g. with a [TypedService] or a model's `fromMap`.
+/// a field is known, e.g. with a `TypedService` or a model's `fromMap`.
 ///
 /// The file is read again when its modification time or its size changes,
 /// so that most edits made outside of the service are picked up. One that
@@ -26,6 +26,8 @@ class JsonFileService extends Service<String, Map<String, dynamic>> {
 
   /// Whether the service made [_store], which it then closes.
   final bool _ownsStore;
+
+  /// The JSON file that holds the records.
   final File file;
 
   /// A service of [file], over [store], or else a [MapService] made with

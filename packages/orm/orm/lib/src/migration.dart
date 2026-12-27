@@ -1,3 +1,4 @@
+/// Some of the reserved words of SQL.
 const List<String> sqlReservedWords = [
   'SELECT',
   'UPDATE',
@@ -61,10 +62,12 @@ class Column {
   final String? expression;
 
   /// Specifies the default value: a [String] is a string literal, which the
-  /// migration runner quotes and escapes, and [RawSql] is SQL, such as
+  /// migration runner quotes and escapes, and `RawSql` is SQL, such as
   /// `RawSql('CURRENT_TIMESTAMP')`.
   final dynamic defaultValue;
 
+  /// Creates a column that is a nullable `varchar` without an index, unless
+  /// given otherwise.
   const Column({
     this.isNullable = true,
     this.length = defaultLength,
@@ -82,15 +85,20 @@ class Column {
   bool get hasExpression => expression != null;
 }
 
+/// A [Column] that is the primary key of its table.
 class PrimaryKey extends Column {
+  /// Creates a primary key of [columnType], which the database numbers itself by
+  /// default.
   const PrimaryKey({ColumnType columnType = ColumnType.serial})
     : super(type: columnType, indexType: IndexType.primaryKey);
 }
 
+/// Marks a field as the primary key, numbered by the database.
 const Column primaryKey = PrimaryKey();
 
 /// Maps to SQL index types.
 enum IndexType {
+  /// No index.
   none,
 
   /// Standard index.
@@ -109,11 +117,21 @@ enum IndexType {
 class ColumnType {
   /// The name of this data type.
   final String name;
+
+  /// Whether the type takes a length, as `varchar(255)` does.
   final bool hasLength;
+
+  /// Whether the type takes a precision, as `numeric(10)` does.
   final bool hasPrecision;
+
+  /// Whether the type takes a scale, as `numeric(10, 2)` does.
   final bool hasScale;
+
+  /// Whether the type has a time zone.
   final bool hasTimezone;
 
+  /// Creates the type called [name] in SQL. It is written as it is, so a type of
+  /// one database only can be used too.
   const ColumnType(
     this.name, {
     this.hasLength = false,
@@ -122,65 +140,130 @@ class ColumnType {
     this.hasTimezone = false,
   });
 
+  /// `boolean`: true or false.
   static const ColumnType boolean = ColumnType('boolean');
 
+  /// `smallserial`: a [smallInt] that the database numbers itself.
   static const ColumnType smallSerial = ColumnType('smallserial');
+
+  /// `serial`: an [int] that the database numbers itself.
   static const ColumnType serial = ColumnType('serial');
+
+  /// `bigserial`: a [bigInt] that the database numbers itself.
   static const ColumnType bigSerial = ColumnType('bigserial');
 
   // Numbers
+  /// `bigint`: an integer of 64 bits.
   static const ColumnType bigInt = ColumnType('bigint');
+
+  /// `int`: an integer of 32 bits.
   static const ColumnType int = ColumnType('int');
+
+  /// `smallint`: an integer of 16 bits.
   static const ColumnType smallInt = ColumnType('smallint');
+
+  /// `tinyint`: an integer of 8 bits. PostgreSQL has none.
   static const ColumnType tinyInt = ColumnType('tinyint');
+
+  /// `bit`: a single bit.
   static const ColumnType bit = ColumnType('bit');
+
+  /// `decimal`: an exact number, with a precision and a scale.
   static const ColumnType decimal = ColumnType(
     'decimal',
     hasPrecision: true,
     hasScale: true,
   );
+
+  /// `numeric`: an exact number, with a precision and a scale.
   static const ColumnType numeric = ColumnType(
     'numeric',
     hasPrecision: true,
     hasScale: true,
   );
+
+  /// `money`: an amount of money, of PostgreSQL and SQL Server.
   static const ColumnType money = ColumnType('money');
+
+  /// `smallmoney`: a smaller [money], of SQL Server.
   static const ColumnType smallMoney = ColumnType('smallmoney');
+
+  /// `float`: an approximate number, whose size depends on the database.
   static const ColumnType float = ColumnType('float');
+
+  /// `real`: an approximate number, whose size depends on the database.
   static const ColumnType real = ColumnType('real');
+
+  /// `double precision`: an approximate number of 64 bits.
   static const ColumnType double = ColumnType('double precision');
 
   // Dates and times
+  /// `datetime`: a date and time. PostgreSQL has none: there, its
+  /// migrations declare a [timeStamp].
   static const ColumnType dateTime = ColumnType('datetime');
+
+  /// `smalldatetime`: a date and time to the minute, of SQL Server.
   static const ColumnType smallDateTime = ColumnType('smalldatetime');
+
+  /// `date`: a date without a time.
   static const ColumnType date = ColumnType('date');
+
+  /// `time`: a time without a date.
   static const ColumnType time = ColumnType('time');
+
+  /// `timestamp`: a date and time without a time zone.
   static const ColumnType timeStamp = ColumnType('timestamp');
+
+  /// A date and time with a time zone.
   static const ColumnType timeStampWithTimeZone = ColumnType(
     'timestamptz',
     hasTimezone: true,
   );
 
   // Strings
+  /// `char`: text of a fixed length.
   static const ColumnType char = ColumnType('char', hasLength: true);
+
+  /// `varchar`: text of at most a given length.
   static const ColumnType varChar = ColumnType('varchar', hasLength: true);
+
+  /// `varchar(max)`: long text, of SQL Server.
   static const ColumnType varCharMax = ColumnType('varchar(max)');
+
+  /// `text`: text of any length, up to the limit of the database.
   static const ColumnType text = ColumnType('text');
 
   // Unicode strings
+  /// `nchar`: Unicode text of a fixed length.
   static const ColumnType nChar = ColumnType('nchar', hasLength: true);
+
+  /// `nvarchar`: Unicode text of at most a given length.
   static const ColumnType nVarChar = ColumnType('nvarchar', hasLength: true);
+
+  /// `nvarchar(max)`: long Unicode text, of SQL Server.
   static const ColumnType nVarCharMax = ColumnType('nvarchar(max)');
+
+  /// `ntext`: long Unicode text, of SQL Server.
   static const ColumnType nText = ColumnType('ntext', hasLength: true);
 
   // Binary
+  /// `binary`: bytes of a fixed length.
   static const ColumnType binary = ColumnType('binary');
+
+  /// `varbinary`: bytes of a variable length.
   static const ColumnType varBinary = ColumnType('varbinary');
+
+  /// `varbinary(max)`: many bytes, of SQL Server.
   static const ColumnType varBinaryMax = ColumnType('varbinary(max)');
+
+  /// `image`: many bytes, of SQL Server.
   static const ColumnType image = ColumnType('image');
 
   // JSON.
+  /// `json`: JSON, which PostgreSQL keeps as text.
   static const ColumnType json = ColumnType('json');
+
+  /// `jsonb`: PostgreSQL's binary JSON, which can be indexed.
   static const ColumnType jsonb = ColumnType('jsonb');
 
   // UUID.
@@ -191,9 +274,18 @@ class ColumnType {
   static const ColumnType uuid = ColumnType('uuid');
 
   // Misc.
+  /// `sql_variant`: a value of almost any type, of SQL Server.
   static const ColumnType sqlVariant = ColumnType('sql_variant');
+
+  /// `uniqueidentifier`: a UUID, of SQL Server.
   static const ColumnType uniqueIdentifier = ColumnType('uniqueidentifier');
+
+  /// `xml`: an XML document.
   static const ColumnType xml = ColumnType('xml');
+
+  /// `cursor`: a reference to a cursor, of SQL Server.
   static const ColumnType cursor = ColumnType('cursor');
+
+  /// `table`: a set of rows, of SQL Server.
   static const ColumnType table = ColumnType('table');
 }

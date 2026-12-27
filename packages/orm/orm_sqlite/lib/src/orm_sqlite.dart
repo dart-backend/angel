@@ -15,6 +15,7 @@ part of 'executors.dart';
 /// compares in time order, a `Uint8List` as a BLOB, and a [List] or a [Map]
 /// as JSON text, in which a [DateTime] is text as it is stored.
 class SqliteExecutor extends _SqliteExecutorBase<CommonDatabase> {
+  /// Creates an executor on [database], that logs to [logger].
   SqliteExecutor(CommonDatabase database, {Logger? logger})
     : super(database, logger ?? Logger('SqliteExecutor'), outsideWaits: true);
 

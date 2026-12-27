@@ -4,6 +4,7 @@ import 'dart:io' show Cookie, HttpException;
 import 'package:angel3_http_exception/angel3_http_exception.dart';
 import 'package:angel3_route/angel3_route.dart';
 import 'package:belatuk_combinator/belatuk_combinator.dart';
+import 'package:meta/meta.dart';
 import 'package:stack_trace/stack_trace.dart';
 import 'package:tuple/tuple.dart';
 
@@ -22,7 +23,11 @@ abstract class Driver<
   RequestContextType extends RequestContext,
   ResponseContextType extends ResponseContext
 > {
+  /// The application that answers the requests.
   final Angel app;
+
+  /// Whether each request runs in an error zone of its own, which also catches
+  /// the errors of futures that its handlers do not await.
   final bool useZone;
   bool _closed = false;
 
@@ -42,6 +47,8 @@ abstract class Driver<
   /// The function used to bind this instance to a server..
   final Future<Server> Function(dynamic, int) serverGenerator;
 
+  /// Creates a driver that serves [app] on the server that [serverGenerator]
+  /// binds.
   Driver(this.app, this.serverGenerator, {this.useZone = true});
 
   /// The path at which this server is listening for requests.
@@ -50,6 +57,7 @@ abstract class Driver<
   /// The native server running this instance.
   Server? server;
 
+  /// Binds a server to [address] and [port], with [serverGenerator].
   Future<Server> generateServer(Object? address, int port) =>
       serverGenerator(address, port);
 
@@ -311,7 +319,7 @@ abstract class Driver<
   /// [connectionsClosed]); any still open then are closed (see
   /// [closeServer]). Unlike [close], it neither runs the
   /// shutdown hooks nor closes the app, so that a driver that shares its app
-  /// with another (as [AngelHttp2] does for HTTP/1) can be drained alongside
+  /// with another (as `AngelHttp2` does for HTTP/1) can be drained alongside
   /// it. Calling it again returns the same future.
   Future<void> drain() => _draining ??= _drain();
 
@@ -345,21 +353,27 @@ abstract class Driver<
     }
   }
 
+  /// Creates the [RequestContext] of a raw [request].
   Future<RequestContextType> createRequestContext(
     Request request,
     Response response,
   );
 
+  /// Creates the [ResponseContext] of a raw [response], which answers
+  /// [correspondingRequest].
   Future<ResponseContextType> createResponseContext(
     Request request,
     Response response, [
     RequestContextType? correspondingRequest,
   ]);
 
+  /// Sets the header [key] of [response] to [value].
   void setHeader(Response response, String key, String value);
 
+  /// Sets the content length of [response], in bytes.
   void setContentLength(Response response, int length);
 
+  /// Sets whether [response] is sent with chunked transfer encoding.
   void setChunkedEncoding(Response response, bool value);
 
   /// Whether the client of [request] can receive a chunked response; HTTP/1.0
@@ -376,14 +390,28 @@ abstract class Driver<
   /// handler; `AngelHttp` and `AngelHttp2` are `true`.
   bool get notFoundIfUnanswered => false;
 
+  /// Whether to leave [response] unanswered, for what this driver passes such a
+  /// request on to: called if there is no route for it, or if every handler
+  /// continued past it. If `false`, as by default, the driver answers it.
+  ///
+  /// [sendResponse] is called either way, so a driver that returns `true` has to
+  /// have [response] not be sent.
+  @protected
+  bool leaveUnanswered(ResponseContextType response) => false;
+
+  /// Sets the status code of [response].
   void setStatusCode(Response response, int value);
 
+  /// Adds [cookies] to [response].
   void addCookies(Response response, Iterable<Cookie> cookies);
 
+  /// Writes text to the body of [response].
   void writeStringToResponse(Response response, String value);
 
+  /// Writes bytes to the body of [response].
   void writeToResponse(Response response, List<int> data);
 
+  /// Ends [response], so that no more can be written to it.
   Future closeResponse(Response response);
 
   /// Ends the raw [response] of a handler that [ResponseContext.detach]ed it,
@@ -393,12 +421,14 @@ abstract class Driver<
   /// whose connection it took, as a WebSocket upgrade does, is left as it
   /// is. It must not throw.
   ///
-  /// The default does nothing; [AngelHttp] and [AngelHttp2] end theirs.
+  /// The default does nothing; `AngelHttp` and `AngelHttp2` end theirs.
   Future<void> endFailedDetachedResponse(
     Response response,
     Object error,
   ) async {}
 
+  /// The raw responses to give for [request]: one for each request of a
+  /// connection that carries several, as an HTTP/2 one does.
   Stream<Response> createResponseStreamFromRawRequest(Request request);
 
   /// Like [handleRawRequest], but never fails: errors that happen outside the
@@ -464,7 +494,7 @@ abstract class Driver<
             Map<String, dynamic>,
             ParseResult<RouteResult>,
             MiddlewarePipeline
-          >
+          >?
           resolveTuple() {
             var r = app.optimizedRouter;
             // Not through the router's own cache: in production this one is
@@ -476,9 +506,7 @@ abstract class Driver<
               strip: false,
               cached: false,
             );
-            if (resolved.isEmpty) {
-              throw AngelHttpException.notFound();
-            }
+            if (resolved.isEmpty) return null;
             var pipeline = MiddlewarePipeline<RequestHandler>(resolved);
             return Tuple4(
               pipeline.handlers,
@@ -499,6 +527,12 @@ abstract class Driver<
           var tuple = app.environment.isProduction
               ? _cachedResolve(cacheKey, resolveTuple)
               : resolveTuple();
+          if (tuple == null) {
+            if (leaveUnanswered(res)) {
+              return sendResponse(request, response, req, res);
+            }
+            throw AngelHttpException.notFound();
+          }
           var line = tuple.item4 as MiddlewarePipeline<RequestHandler>;
           var it = MiddlewarePipelineIterator<RequestHandler>(line);
 
@@ -522,7 +556,10 @@ abstract class Driver<
             // Every handler continued, as a fallback that returns `true`
             // (or calls `next`) does, and none answered: there is no route
             // for the request, as when none matched.
-            if (continued && notFoundIfUnanswered && _unanswered(res)) {
+            if (continued &&
+                !leaveUnanswered(res) &&
+                notFoundIfUnanswered &&
+                _unanswered(res)) {
               throw AngelHttpException.notFound();
             }
             return sendResponse(request, response, req, res);
@@ -718,7 +755,7 @@ abstract class Driver<
     Map<String, dynamic>,
     ParseResult<RouteResult>,
     MiddlewarePipeline
-  >
+  >?
   _cachedResolve(
     String key,
     Tuple4<
@@ -726,13 +763,16 @@ abstract class Driver<
       Map<String, dynamic>,
       ParseResult<RouteResult>,
       MiddlewarePipeline
-    >
+    >?
     Function()
     resolve,
   ) {
     var cache = app.handlerCache;
     if (cache.maxSize <= 0) return resolve();
-    return cache[key] ??= resolve();
+    if (cache[key] case var cached?) return cached;
+    var resolved = resolve();
+    if (resolved != null) cache[key] = resolved;
+    return resolved;
   }
 
   /// Handles an [AngelHttpException].
@@ -785,6 +825,11 @@ abstract class Driver<
     if (!res.isOpen) {
       handleError = Future.value();
     } else {
+      // Of the body that the failed handler was to send, not of the error's: the
+      // client could not read that.
+      res.headers
+        ..remove('content-length')
+        ..remove('content-encoding');
       res.statusCode = e.statusCode;
       handleError = Future.sync(() => app.errorHandler(e, req, res)).then((
         result,

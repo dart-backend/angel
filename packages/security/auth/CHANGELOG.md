@@ -1,92 +1,135 @@
 # Change Log
 
+## 10.4.0
+
+### Breaking changes in 10.4.0
+
+* **Breaking:** `OPTIONS` requests no longer skip `requireAuthentication` and the role checks. A CORS preflight gets an empty `204`; any other needs an allowed user. Run `cors()`, and your own `OPTIONS` handlers, before the checks
+* **Breaking:** On a `HookedService` that wraps another, `restrictToOwner` reads records as the client, not as internal code. Allow users to `read` their records, or put `restrictToOwner` on the inner service, also if its hooks hide the owner field
+* **Breaking:** After `logout`, the request has no user: later handlers and checks get a `401`. Read the user before `logout`. Users of another type, such as of an API key, stay. An untyped `AngelAuth` cannot tell them apart: use `AngelAuth<User>`
+* **Breaking:** A `User` registered in the app's container is no longer the user of a request, as it passed checks without a JWT. Register the user in the request's container, as in a middleware
+* **Breaking:** If a `tokenCallback` logs the user out and returns `null`, the login is a `401`. If it signs another user in, the answer is for that user
+* **Breaking:** An empty `jwtKey` throws an `ArgumentError`, as anyone could forge its JWTs. A key under 32 characters logs a warning
+* **Breaking:** `POST /auth/token` sets the `token` cookie only for a JWT sent as JSON or in a header or cookie, not in a form or the query, so another site cannot sign a visitor in. The answer still has the new JWT
+* **Breaking:** `login` with an expired token, or, with `enforceIp`, one of another IP address, is a `401`
+* **Breaking:** A token with a negative `lifeSpan` other than `-1` has expired, where it never did. Such a `jwtLifeSpan` or `maxRenewedLifeSpan` throws an `ArgumentError`
+
+### New in 10.4.0
+
+* **`renewPayload`:** Gives the payload of a renewed JWT. Set it if you keep roles in the JWT, or a role you take away stays in renewed ones
+* **`maxRenewedLifeSpan`:** The longest lifespan of a renewed JWT, in milliseconds: `jwtLifeSpan` by default, `-1` for no limit. Raise it for "remember me"
+* **Signing a connection in:** `AngelAuth.signIn`, `currentUser`, `findUser`, `currentToken`, `isLoggedOut` and `onSessionChange` manage the user of a request, as `angel3_websocket` 10.2.1 does
+
+### Fixes in 10.4.0
+
+* **Security:** A user no longer gets the roles of another user's JWT, neither during a login nor if a middleware registered the user
+* **Security:** A JWT whose `exp` is before its `iat`, or is not a number, is a `401`, where it never expired
+* **Security:** With a nullable `User` type, a registered `null` no longer passes `requireAuthentication`
+* **Refused logins:** A login that a `tokenCallback`, `callback` or `deserializer` refuses by throwing leaves no user, cookie, JWT or `onLogin` event. A `callback` that has begun to send its answer is too late
+* **Refused logins:** What a refused `callback` did to the response is undone, including headers such as `Retry-After`. Set those in an error handler
+* **Users found by a middleware:** A `User` or `Future<User>` that a middleware registers for the request is its user everywhere, before that of a JWT
+* **Renewed JWTs:** A renewed JWT keeps a lifespan shorter than `jwtLifeSpan`. `authenticate` for a signed-in user also keeps the payload
+* **The `token` cookie:** Lasts as long as its JWT, plus the `reviveGracePeriod`, and at most 400 days if the JWT never expires. An invalid cookie gives way to a JWT in the query or body
+* **Several `token` cookies:** After a change of `cookieDomain` or `cookiePath`, the newest valid cookie counts, where every request was a `401`
+* **Login after `logout`:** Works in the same request, and sets the new user and cookie
+* **Logout:** Succeeds, and expires the cookie, even if looking up the user fails
+* **Your own token:** If a `tokenCallback` calls `login` with its own token, the answer has that JWT. With `enforceIp`, a token without an IP address gets that of the request
+* **JWTs still being read:** A JWT that is read during a login or `logout` no longer replaces the result
+* **Deleted users:** If the `deserializer` throws a `404`, a JWT is a `401`, and `login` and `loginById` are a `403`
+* **Bad requests:** Malformed login JSON and several `Authorization` headers are a `400`, a body that is too large is a `413`, and an invalid `iat` or `exp` is a `401`
+* **Basic authentication:** `forceBasicAuth` answers preflights, and `forceBasic` works without `allowBasic`
+* **Untyped `AngelAuth`:** Works with a `tokenCallback`, and its subclasses can be configured
+* **Payloads:** May hold nested maps of any key type. A payload that is not JSON leaves the request signed out
+* **Lifespans:** Very long ones work. An infinite `jwtLifeSpan` throws an `ArgumentError`
+* **Keys:** A `jwtKey` with characters beyond Latin-1 logs a warning, as they weaken it
+* **`protectCookie`:** Keeps the `expires` of a cookie
+* **`ExternalAuthOptions`:** Equal options have equal hash codes
+* **Dependencies:** Requires `angel3_container` 10.3.0 and `angel3_framework` 10.6.0
+
 ## 10.3.0
 
 ### Breaking changes in 10.3.0
 
-* **Breaking:** A request without a valid user is refused with a `401` and `WWW-Authenticate: Bearer`, where it was a `403`. This covers `requireAuthentication`, the token revival route, and a JWT that has expired, is of another IP address (with `enforceIp`), or is of a user who no longer exists. A `403` now means a signed-in user who is not allowed, so clients that sign in again on a `403` should do so on a `401`. `login` and `loginById` of an unknown user are still a `403`
-* **Breaking:** An app has one `AngelAuth`: configuring a second throws a `StateError`. They used to share the `token` cookie and the revival route. For several kinds of user, give one `User` type roles
+* **Breaking:** A request without a valid user is a `401` with `WWW-Authenticate: Bearer`, not a `403`, which now means a user who is not allowed. Clients that sign in again on a `403` should do so on a `401`. `login` and `loginById` of an unknown user are still a `403`
+* **Breaking:** An app has one `AngelAuth`: configuring a second throws a `StateError`. For several kinds of user, give one `User` type roles
 
 ### New in 10.3.0
 
-* **Roles and permissions:** `await req.authorities` gives the `Authorities`, the roles and permissions, of a request's user. They come from a user that is `HasAuthorities`, or from `AngelAuth.authoritiesOf`; with neither, a check is a `500`, and never passes. `roleHierarchy` lets a role include others, and `Authorities.fromClaims` reads roles kept in a JWT
-* **Route checks:** `requireRole`, `requireAnyRole`, `requireAllRoles`, `requirePermission`, `requireAnyPermission` and `requireThat` answer `401` without a user, and `403` to a user who is not allowed. `angel3_openapi` 10.2.0 lists the roles
-* **Controller annotations:** `@RequireRole`, `@RequireAnyRole`, `@RequireAllRoles`, `@RequirePermission` and `@RequireAnyPermission` guard a controller or a method
-* **Service hooks:** `restrictToRoles` and `restrictToPermission` guard service methods. `restrictToOwner` limits users to their own records: others' are left out of `index`, and are a `404` elsewhere. `associateCurrentUser` sets the owner of a new record. Server-side calls pass these hooks unless `allowInternal` is `false`
-* **Limits of `restrictToOwner`:** It does not check `create`, and does not filter the events of `angel3_websocket`, which go to every client. Records that are not maps need `ownerOf`, and data that is not a map needs `assign`
-* **Empty lists:** The checks, hooks and annotations that take a list of roles or permissions throw an `ArgumentError` for an empty one
-* **Identity providers:** `RoleMapping` maps the groups of an identity provider to roles, and drops the groups it does not name
-* **Ignored JWTs:** `AngelAuth.ignoreRequestJwt` makes the JWT of a request not count, for one that should not be trusted
-* **`userType` and `serializeUser`:** `AngelAuth.userType` is its `User` type, for code that signs a user in itself, and `serializeUser` gives a user's ID through an `AngelAuth<dynamic>`, as of `container.make<AngelAuth>()`, where reading `serializer` throws a `TypeError`
+* **Roles and permissions:** `await req.authorities` gives those of the user, from a user that is `HasAuthorities` or from `AngelAuth.authoritiesOf`. `roleHierarchy` lets roles include others, and `Authorities.fromClaims` reads them from a JWT
+* **Route checks:** `requireRole`, `requireAnyRole`, `requireAllRoles`, `requirePermission`, `requireAnyPermission` and `requireThat` answer `401` without a user, and `403` to one who is not allowed
+* **Controller annotations:** `@RequireRole`, `@RequireAnyRole`, `@RequireAllRoles`, `@RequirePermission` and `@RequireAnyPermission`
+* **Service hooks:** `restrictToRoles`, `restrictToPermission`, `restrictToOwner` and `associateCurrentUser` guard services. Server-side calls pass them, unless `allowInternal` is `false`
+* **Limits of `restrictToOwner`:** It does not check `create`, nor filter the events of `angel3_websocket`. Records that are not maps need `ownerOf`, and such data needs `assign`
+* **Empty lists:** Checks of an empty list of roles or permissions throw an `ArgumentError`
+* **Identity providers:** `RoleMapping` maps their groups to your roles
+* **Ignored JWTs:** `AngelAuth.ignoreRequestJwt` makes the JWT of a request not count
+* **`userType` and `serializeUser`:** For code that signs users in through an `AngelAuth<dynamic>`
 * **Dependencies:** Requires `angel3_framework` 10.5.0
 
 ### Fixes in 10.3.0
 
-* **Query tokens:** With `allowTokenInQuery`, a query string that cannot be decoded is a `400`
-* **`requireAuthentication`:** With `throwError: false`, it returns `false` only if the request has no valid JWT. Other errors, such as a database that is down, are thrown
-* **`logout`:** `onLogout` is always given the user of the request's JWT, not only if an earlier handler had read the user
-* **Basic credentials:** An empty password is a `401`, not a `400`, and a password may contain line breaks
-* **Logging:** `ExternalAuthOptions` logs under its own name, not as `VirtualDirectory`
+* **Query tokens:** With `allowTokenInQuery`, a malformed query string is a `400`
+* **`requireAuthentication`:** With `throwError: false`, errors such as a database that is down are still thrown
+* **`logout`:** `onLogout` is always given the user
+* **Basic credentials:** An empty password is a `401`, and a password may contain line breaks
+* **Logging:** `ExternalAuthOptions` logs under its own name
 
 ## 10.2.0
 
 ### Changes in 10.2.0
 
-* **SDK:** Requires Dart 3.14 or later, where it required 3.13
+* **SDK:** Requires Dart 3.14 or later
 
 ## 10.1.0
 
 ### New in 10.1.0
 
-* **Documents:** `requireAuthentication` and `forceBasicAuth` are tagged with a `SecurityRequirement`, so that `angel3_openapi` documents the security of the routes they protect. Requires `angel3_framework` 10.2.0
+* **OpenAPI:** `angel3_openapi` documents the security of routes that use `requireAuthentication` or `forceBasicAuth`. Requires `angel3_framework` 10.2.0
 
 ## 10.0.2
 
 ### Fixes in 10.0.2
 
-* **Docs:** The README is rewritten in plain English, with sections on trying several strategies, what a login answers, protecting routes and logging out. Its strategy list sample named a `basic` strategy that was never registered, and its popup sample used an undefined `authOptions`; both now work
+* **Docs:** Rewrote the README, and fixed its samples
 
 ## 10.0.1
 
 ### Breaking changes in 10.0.1
 
-* **Breaking:** JWTs are issued with `"iss": "angel3_auth"`, where it was `"angel_auth"`. JWTs issued before are still accepted, as `iss` is not checked; update code of your own that checks it
-* **Breaking:** The default realm of `forceBasicAuth` is `angel3_auth`, as documented, where it sent `angel_auth`; browsers that remembered Basic credentials for the old realm ask for them once more. Pass `realm: 'angel_auth'` to keep it
+* **Breaking:** JWTs are issued with `"iss": "angel3_auth"`, not `"angel_auth"`. Older ones still work; update your own code if it checks `iss`
+* **Breaking:** The default realm of `forceBasicAuth` is `angel3_auth`, so browsers ask for the password once more. Pass `realm: 'angel_auth'` to keep the old one
 
 ### Fixes in 10.0.1
 
-* **Logout:** Once `logout` redirects to `successRedirect`, no handler after it runs
-* **Local strategy:** Without valid form credentials, it returns `null`, so that `authenticate` tries the next strategy of a list, as documented. If none is left, `authenticate` answers a 401, or redirects to its `failureRedirect` with a 302. Invalid Basic credentials, and `forceBasic`, still answer a 401
-* **`authenticate`:** No strategy runs after one that has answered the request, which wrote to the closed response. The JSON answer of a login no longer serializes the user twice
-* **`onLogin`:** It is told of every new accepted login, also one answered by a redirect or a callback. With one `AngelAuth` on several apps, `onLogin` and `onLogout` close with the last app, not the first
-* **Basic authentication:** `forceBasicAuth` sends its `WWW-Authenticate: Basic` challenge, a 401, to a request of no JWT, where it was a 403 once `AngelAuth` was configured; a JWT that is not valid, as one that has expired, is still a 403
-* **`requireAuthentication`:** Called with `throwError: false`, it returns `false` for a request of no JWT, where it threw a 403
-* **`login` and `loginById`:** A user that does not exist is a 403, where it was logged in as `null`. `login` trusts its token, which the caller must have verified, as by `AuthToken.validate`. A request whose user is known already keeps that user; the new one is of the next request
-* **`configureServer`:** Configuring an app again with the same instance does nothing, where it threw a `StateError`; another instance of the same user type still throws
-* **`ExternalAuthOptions`:** `==` compares `clientSecret` and `redirectUri`, which it compared with themselves
-* **Popup page:** `confirmPopupAuthentication` escapes `<` in its script, so an `eventName` of `</script>` cannot end it
+* **Logout:** No handler runs after `logout` redirects to `successRedirect`
+* **Local strategy:** Without valid form credentials, `authenticate` tries the next strategy, then answers a `401` or redirects to `failureRedirect`
+* **`authenticate`:** No strategy runs after one that has answered the request
+* **`onLogin`:** Fires for every login, also one answered by a redirect or callback
+* **Basic authentication:** `forceBasicAuth` asks for a password with a `401`, not a `403`
+* **`requireAuthentication`:** With `throwError: false`, returns `false` without a JWT
+* **`login` and `loginById`:** An unknown user is a `403`. `login` trusts its token: verify it first, as with `AuthToken.validate`
+* **`configureServer`:** May be called again with the same instance
+* **`ExternalAuthOptions`:** `==` compares `clientSecret` and `redirectUri`
+* **Popup page:** `confirmPopupAuthentication` escapes `<` in its script
 
 ## 10.0.0
 
 ### Breaking changes in 10.0.0
 
-* **Breaking:** `POST /auth/token` no longer revives expired JWTs, which made a stolen JWT valid for ever. It renews a valid one, or one expired within the new `reviveGracePeriod` (default: none), whose user still exists
-* **Breaking:** `jwtLifeSpan` defaults to one day (`AngelAuth.defaultJwtLifeSpan`); `-1` (never expire) is warned about with a fixed `jwtKey`
-* **Breaking:** The `token` cookie is `SameSite=Lax` (the new `cookieSameSite`), against CSRF, and is set only when a user logs in or a JWT is revived, not for `Bearer` requests
-* **Breaking:** `allowTokenInQuery` defaults to `false`; enable it for the browser WebSocket client of `angel3_websocket`
-* **Breaking:** JWTs have standard `iat` and `exp` claims, in seconds; JWTs issued before are still read
+* **Breaking:** `POST /auth/token` no longer renews expired JWTs, unless within the new `reviveGracePeriod` (none by default), and only if the user still exists
+* **Breaking:** `jwtLifeSpan` is one day by default. `-1` never expires, and logs a warning with a fixed `jwtKey`
+* **Breaking:** The `token` cookie is `SameSite=Lax` (see `cookieSameSite`), and is set only on a login or renewal
+* **Breaking:** `allowTokenInQuery` is `false` by default
+* **Breaking:** JWTs have standard `iat` and `exp` claims, in seconds. Older JWTs still work
 
 ### Fixes in 10.0.0
 
-* **Logout:** Expires the `token` cookie, instead of setting it to `""`
-* **JWTs:** Signatures are compared in constant time, a malformed JWT is a 401 instead of a server error, and a JWT without an IP keeps none. `Bearer` is matched whole and in any case
-* **Local strategy:** With `allowBasic`, form logins work too; a malformed Basic header is a 400, and credentials are read as UTF-8
-* **Streams:** `onLogin` and `onLogout` are broadcast streams, so logins are not kept in memory, and both close on shutdown
-* **`authenticate`:** Returns once a strategy has answered the request itself, instead of throwing 401
-* **Key:** The default `jwtKey` is of random characters, not control characters
-* **Tests:** No longer use `MirrorsReflector`; `AngelAuth` needs no reflection
-* **Docs:** The README tells how to install and use the package, and how to migrate from 9.x
-
+* **Logout:** Expires the `token` cookie
+* **JWTs:** Signatures are compared in constant time, and a malformed JWT is a `401`
+* **Local strategy:** With `allowBasic`, form logins work too. A malformed Basic header is a `400`
+* **Streams:** `onLogin` and `onLogout` are broadcast streams, and close on shutdown
+* **`authenticate`:** A strategy may answer the request itself
+* **Key:** The default `jwtKey` is made of random characters
 
 ## 9.1.0
 

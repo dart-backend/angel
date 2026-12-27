@@ -111,8 +111,10 @@ class Validator extends Matcher {
     }
   }
 
+  /// Creates a validator without rules.
   Validator.empty();
 
+  /// Creates a validator of the rules of [schema].
   Validator(
     Map<String, dynamic> schema, {
     Map<String, dynamic> defaultValues = const {},
@@ -399,10 +401,12 @@ class ValidationResult {
   /// This is empty if validation was successful.
   List<String> get errors => List<String>.unmodifiable(_errors);
 
+  /// A copy of this result with [data] instead of its own.
   ValidationResult withData(Map<String, dynamic> data) => ValidationResult()
     .._data.addAll(data)
     .._errors.addAll(_errors);
 
+  /// A copy of this result with [errors] instead of its own.
   ValidationResult withErrors(Iterable<String> errors) => ValidationResult()
     .._data.addAll(_data)
     .._errors.addAll(errors);

@@ -37,11 +37,15 @@ import 'xml_util.dart';
 ///   [Saml2Options.spEntityId];
 /// * its assertion has not been used before.
 class ResponseValidator {
+  /// What the responses are checked against.
   final Saml2Options options;
+
+  /// Remembers the assertions that were accepted.
   final Saml2Store store;
   final DateTime Function() _now;
   final SignatureChecker _signatures;
 
+  /// Creates a validator. [clock] gives the time, for tests.
   ResponseValidator(this.options, this.store, {DateTime Function()? clock})
     : _now = clock ?? DateTime.now,
       _signatures = SignatureChecker(

@@ -4,21 +4,19 @@
 
 ### Changes in 10.1.0
 
-* **SDK:** Requires Dart 3.14 or later, where it required 3.13
+* **SDK:** Requires Dart 3.14 or later
 
 ## 10.0.0
 
 ### Breaking changes in 10.0.0
 
-* **Breaking:** A view name that resolves outside the views directory (`../secret`, an absolute path, a symbolic link out of it), and a missing view, throw a 404 `AngelHttpException` instead of reading the file or throwing `FileSystemException`
-* **Breaking:** A partial that resolves outside the partials directory, or does not exist, renders as nothing, as Mustache specifies, instead of reading the file or throwing `FileSystemException`
+* **Breaking:** A missing view, or one outside the views directory, is a `404`
+* **Breaking:** A missing partial, or one outside the partials directory, renders as nothing
 
 ### Fixes in 10.0.0
 
-* **Partials:** Read without blocking, and found with the paths of the views directory's own file system
-* **Production:** Views and partials are kept parsed, so they are not parsed again on each render
-* **Docs:** The README tells how to migrate from 9.x
-
+* **Partials:** Read without blocking, from the file system of the views directory
+* **Production:** Views and partials are parsed once
 
 ## 9.1.0
 

@@ -20,18 +20,27 @@ class Proxy {
 
   final Context _p = Context(style: Style.url);
 
-  /// The underlying [Client] to use.
+  /// The underlying `Client` to use.
   final http.Client httpClient;
 
   /// If `true` (default), then the plug-in will ignore failures to connect to the proxy, and allow other handlers to run.
   final bool recoverFromDead;
+
+  /// Whether a `404` of the other server is ignored, so that the handlers after
+  /// the proxy run. The default is `true`.
   final bool recoverFrom404;
+
+  /// The URL of the server to forward requests to.
   final Uri baseUrl;
+
+  /// The path of the app that is forwarded. It is removed from the path of a
+  /// request before that is sent on.
   final String publicPath;
 
-  /// If `null` then no timout is added for requests
+  /// If `null` then no timeout is added for requests
   final Duration? timeout;
 
+  /// Creates a proxy of the server at [baseUrl], a [Uri] or a [String].
   Proxy(
     Object baseUrl, {
     http.Client? httpClient,
@@ -58,6 +67,7 @@ class Proxy {
     _prefix = publicPath.replaceAll(_straySlashes, '');
   }
 
+  /// Closes the [httpClient].
   void close() => httpClient.close();
 
   /// A handler that serves the file at the given path, unless the user has requested that path.

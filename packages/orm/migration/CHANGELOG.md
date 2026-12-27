@@ -4,27 +4,25 @@
 
 ### Changes in 10.1.0
 
-* **SDK:** Requires Dart 3.14 or later, where it required 3.13
+* **SDK:** Requires Dart 3.14 or later
 
 ## 10.0.0
 
 ### Breaking changes in 10.0.0
 
-* **Breaking:** Added `Migration.name`, which identifies a migration in the `migrations` table (default: its class name); override it to survive a rename or `--obfuscate`. A class that `implements Migration` must add it
-* **Breaking:** `MutableTable.changeColumnType` takes `length`, `precision`, `scale`, `isNullable`, `defaultValue` and `autoIncrement`, kept when not given, and on PostgreSQL `using`. Implementations must add these parameters. Without a precision, a `numeric` is unbounded on PostgreSQL, where it was `numeric(17, 3)`, which rounded values
+* **Breaking:** A migration is identified by `Migration.name`, its class name by default. Override it to survive a rename or `--obfuscate`. A class that `implements Migration` must add it
+* **Breaking:** `MutableTable.changeColumnType` takes `length`, `precision`, `scale`, `isNullable`, `defaultValue`, `autoIncrement` and `using`. Implementations must add them
+* **Breaking:** A `numeric` without a precision is unbounded on PostgreSQL, not `numeric(17, 3)`
 
 ### New in 10.0.0
 
-* `Migration.legacyPath`, so a runner can rename a migration recorded by an earlier version
-* `noDefault`, to remove a column's default in `changeColumnType`
-* `Table.decimal`, and `MigrationColumn.precisionArguments` for the runners
+* **Migrations:** `Migration.legacyPath` lets a runner find a migration recorded by an earlier version
+* **Columns:** `noDefault` removes a default in `changeColumnType`. Added `Table.decimal` and `MigrationColumn.precisionArguments`
 
 ### Fixes in 10.0.0
 
-* **Precision:** `Table.numeric` and `MigrationColumn` keep a column's precision and scale; an invalid precision or scale throws when the column is declared
-* **`MigrationColumn.from`:** Keeps every attribute of a `Column`, including its `defaultValue`
-* **Docs:** The README tells how to install and use the package, and how to migrate from 9.x
-
+* **Precision:** `Table.numeric` keeps its precision and scale, and an invalid one throws
+* **`MigrationColumn.from`:** Keeps every attribute of a `Column`
 
 ## 9.1.0
 

@@ -18,12 +18,15 @@ import 'object.dart';
 import 'protocol/language_server/interface.dart';
 import 'protocol/language_server/messages.dart';
 
+/// The language server for Jael templates.
 class JaelLanguageServer extends LanguageServer {
   final _diagnostics = StreamController<Diagnostics>();
   final _done = Completer();
   final _memFs = MemoryFileSystem();
   final _localFs = const LocalFileSystem();
   Directory? _localRootDir, _memRootDir;
+
+  /// Logs what the server does.
   var logger = Logger('jael');
   late Uri _rootUri;
   final _workspaceEdits = StreamController<ApplyWorkspaceEditParams>();
@@ -131,6 +134,7 @@ class JaelLanguageServer extends LanguageServer {
     });
   }
 
+  /// The copy of a document in memory, which is read from disk the first time.
   Future<File> fileForId(TextDocumentIdentifier documentId) async {
     var uri = Uri.parse(documentId.uri!);
     var relativePath = uri.path;
@@ -157,11 +161,13 @@ class JaelLanguageServer extends LanguageServer {
     return file;
   }
 
+  /// The tokens of a document.
   Future<Scanner> scannerForId(TextDocumentIdentifier documentId) async {
     var file = await fileForId(documentId);
     return scan(await file.readAsString(), sourceUrl: file.uri);
   }
 
+  /// Analyzes a document, and sends its problems to the editor.
   Future<Analyzer> analyzerForId(TextDocumentIdentifier documentId) async {
     var scanner = await scannerForId(documentId);
     var analyzer = Analyzer(scanner, logger)..errors.addAll(scanner.errors);
@@ -170,6 +176,7 @@ class JaelLanguageServer extends LanguageServer {
     return analyzer;
   }
 
+  /// The problem [e], as the protocol has it.
   Diagnostic toDiagnostic(JaelError e) {
     return Diagnostic((b) {
       b
@@ -180,6 +187,7 @@ class JaelLanguageServer extends LanguageServer {
     });
   }
 
+  /// The [DiagnosticSeverity] of [s].
   int toSeverity(JaelErrorSeverity s) {
     switch (s) {
       case JaelErrorSeverity.warning:
@@ -189,6 +197,7 @@ class JaelLanguageServer extends LanguageServer {
     }
   }
 
+  /// The start and end of [span], as the protocol has them.
   Range toRange(FileSpan span) {
     return Range((b) {
       b
@@ -197,6 +206,7 @@ class JaelLanguageServer extends LanguageServer {
     });
   }
 
+  /// An empty range in the first line, after its first character.
   Range emptyRange() {
     return Range(
       (b) => b
@@ -208,6 +218,7 @@ class JaelLanguageServer extends LanguageServer {
     );
   }
 
+  /// The line and column of [location], as the protocol has them.
   Position toPosition(SourceLocation location) {
     return Position((b) {
       b
@@ -216,6 +227,7 @@ class JaelLanguageServer extends LanguageServer {
     });
   }
 
+  /// The place [span] of the document [uri], as the protocol has it.
   Location toLocation(String? uri, FileSpan span) {
     return Location((b) {
       b
@@ -224,11 +236,14 @@ class JaelLanguageServer extends LanguageServer {
     });
   }
 
+  /// Whether [obj] is declared at or above the line of [position], and at or
+  /// before its column.
   bool isReachable(JaelObject obj, Position position) {
     return obj.span.start.line <= position.line! &&
         obj.span.start.column <= position.character!;
   }
 
+  /// The completion that inserts [symbol], or `null` if it cannot be inserted.
   CompletionItem? toCompletion(Variable<JaelObject> symbol) {
     var value = symbol.value;
 
@@ -255,6 +270,7 @@ class JaelLanguageServer extends LanguageServer {
     return null;
   }
 
+  /// Sends the problems of the document [uri] to the editor.
   void emitDiagnostics(String? uri, Iterable<Diagnostic> diagnostics) {
     _diagnostics.add(
       Diagnostics((b) {
@@ -341,6 +357,7 @@ class JaelLanguageServer extends LanguageServer {
     r'(([A-Za-z][A-Za-z0-9_]*-)*([A-Za-z][A-Za-z0-9_]*))',
   );
 
+  /// The name at [position], or `null` if there is none.
   Future<String?> currentName(
     TextDocumentIdentifier documentId,
     Position position,
@@ -373,6 +390,7 @@ class JaelLanguageServer extends LanguageServer {
     }
   }
 
+  /// What the name at [position] stands for, or `null` if it is not known.
   Future<JaelObject?> currentSymbol(
     TextDocumentIdentifier documentId,
     Position position,
@@ -537,6 +555,7 @@ class JaelLanguageServer extends LanguageServer {
     }).toList();
   }
 
+  /// Formats a document. Returns `null` if it has errors.
   Future<List<TextEdit>?> textDocumentFormatting(
     TextDocumentIdentifier documentId,
     FormattingOptions formattingOptions,
@@ -584,17 +603,25 @@ class JaelLanguageServer extends LanguageServer {
   Stream<ShowMessageParams>? get showMessages => null;
 }
 
+/// The values of the severity of a [Diagnostic], as the Language Server
+/// Protocol numbers them.
 abstract class DiagnosticSeverity {
-  static const int error = 0, warning = 1, information = 2, hint = 3;
+  /// How serious a problem is, from an error to a hint.
+  static const int error = 1, warning = 2, information = 3, hint = 4;
 }
 
+/// How the editor wants documents to be formatted.
 class FormattingOptions {
+  /// How many spaces a level is indented by.
   final num? tabSize;
 
+  /// Whether to indent with spaces, not with tabs.
   final bool? insertSpaces;
 
+  /// Creates options.
   FormattingOptions(this.tabSize, this.insertSpaces);
 
+  /// Reads options from the JSON of a request.
   factory FormattingOptions.fromJson(Map json) {
     return FormattingOptions(
       json['tabSize'] as num?,

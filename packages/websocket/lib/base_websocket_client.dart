@@ -44,6 +44,23 @@ abstract class BaseWebSocketClient extends BaseAngelClient {
   /// earlier sign-in, and is not sent again.
   String? _authTokenOfJwt;
 
+  /// The last JWT the server accepted while [authToken] was
+  /// [_authTokenOfJwt], as [_jwt], but kept if it is refused with a 409 or a
+  /// 403, as of a socket that its upgrade request signed in: `null` once it is
+  /// no longer valid. See [jwtOnUpgrade].
+  String? _acceptedJwt;
+
+  /// The user of the last [_acceptedJwt], also once that is forgotten.
+  Object? _acceptedUser;
+
+  /// The `authenticate` actions sent on the socket and not known to be
+  /// answered yet: the JWT of each, and the [authToken] of when the app sent
+  /// it, as [authToken] may have changed once the server answers.
+  final List<(Object? jwt, String? authToken)> _signInsSent = [];
+
+  /// The [authToken] of when each queued `authenticate` action was sent.
+  final Expando<(String?,)> _authTokenOfAction = Expando();
+
   /// The JWT a new socket was signed in with, of [jwtOnConnect], until the
   /// server answers: forgotten, with [_jwt], if it refuses it.
   String? _signingInWith;
@@ -131,10 +148,15 @@ abstract class BaseWebSocketClient extends BaseAngelClient {
         return u;
       }
     } else {
-      return _toWsUri(u.replace(scheme: Uri.base.scheme));
+      // Of the page, in a browser.
+      return _toWsUri(Uri.base.resolveUri(u));
     }
   }
 
+  /// Creates a client of the server at a base URL. Call [connect] to open the
+  /// socket.
+  ///
+  /// The time between attempts to reconnect defaults to 10 seconds.
   BaseWebSocketClient(
     super.client,
     super.baseUrl, {
@@ -145,12 +167,13 @@ abstract class BaseWebSocketClient extends BaseAngelClient {
     _reconnectInterval = reconnectInterval ?? Duration(seconds: 10);
   }
 
-  /// Closes the socket and the services of this client, which does not
+  /// Closes the socket, the services and the HTTP client, and does not
   /// reconnect after it.
   @override
   Future close() async {
     if (_closed) return;
     _closed = true;
+    client.close();
     on._close();
     for (var service in _services) {
       await service.close();
@@ -222,7 +245,17 @@ abstract class BaseWebSocketClient extends BaseAngelClient {
 
   Future<WebSocketChannel?> _connect(_Attempt attempt) async {
     var logouts = _logouts;
-    var socket = await getConnectedWebSocket();
+    var jwtSent = jwtOnUpgrade;
+    WebSocketChannel socket;
+    try {
+      socket = await getConnectedWebSocket();
+    } catch (e) {
+      // Not of a server that cannot be reached, which may accept it later.
+      if (jwtSent != null && (isRefusedJwt(e) || _hasExpired(jwtSent))) {
+        _forgetAccepted(jwtSent);
+      }
+      rethrow;
+    }
 
     if (attempt.isGivenUp) {
       // Of a call that timed out: the next makes a new one.
@@ -241,6 +274,7 @@ abstract class BaseWebSocketClient extends BaseAngelClient {
 
     _socket = socket;
     _signingInWith = null;
+    _signInsSent.clear();
     listen();
     // Signed in before the actions queued meanwhile, unless one of them
     // signs in itself. Its answer is the first error or `authenticated` of
@@ -251,10 +285,10 @@ abstract class BaseWebSocketClient extends BaseAngelClient {
         jwt != _refusedJwt &&
         !_queue.any((a) => a.eventName == authenticateAction)) {
       _signingInWith = jwt;
-      socket.sink.add(serialize(_authenticateAction(jwt)));
+      _send(socket, _authenticateAction(jwt));
     }
     while (_queue.isNotEmpty) {
-      socket.sink.add(serialize(_queue.removeFirst()));
+      _send(socket, _queue.removeFirst());
     }
     return socket;
   }
@@ -263,7 +297,111 @@ abstract class BaseWebSocketClient extends BaseAngelClient {
   /// meanwhile: by default, that of the last sign-in the server accepted, if
   /// any, unless [authToken] has changed since.
   @protected
-  String? get jwtOnConnect => authToken == _authTokenOfJwt ? _jwt : null;
+  String? get jwtOnConnect {
+    if (authToken != _authTokenOfJwt) return null;
+    var jwt = _jwt;
+    // Not one that has expired, if [authToken] signs the same user in.
+    if (jwt != null && _hasExpired(jwt) && _authTokenOfSameUser != null) {
+      return null;
+    }
+    return jwt;
+  }
+
+  /// [authToken], if it is of the user of the last sign-in the server accepted,
+  /// which was since it was set, and has not expired.
+  String? get _authTokenOfSameUser {
+    var token = authToken;
+    if (token == null || token.isEmpty || token != _authTokenOfJwt) return null;
+    var user = _claimsOf(token)['sub'];
+    return user != null && user == _acceptedUser && !_hasExpired(token)
+        ? token
+        : null;
+  }
+
+  /// The JWT that the upgrade request of a new socket is sent with, if the
+  /// client can: [authToken], or, once the server has accepted a sign-in
+  /// since that was set, the JWT of that, which may be of another user.
+  ///
+  /// Once that JWT has expired, or the server refuses it, it is
+  /// [authToken] again if that is of the same user, or else `null`, until
+  /// [authToken] changes: the client connects signed out, and never as an
+  /// earlier user.
+  @protected
+  String? get jwtOnUpgrade {
+    var token = authToken;
+    if (token == null || token.isEmpty) return null;
+    if (token != _authTokenOfJwt) return token;
+    if (_acceptedJwt case var jwt? when !_hasExpired(jwt)) return jwt;
+    return _authTokenOfSameUser;
+  }
+
+  /// Whether [error], of [getConnectedWebSocket], says that the server refused
+  /// the JWT of the upgrade request, with a `401`: `false` by default, as of a
+  /// browser, which does not tell. An expired JWT is forgotten in any case.
+  @protected
+  bool isRefusedJwt(Object error) => false;
+
+  void _forgetAccepted(String jwt) {
+    if (_acceptedJwt == jwt) _acceptedJwt = null;
+    if (_jwt == jwt) _jwt = null;
+  }
+
+  /// The claims of [jwt], not verified, or none if it cannot be read.
+  static Map _claimsOf(String jwt) {
+    try {
+      var payload = base64Url.normalize(jwt.split('.')[1]);
+      var claims = json.decode(utf8.decode(base64Url.decode(payload)));
+      return claims is Map ? claims : const {};
+    } on FormatException {
+      return const {};
+    } on RangeError {
+      return const {};
+    }
+  }
+
+  static bool _hasExpired(String jwt) {
+    var exp = _claimsOf(jwt)['exp'];
+    return exp is num && exp * 1000 <= DateTime.now().millisecondsSinceEpoch;
+  }
+
+  /// Sends [action] on [socket], and keeps the [authToken] of an
+  /// `authenticate`, for its answer.
+  void _send(WebSocketChannel socket, WebSocketAction action) {
+    if (action.eventName == authenticateAction) {
+      var query = action.params['query'];
+      _signInsSent.add((
+        query is Map ? query['jwt'] : null,
+        (_authTokenOfAction[action] ?? (authToken,)).$1,
+      ));
+    }
+    socket.sink.add(serialize(action));
+  }
+
+  /// The [authToken] of when the sign-in was sent that the server accepted
+  /// with [token], and forgets it, and those before it, which were answered
+  /// earlier: the last of the same JWT, as one before it may have been refused,
+  /// or else of the same user, as the server may send another back.
+  String? _authTokenOfAccepted(String token) {
+    var user = _claimsOf(token)['sub'];
+    // Answered already, by an earlier answer of the same JWT.
+    if (_signInsSent.isEmpty) {
+      return user != null && user == _acceptedUser
+          ? _authTokenOfJwt
+          : authToken;
+    }
+    var i = _signInsSent.lastIndexWhere((sent) => sent.$1 == token);
+    if (i < 0) {
+      i = _signInsSent.lastIndexWhere((sent) {
+        var jwt = sent.$1;
+        return user != null && jwt is String && _claimsOf(jwt)['sub'] == user;
+      });
+    }
+    // Of a server that names the user otherwise: the first.
+    if (i < 0) i = 0;
+    var sentWith = _signInsSent[i].$2;
+    _signInsSent.removeRange(0, i + 1);
+    return sentWith;
+  }
 
   /// Forgets the JWT of the socket, and closes it, as the server cannot sign
   /// it out: the client then connects again, signed out, without waiting for
@@ -277,6 +415,8 @@ abstract class BaseWebSocketClient extends BaseAngelClient {
     _logouts++;
     await super.logout();
     _jwt = null;
+    _acceptedJwt = null;
+    _authTokenOfJwt = null;
     _signingInWith = null;
     _queue.removeWhere((a) => a.eventName == authenticateAction);
     var socket = _socket;
@@ -417,6 +557,15 @@ abstract class BaseWebSocketClient extends BaseAngelClient {
                 if (error.statusCode case 401 || 403 || 409) {
                   _refusedJwt = jwt;
                   if (_jwt == jwt) _jwt = null;
+                  if (error.statusCode == 401) {
+                    _forgetAccepted(jwt);
+                    // As of a clock that differs from that of the server.
+                    var token = _authTokenOfSameUser;
+                    if (token != null && token != jwt) {
+                      _signingInWith = token;
+                      _send(socket, _authenticateAction(token));
+                    }
+                  }
                 }
               }
               _onError.add(error);
@@ -428,7 +577,9 @@ abstract class BaseWebSocketClient extends BaseAngelClient {
                 // Of the sign-in accepted, for a reconnection.
                 if (authResult.token case var token?) {
                   _jwt = token;
-                  _authTokenOfJwt = authToken;
+                  _acceptedJwt = token;
+                  _authTokenOfJwt = _authTokenOfAccepted(token);
+                  _acceptedUser = _claimsOf(token)['sub'];
                 }
               }
               _onAuthenticated.add(authResult);
@@ -478,9 +629,12 @@ abstract class BaseWebSocketClient extends BaseAngelClient {
   void sendAction(WebSocketAction action) {
     var socket = _socket;
     if (socket == null) {
+      if (action.eventName == authenticateAction) {
+        _authTokenOfAction[action] = (authToken,);
+      }
       _queue.addLast(action);
     } else {
-      socket.sink.add(serialize(action));
+      _send(socket, action);
     }
   }
 
@@ -560,6 +714,7 @@ class WebSocketsService<Id, Data> extends Service<Id, Data?> {
   @override
   Stream<Data?> get onRemoved => _onRemoved.stream;
 
+  /// Creates a client of the service at [path], and listens to its events.
   WebSocketsService(this.socket, this.app, this.path, {this.deserializer}) {
     listen();
   }
@@ -603,38 +758,42 @@ class WebSocketsService<Id, Data> extends Service<Id, Data?> {
         _onAllEvents.add(event);
 
         if (event.eventName == indexedEvent) {
-          var d = event.data;
-          var transformed = WebSocketEvent(
-            eventName: event.eventName,
-            data: d is Iterable ? d.map(deserialize).toList() : null,
-          );
-          if (transformed.data != null) {
-            _onIndexed.add(transformed.data!);
-          }
+          _emit(_onIndexed, () {
+            var d = event.data;
+            return d is Iterable ? d.map(deserialize).toList() : null;
+          }, orNull: false);
           return;
         }
 
-        var transformed = transformEvent(event).data;
-
-        switch (event.eventName) {
-          case readEvent:
-            _onRead.add(transformed);
-            break;
-          case createdEvent:
-            _onCreated.add(transformed);
-            break;
-          case modifiedEvent:
-            _onModified.add(transformed);
-            break;
-          case updatedEvent:
-            _onUpdated.add(transformed);
-            break;
-          case removedEvent:
-            _onRemoved.add(transformed);
-            break;
-        }
+        var stream = switch (event.eventName) {
+          readEvent => _onRead,
+          createdEvent => _onCreated,
+          modifiedEvent => _onModified,
+          updatedEvent => _onUpdated,
+          removedEvent => _onRemoved,
+          _ => null,
+        };
+        if (stream != null) _emit(stream, () => transformEvent(event).data);
       }
     });
+  }
+
+  /// Adds what [read] gives to [stream], or, as the services of the REST
+  /// clients do, the error it throws, as of a [deserializer] that cannot read
+  /// what the server sent: the app could not catch it otherwise.
+  static void _emit<T>(
+    StreamController<T> stream,
+    T? Function() read, {
+    bool orNull = true,
+  }) {
+    T? value;
+    try {
+      value = read();
+    } catch (e, st) {
+      stream.addError(e, st);
+      return;
+    }
+    if (value != null || orNull) stream.add(value as T);
   }
 
   /// Sends the given [action] on the [socket].
@@ -725,6 +884,7 @@ class WebSocketExtraneousEventHandler {
     if (controller != null && !controller.isClosed) controller.add(event);
   }
 
+  /// The events named [index].
   Stream<WebSocketEvent> operator [](String index) =>
       (_events[index] ??= StreamController<WebSocketEvent>.broadcast()).stream;
 

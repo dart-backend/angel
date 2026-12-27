@@ -79,7 +79,7 @@ In your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  angel3_framework: ^10.5.0
+  angel3_framework: ^10.6.0
 ```
 
 ## Usage
@@ -312,6 +312,19 @@ app.post('/upload', uploadHandler, middleware: [
 
 Set `app.maxBodySize = null` to remove the limit. In production, resolved routes are cached per request path; the cache holds at most `app.maxHandlerCacheSize` entries (1024 by default, `0` disables it).
 
+## Repeated form fields
+
+`req.bodyAsMap` keeps only the last value of a form field that is sent more than once, such as a group of checkboxes. `req.bodyFieldsAll` has all of them:
+
+```dart
+app.post('/tags', (req, res) async {
+  await req.parseBody();
+  return req.bodyFieldsAll['tag'] ?? [];
+});
+```
+
+It is empty for other bodies, such as JSON.
+
 ## Starting and stopping
 
 A driver, such as `AngelHttp`, runs the app's `startupHooks` before it serves requests. Its `close` stops accepting requests, waits up to `closeTimeout` (10 seconds by default) for those in progress, then runs the `shutdownHooks` and closes the app's services:
@@ -510,6 +523,12 @@ Angel3 is a collection of packages: pick the ones a project needs. Each is descr
 | [angel3_openapi](https://pub.dev/packages/angel3_openapi) | OpenAPI 3.1 documents of the routes and services, with a Swagger UI page (new) |
 | [angel3_test](https://pub.dev/packages/angel3_test) | Testing utilities: a client that sends mock requests, and matchers |
 | [angel3_mock_request](https://pub.dev/packages/angel3_mock_request) | Mock `dart:io` requests and responses, for tests without a server |
+
+## Upgrading to 10.6.0
+
+Every part of a `multipart/form-data` body needs a `name`: a body with a part that has none is a `400`. Name the parts in any client that leaves it out, such as a script that uploads a single file. Browser forms always send one.
+
+The `Content-Disposition` of each part must be `form-data`: any other, such as `attachment`, is a `400` too.
 
 ## Upgrading to 10.5.0
 

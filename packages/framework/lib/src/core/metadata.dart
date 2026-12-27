@@ -24,8 +24,10 @@ import 'bad_request.dart';
 /// Annotations are read through the app's reflector: without one, they are
 /// ignored.
 class Middleware {
+  /// The handlers to run first, in order.
   final Iterable<RequestHandler> handlers;
 
+  /// Runs [handlers] before what it annotates.
   const Middleware(this.handlers);
 }
 
@@ -63,6 +65,7 @@ class Middleware {
 /// a reflector that reflects but does not describe the controller logs a
 /// warning. Without reflection, add the middleware in `configureRoutes`.
 abstract class HandlerAnnotation {
+  /// Allows subclasses to be `const`, as an annotation must be.
   const HandlerAnnotation();
 
   /// The middleware this annotation adds.
@@ -80,23 +83,29 @@ abstract class HandlerAnnotation {
 
 /// Adds hooks to a service given to `app.use`, or to one of its methods, if
 /// the app's reflector describes it. The [before] hooks run before those
-/// added to the [HookedService] that `app.use` returns, and those on the class before those on the method.
+/// added to the `HookedService` that `app.use` returns, and those on the class before those on the method.
 ///
 /// Those on a service do not apply to the services that extend it, nor
 /// those on a method to its overrides.
 class Hooks {
+  /// The hooks to run before the method, or before every method of the service.
   final List<HookedServiceEventListener> before;
+
+  /// The hooks to run after the method, or after every method of the service.
   final List<HookedServiceEventListener> after;
 
+  /// Adds the hooks [before] and [after].
   const Hooks({this.before = const [], this.after = const []});
 }
 
 /// Specifies to NOT expose a method to the Internet, nor the methods that
 /// override it, unless they have an [Expose] of their own.
 class NoExpose {
+  /// Use the [noExpose] constant instead, as `@noExpose`.
   const NoExpose();
 }
 
+/// Keeps a controller method from being served, as `@noExpose`; see [NoExpose].
 const NoExpose noExpose = NoExpose();
 
 /// Exposes a [Controller] or a [Controller] method to the Internet.
@@ -115,12 +124,30 @@ const NoExpose noExpose = NoExpose();
 /// }
 /// ```
 class Expose {
+  /// The HTTP method of the route. It is not used on a class.
   final String method;
+
+  /// The path: of a class, where the controller is mounted, and of a method, its
+  /// route within the controller.
+  ///
+  /// If a method's is empty, it is built of the method's name and parameters,
+  /// unless it takes only the request and the response, and so is the HTTP
+  /// method if the name starts with one, as `postTodo` does.
   final String path;
+
+  /// The handlers to run before the method, or before every method of the class.
   final Iterable<RequestHandler> middleware;
+
+  /// The name of the controller or the route, by which it can be looked up. The
+  /// default is that of the class or the method.
   final String? as;
+
+  /// The names of the method's parameters that may be missing: they are `null`
+  /// then, instead of an error.
   final List<String> allowNull;
 
+  /// Exposes a method without a [path], for the HTTP method that the constant is
+  /// named after.
   static const Expose get = Expose('', method: 'GET'),
       post = Expose('', method: 'POST'),
       patch = Expose('', method: 'PATCH'),
@@ -128,6 +155,7 @@ class Expose {
       delete = Expose('', method: 'DELETE'),
       head = Expose('', method: 'HEAD');
 
+  /// Exposes a class or a method at [path].
   const Expose(
     this.path, {
     this.method = 'GET',
@@ -136,6 +164,7 @@ class Expose {
     this.allowNull = const [],
   });
 
+  /// Exposes a method without a [path], for the HTTP method [method].
   const Expose.method(
     this.method, {
     this.middleware = const [],
@@ -169,6 +198,8 @@ class Parameter {
   /// If `true` (default), then an error will be thrown if this parameter is not present.
   final bool required;
 
+  /// Describes where a parameter's value comes from. Give one of [cookie],
+  /// [header], [session] and [query].
   const Parameter({
     this.cookie,
     this.query,
@@ -230,12 +261,14 @@ class Parameter {
 
 /// Shortcut for declaring a request header [Parameter].
 class Header extends Parameter {
+  /// Injects the request header [header].
   const Header(String header, {super.match, super.defaultValue, super.required})
     : super(header: header);
 }
 
 /// Shortcut for declaring a request session [Parameter].
 class Session extends Parameter {
+  /// Injects the value of the key [session] of the session.
   const Session(
     String session, {
     super.match,
@@ -246,12 +279,14 @@ class Session extends Parameter {
 
 /// Shortcut for declaring a request query [Parameter].
 class Query extends Parameter {
+  /// Injects the query parameter [query].
   const Query(String query, {super.match, super.defaultValue, super.required})
     : super(query: query);
 }
 
 /// Shortcut for declaring a request cookie [Parameter].
 class CookieValue extends Parameter {
+  /// Injects the value of the request cookie [cookie].
   const CookieValue(
     String cookie, {
     super.match,

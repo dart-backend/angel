@@ -18,7 +18,7 @@ abstract final class OpenIdErrors {
 }
 
 /// What the provider must do with the user before it issues a code, of
-/// [OpenIdRequest.interactions].
+/// `OpenIdRequest.interactions`.
 enum OpenIdInteraction {
   /// Sign the user in, again, as they are not, or not recently enough.
   login,
@@ -54,6 +54,7 @@ class OpenIdClientMetadata {
   /// `public`, of the subjects that the provider gives.
   final String subjectType;
 
+  /// Describes how a client uses OpenID Connect.
   OpenIdClientMetadata({
     this.postLogoutRedirectUris = const [],
     this.idTokenSignedResponseAlg = 'RS256',
@@ -105,6 +106,7 @@ class EndSessionRequest<Client> {
   /// The `state` of the request, which the redirect gives back.
   final String? state;
 
+  /// Creates a request to log a user out.
   EndSessionRequest({
     this.subject,
     this.client,

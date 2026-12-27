@@ -194,6 +194,7 @@ UnsupportedError _rebuildNeeded(String change) => UnsupportedError(
   'one, as https://www.sqlite.org/lang_altertable.html#otheralter describes.',
 );
 
+/// A new table of SQLite.
 class SqliteTable extends Table {
   final Map<String, MigrationColumn> _columns = {};
 
@@ -207,6 +208,7 @@ class SqliteTable extends Table {
     return col;
   }
 
+  /// Writes the columns to [buf], indented by [indent] levels.
   void compile(StringBuffer buf, int indent) {
     buf.write(
       _columns.entries
@@ -242,6 +244,7 @@ class SqliteTable extends Table {
 /// drop an index. The other changes throw an [UnsupportedError], as SQLite
 /// makes them only by creating the table again.
 class SqliteAlterTable extends Table implements MutableTable {
+  /// The name of the table, before any rename.
   final String tableName;
 
   /// The statements, compiled when the table is, as a column declared may be
@@ -253,6 +256,7 @@ class SqliteAlterTable extends Table implements MutableTable {
 
   final Set<String> _declared = {};
 
+  /// Creates a change of the table [tableName].
   SqliteAlterTable(this.tableName) : _currentName = tableName;
 
   String get _table => sql.quotePostgresTableName(_currentName);
@@ -367,10 +371,13 @@ class SqliteAlterTable extends Table implements MutableTable {
   void dropPrimaryIndex() => throw _rebuildNeeded('drop a primary key');
 }
 
+/// Adds and drops indexes of a table of SQLite.
 class SqliteIndexes implements MutableIndexes {
+  /// The name of the table.
   final String tableName;
   final List<String> _statements = [];
 
+  /// Creates changes of the indexes of the table [tableName].
   SqliteIndexes(this.tableName);
 
   /// Compiles the statements of the indexes, which may be compiled again.

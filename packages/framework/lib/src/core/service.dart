@@ -27,10 +27,16 @@ class Providers {
   /// The transport through which the client is accessing this service.
   final String via;
 
+  /// Creates a provider named [via].
   const Providers(this.via);
 
+  /// The [via] of [rest].
   static const String viaRest = 'rest';
+
+  /// The [via] of [websocket].
   static const String viaWebsocket = 'websocket';
+
+  /// The [via] of [graphQL].
   static const String viaGraphQL = 'graphql';
 
   /// Represents a request via REST.
@@ -48,6 +54,7 @@ class Providers {
   @override
   bool operator ==(other) => other is Providers && other.via == via;
 
+  /// This provider as JSON, of its [via].
   Map<String, String> toJson() {
     return {'via': via};
   }
@@ -104,6 +111,8 @@ class Service<Id, Data> extends Routable {
   /// The [Angel] app powering this service.
   Angel? _app;
 
+  /// The application the service belongs to. Reading it before the service is
+  /// added to one is an [ArgumentError]; see [isAppActive].
   Angel get app {
     if (_app == null) {
       throw ArgumentError("Angel is not initialized");
@@ -115,6 +124,7 @@ class Service<Id, Data> extends Routable {
     _app = angel;
   }
 
+  /// Whether the service belongs to an [app] yet.
   bool get isAppActive => _app != null;
 
   /// Closes this service, including any database connections or stream controllers.

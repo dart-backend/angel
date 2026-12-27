@@ -37,7 +37,7 @@ abstract class EmployeeEntity extends Model {
 }
 ```
 
-Run the queries with the executor of a database, such as the `PostgreSqlExecutor` of [`angel3_orm_postgres`](https://pub.dev/packages/angel3_orm_postgres) or the `MySqlExecutor` of [`angel3_orm_mysql`](https://pub.dev/packages/angel3_orm_mysql):
+Run the queries with the executor of a database, such as the `PostgreSqlExecutor` of [`angel3_orm_postgres`](https://pub.dev/packages/angel3_orm_postgres), the `MySqlExecutor` of [`angel3_orm_mysql`](https://pub.dev/packages/angel3_orm_mysql) or the `SqliteAsyncExecutor` of [`angel3_orm_sqlite`](https://pub.dev/packages/angel3_orm_sqlite):
 
 ```dart
 var query = EmployeeQuery()
@@ -54,11 +54,20 @@ Optional<Employee> jane = await insert.insert(executor);
 
 See [Angel3 ORM](https://github.com/dart-backend/angel/tree/master/packages/orm) for models, relations and columns.
 
+## Errors
+
+A query that the database refuses throws the error of its driver. `executor.classifyError(e)` tells what it is, without depending on the driver: a `QueryError` with its `kind`, such as `QueryErrorKind.uniqueViolation`, and its column or constraint if the database names them, or `null` for any other error. See [Errors](https://github.com/dart-backend/angel/tree/master/packages/orm#errors) for an example.
+
+## Logging
+
+Queries are logged at `FINE`. Their values, which may be passwords or personal data, are logged only in debug mode, when assertions are enabled. An executor of your own can do the same with `logValues`.
+
 ## Supported database
 
 * PostgreSQL version 16 or later
 * MariaDB 10.2.x or later
 * MySQL 8.x or later
+* SQLite 3.35 or later
 
 For documentation about the ORM, see [Developer Guide](https://angel3-docs.dukefirehawk.com/guides/orm)
 

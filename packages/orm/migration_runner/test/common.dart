@@ -55,3 +55,19 @@ Future<MySQLConnection> openMySqlConnection() async {
   await connection.connect();
   return connection;
 }
+
+/// Whether the server of [openMySqlConnection] is a MariaDB, rather than a
+/// MySQL, or `null` if it rejects the connection, which the tests then report.
+Future<bool?> isMariaDb() async {
+  try {
+    var connection = await openMySqlConnection();
+    try {
+      var result = await connection.execute('SELECT VERSION()');
+      return result.rows.single.colAt(0)!.contains('MariaDB');
+    } finally {
+      await connection.close();
+    }
+  } on Exception {
+    return null;
+  }
+}

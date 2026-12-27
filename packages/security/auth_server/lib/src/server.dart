@@ -150,8 +150,10 @@ final _whitespace = RegExp(r'\s+');
 
 /// An OAuth2 authorization server, which issues access tokens to third parties.
 abstract class AuthorizationServer<Client, User> {
+  /// Logs the errors of every authorization server.
   static Logger logger = Logger('AuthorizationServer');
 
+  /// Allows subclasses to have `const` constructors.
   const AuthorizationServer();
 
   static const String _internalServerError =

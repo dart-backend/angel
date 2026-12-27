@@ -41,6 +41,7 @@ final List<bool> _tokenChars = () {
 /// A convenience wrapper around an outgoing HTTP request.
 abstract class ResponseContext<RawResponse>
     implements StreamConsumer<List<int>>, StreamSink<List<int>>, StringSink {
+  /// Values that handlers can keep with the response, by any key.
   final Map properties = {};
   final CaseInsensitiveMap<String> _headers = _ValidatingHeaders.defaults();
 
@@ -305,6 +306,26 @@ abstract class ResponseContext<RawResponse>
   /// A set of UTF-8 encoded bytes that will be written to the response.
   BytesBuilder? get buffer;
 
+  /// How many bytes were written to the body, but not sent yet: those in the
+  /// [buffer], or, if unbuffered, those that wait for the
+  /// [Angel.responseFinalizers] to run.
+  int get unsentLength => buffer?.length ?? 0;
+
+  /// Drops what was written to the body, but not sent yet, as after a failure,
+  /// but for the first [keep] bytes: an [unsentLength] from before. It leaves
+  /// the status, headers and cookies, and a response that was closed.
+  ///
+  /// With [reopen], a [close] that still waits for the finalizers is not carried
+  /// out, so that another answer can be given, as an error: close it again
+  /// then. A finalizer that only drops the body leaves it `false`.
+  void discardUnsent({int keep = 0, bool reopen = false}) {
+    RangeError.checkNotNegative(keep, 'keep');
+    var written = buffer;
+    if (!isOpen || written == null || written.length <= keep) return;
+    var bytes = written.takeBytes();
+    written.add(Uint8List.sublistView(bytes, 0, keep));
+  }
+
   /// The underlying [RawResponse] under this instance.
   RawResponse get rawResponse;
 
@@ -396,6 +417,7 @@ abstract class ResponseContext<RawResponse>
     headers['content-type'] = value.toString();
   }
 
+  /// The error of a change to a response that is closed.
   static StateError closed() => StateError('Cannot modify a closed response.');
 
   /// Sends a download as a response.
@@ -748,11 +770,14 @@ abstract class ResponseContext<RawResponse>
   }
 }
 
+/// A [BytesBuilder] that can be locked, after which it takes no more bytes.
 abstract class LockableBytesBuilder implements BytesBuilder {
+  /// Creates an empty, unlocked builder.
   factory LockableBytesBuilder() {
     return _LockableBytesBuilderImpl();
   }
 
+  /// Makes every further [add] and [addByte] fail with a [StateError].
   void lock();
 }
 
@@ -884,8 +909,10 @@ class _ValidatingHeaders extends CaseInsensitiveMap<String> {
 /// The error with which a response is closed abruptly, of an [error] that
 /// `abortErrorOf` cannot mark.
 class ResponseAborted implements Exception {
+  /// Why the response was aborted.
   final Object error;
 
+  /// Wraps [error].
   const ResponseAborted(this.error);
 
   @override

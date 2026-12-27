@@ -3,10 +3,15 @@ import 'package:source_span/source_span.dart';
 import 'expression.dart';
 import 'token.dart';
 
+/// A choice between two expressions, `condition ? ifTrue : ifFalse`.
 class Conditional extends Expression {
+  /// The condition, and the expressions it chooses between.
   final Expression condition, ifTrue, ifFalse;
+
+  /// The `?` and the `:` between the expressions.
   final Token question, colon;
 
+  /// Creates a choice between [ifTrue] and [ifFalse].
   Conditional(
     this.condition,
     this.question,

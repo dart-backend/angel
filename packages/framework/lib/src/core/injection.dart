@@ -83,6 +83,11 @@ RequestHandler ioc(
   });
 }
 
+/// Finds the value of one [requirement] of a handler: the request, the response,
+/// a named value or parameter, or an object that [container] makes of a [Type].
+///
+/// [container] defaults to the request's. If [throwOnUnresolved], a value that
+/// is not found is an error, unless [injection] lists it as optional.
 Future resolveInjection(
   Object requirement,
   InjectionRequest injection,
@@ -269,6 +274,7 @@ class InjectionRequest {
   /// Extended parameter definitions.
   final Map<String, Parameter> parameters;
 
+  /// Describes the parameters of a handler without reflection; see [ioc].
   const InjectionRequest.constant({
     this.named = const {},
     this.namedWithDefaults = const {},
@@ -277,6 +283,7 @@ class InjectionRequest {
     this.parameters = const {},
   });
 
+  /// An empty request, to be filled in.
   InjectionRequest()
     : named = {},
       namedWithDefaults = {},
@@ -317,17 +324,25 @@ InjectionRequest injectionFor(ReflectedFunction function) =>
 /// This lets code that discovers handlers by other means (e.g. `dart:mirrors`
 /// directly, or generated code) inject them without the app's [Reflector].
 class InjectableParameter {
+  /// The name of the parameter.
   final String name;
+
+  /// The declared type of the parameter.
   final Type type;
 
   /// Whether a positional parameter is required (not in `[...]`).
   final bool isRequired;
+
+  /// Whether the parameter is named, rather than positional.
   final bool isNamed;
+
+  /// Whether the parameter declares a default value.
   final bool hasDefaultValue;
 
   /// The parameter's [Parameter] annotation, if any.
   final Parameter? annotation;
 
+  /// Describes a parameter of a handler.
   const InjectableParameter({
     required this.name,
     required this.type,

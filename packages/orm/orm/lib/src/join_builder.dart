@@ -3,9 +3,19 @@ import 'query.dart';
 
 /// Builds a SQL `JOIN` query.
 class JoinBuilder {
+  /// The type of the join.
   final JoinType type;
+
+  /// The query that is joined to a table or another query.
   final Query from;
+
+  /// The parts of the `ON` condition: the column [key] of [from], the operator
+  /// [op], and the column [value] of what is joined, which is called [alias] if
+  /// it is given.
   final String? key, value, op, alias;
+
+  /// Whether the names of the joined columns start with [alias] and an
+  /// underscore.
   final bool aliasAllFields;
 
   /// The query joined, when it is one rather than a table or SQL: its own
@@ -15,8 +25,12 @@ class JoinBuilder {
   /// A callback to produces the expression to join against, i.e.
   /// a table name, or the result of compiling a query.
   final String Function() to;
+
+  /// The other columns to select from what is joined.
   final List<String> additionalFields;
 
+  /// Creates a join of [from] with the table or query that [to] returns, where
+  /// [key] and [value] match.
   JoinBuilder(
     this.type,
     this.from,
@@ -33,6 +47,7 @@ class JoinBuilder {
     //    'computation of this join threw an error, and returned null.');
   }
 
+  /// The joined column [value], qualified by its table or [alias].
   String get fieldName {
     var v = value;
     if (aliasAllFields) {
@@ -46,6 +61,7 @@ class JoinBuilder {
   /// The name of the column of [name], in the rows of the query it joins.
   String columnNameFor(String name) => aliasAllFields ? '${alias}_$name' : name;
 
+  /// The joined column [name], qualified by its table or [alias].
   String nameFor(String name) {
     if (aliasAllFields) name = '${alias}_$name';
     var right = '${from.tableName}.$name';

@@ -1,4 +1,6 @@
+/// What the SQL of a database supports, which queries are written for.
 abstract class Dialect {
+  /// Whether the database has `WITH` clauses.
   bool get cteSupport;
 
   /// Whether a `WITH` may have an `INSERT`, an `UPDATE` or a `DELETE` with a
@@ -15,7 +17,9 @@ abstract class Dialect {
   bool get rowLockSupport;
 }
 
+/// MySQL and MariaDB.
 class MySQLDialect implements Dialect {
+  /// Creates the dialect.
   const MySQLDialect();
 
   @override
@@ -28,7 +32,9 @@ class MySQLDialect implements Dialect {
   bool get rowLockSupport => true;
 }
 
+/// PostgreSQL.
 class PostgreSQLDialect implements Dialect {
+  /// Creates the dialect.
   const PostgreSQLDialect();
 
   @override
@@ -46,6 +52,7 @@ class PostgreSQLDialect implements Dialect {
 /// Queries are written for it as for MySQL, without `FOR UPDATE`, which SQLite
 /// does not have, as a transaction that writes holds the whole database.
 class SqliteDialect implements Dialect {
+  /// Creates the dialect.
   const SqliteDialect();
 
   @override

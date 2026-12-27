@@ -17,12 +17,19 @@ final RegExp _string2 = RegExp(
   r'"((\\(["\\/bfnrt]|(u[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F])))|([^"\\]))*"',
 );
 
+/// Splits [text] into tokens. With [asDSX], interpolations are written as
+/// `{expression}`.
+///
+/// [sourceUrl] is where the text is from, for error messages.
 Scanner scan(String text, {sourceUrl, bool asDSX = false}) =>
     _Scanner(text, sourceUrl)..scan(asDSX: asDSX);
 
+/// The tokens of a template.
 abstract class Scanner {
+  /// The errors found.
   List<JaelError> get errors;
 
+  /// The tokens, in the order of the source.
   List<Token> get tokens;
 }
 

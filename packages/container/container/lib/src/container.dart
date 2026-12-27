@@ -3,19 +3,29 @@ import 'dart:async';
 import 'exception.dart';
 import 'reflector.dart';
 
+/// Makes objects, and the objects that their constructors need.
+///
+/// A singleton or a factory that is registered for a type is used for it;
+/// otherwise, the [reflector] finds its constructor. A child container also uses
+/// what is registered in its parents.
 class Container {
+  /// Finds the constructors of types.
   final Reflector reflector;
   final Map<Type, dynamic> _singletons = {};
   final Map<Type, dynamic Function(Container)> _factories = {};
-  // Types registered here with registerLazySingleton.
-  final Set<Type> _lazyTypes = {};
+  // Types of the singletons here that a factory of registerLazySingleton made.
+  final Set<Type> _madeTypes = {};
+  // Types of the singletons here that registerSingleton may replace.
+  final Set<Type> _overridableTypes = {};
   final Map<String, dynamic> _namedSingletons = {};
   final Container? _parent;
 
+  /// Creates a container without a parent.
   Container(this.reflector) : _parent = null;
 
   Container._child(Container this._parent) : reflector = _parent.reflector;
 
+  /// Whether this container has no parent.
   bool get isRoot => _parent == null;
 
   /// The zone value of the scopes of [runScoped]: the child that stands for
@@ -85,6 +95,32 @@ class Container {
     return false;
   }
 
+  /// Whether an injection of the given type is registered in this container,
+  /// or in a parent of it that is below [ancestor]: one of [ancestor], or of
+  /// its own parents, does not count. It runs no factory.
+  ///
+  /// Nor does a singleton that a factory of [registerLazySingleton] made: it
+  /// counts where that factory is registered. If [ancestor] is no parent of
+  /// this container, all of its parents count.
+  ///
+  /// It tells what is registered for a request, whose container is a child of
+  /// that of the app, from what the app gives every request.
+  bool hasBelow<T>(Container ancestor, [Type? type]) {
+    var t2 = type ?? T, end = ancestor._current;
+    for (
+      Container? search = _current;
+      search != null && !identical(search, ancestor) && !identical(search, end);
+      search = search._parent
+    ) {
+      if (search._factories.containsKey(t2) ||
+          (search._singletons.containsKey(t2) &&
+              !search._madeTypes.contains(t2))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /// Determines if the container has a named singleton with the given [name].
   bool hasNamed(String name) {
     var current = _current;
@@ -147,15 +183,18 @@ class Container {
     Container? search = this;
 
     while (search != null) {
-      // A lazy singleton made by another container belongs to that one: a
-      // child calls the factory again, to get its own.
+      // A lazy singleton that the container of its factory made belongs to
+      // that one: a child calls the factory again, to get its own.
       if (search._singletons.containsKey(t2) &&
-          (identical(search, this) || !search._lazyTypes.contains(t2))) {
+          (identical(search, this) ||
+              !search._madeTypes.contains(t2) ||
+              !search._factories.containsKey(t2))) {
         // Find a singleton, if any.
         return search._singletons[t2];
       } else if (search._factories.containsKey(t2)) {
         // Find a factory, if any.
-        return search._factories[t2]!(this);
+        var factory = search._factories[t2]!;
+        return _running(() => factory(this));
       } else {
         search = search._parent;
       }
@@ -174,7 +213,7 @@ class Container {
   }
 
   dynamic _construct(Type t2, Set<Type> resolving) {
-    var reflectedType = reflector.reflectType(t2);
+    var reflectedType = _reflecting(() => reflector.reflectType(t2));
     var positional = [];
     var named = <String, dynamic>{};
 
@@ -228,14 +267,14 @@ class Container {
         }
       }
 
-      return reflectedType
-          .newInstance(
-            isDefault(constructor.name) ? '' : constructor.name,
-            positional,
-            named,
-            [],
-          )
-          .reflectee;
+      return _running(
+        () => reflectedType.newInstance(
+          isDefault(constructor.name) ? '' : constructor.name,
+          positional,
+          named,
+          [],
+        ),
+      ).reflectee;
     } else {
       throw ReflectionException(
         '$t2 is not a class, and therefore cannot be instantiated.',
@@ -243,16 +282,52 @@ class Container {
     }
   }
 
+  /// Of the errors that look like those of a reflector, whether a constructor
+  /// or a factory threw it, or a reflector did, as of a type that one of them
+  /// needs.
+  static final Expando<bool> _thrownByCode = Expando('thrownByCode');
+
+  /// Runs [code], a constructor or a factory, and marks what it throws for
+  /// [isUnconstructible]: a [ReflectionException] is of a type that it needs,
+  /// and cannot be constructed itself.
+  static T _running<T>(T Function() code) {
+    try {
+      return code();
+    } on UnsupportedError catch (e) {
+      _thrownByCode[e] ??= true;
+      rethrow;
+    } on ArgumentError catch (e) {
+      _thrownByCode[e] ??= true;
+      rethrow;
+    }
+  }
+
+  /// Runs [reflect], of the [reflector], and marks what it throws as its own,
+  /// also for the factory or constructor that it is thrown through.
+  static T _reflecting<T>(T Function() reflect) {
+    try {
+      return reflect();
+    } on UnsupportedError catch (e) {
+      _thrownByCode[e] = false;
+      rethrow;
+    } on ArgumentError catch (e) {
+      _thrownByCode[e] = false;
+      rethrow;
+    }
+  }
+
   /// Whether [error] says that a type cannot be constructed by reflection,
   /// as opposed to being thrown by a constructor or factory: a
   /// [ReflectionException], a reflector that cannot reflect the type
-  /// ([UnsupportedError], [ArgumentError]), or an abstract class.
+  /// ([UnsupportedError], [ArgumentError]), or an abstract class. One of those
+  /// that a constructor or factory threw in [make] is not, unless it is of a
+  /// type that it asked a container for.
   ///
   /// Use it to leave an optional dependency out when [make] cannot build it.
   static bool isUnconstructible(Object error) =>
       error is ReflectionException ||
-      error is UnsupportedError ||
-      error is ArgumentError ||
+      ((error is UnsupportedError || error is ArgumentError) &&
+          _thrownByCode[error] != true) ||
       (error is Error &&
           '$error'.startsWith('Cannot instantiate abstract class'));
 
@@ -280,9 +355,11 @@ class Container {
     registerFactory<T>((container) {
       var r = f(container);
       container.registerSingleton<T>(r, as: as);
+      container._current._madeTypes.add(
+        as ?? (T == dynamic ? r.runtimeType : T),
+      );
       return r;
     }, as: as);
-    _lazyTypes.add(as ?? T);
     return f;
   }
 
@@ -309,6 +386,22 @@ class Container {
     return f;
   }
 
+  /// Registers [f] as [registerFactory] does, in place of the factory of the
+  /// type that this container has, if any, and returns a function that puts
+  /// that one back.
+  ///
+  /// One of a parent is not changed: this container, and its children, use [f]
+  /// instead. A singleton of the type that this container has stays, and goes
+  /// before [f]: see [unregisterSingleton].
+  void Function() replaceFactory<T>(T Function(Container) f, {Type? as}) {
+    var factories = _current._factories, t2 = as ?? T;
+    var before = factories[t2];
+    factories[t2] = f;
+    return () {
+      before == null ? factories.remove(t2) : factories[t2] = before;
+    };
+  }
+
   /// Registers a singleton. Any attempt to resolve the
   /// type within *this* container will return [object].
   ///
@@ -326,12 +419,123 @@ class Container {
     }
     //as ??= T == dynamic ? as : T;
 
-    if (_singletons.containsKey(t2)) {
+    if (_singletons.containsKey(t2) && !_overridableTypes.remove(t2)) {
       throw StateError('This container already has a singleton for $t2.');
     }
 
     _singletons[t2] = object;
     return object;
+  }
+
+  /// Whether this container itself has a singleton of the given type, as
+  /// opposed to a parent, or a factory: it runs none, as [make] would.
+  ///
+  /// One of [registerLazySingleton] counts once it is made.
+  bool hasSingleton<T>([Type? type]) =>
+      _current._singletons.containsKey(type ?? T);
+
+  /// Whether this container, or a parent of it, has a singleton of the given
+  /// type, up to and with the nearest that has one of the type [end], which
+  /// is the last looked in, or any parent if none has. It runs no factory.
+  ///
+  /// It tells what was registered since [end] was, as in a scope, from what
+  /// parents had before it.
+  bool hasSingletonUpTo<T>(Type end, [Type? type]) {
+    var t2 = type ?? T;
+    for (
+      Container? search = _current;
+      search != null;
+      search = search._parent
+    ) {
+      if (search._singletons.containsKey(t2)) return true;
+      if (search._singletons.containsKey(end)) return false;
+    }
+    return false;
+  }
+
+  /// Whether a singleton or a factory of the given type is registered in this
+  /// container, or in a parent of it, as [hasSingletonUpTo] looks for a
+  /// singleton: up to and with the nearest that has a singleton of the type
+  /// [end], or any parent if none has. It runs no factory.
+  bool hasUpTo<T>(Type end, [Type? type]) {
+    var t2 = type ?? T;
+    for (
+      Container? search = _current;
+      search != null;
+      search = search._parent
+    ) {
+      if (search._singletons.containsKey(t2) ||
+          search._factories.containsKey(t2)) {
+        return true;
+      }
+      if (search._singletons.containsKey(end)) return false;
+    }
+    return false;
+  }
+
+  /// What [make] resolves the given type with, a singleton or a factory of
+  /// this container or of the nearest parent that has one, or `null` if there
+  /// is none. It runs no factory.
+  ///
+  /// The value only serves to be compared: it is equal to that of another call
+  /// if the registration is the same, in the same container. A singleton that
+  /// a factory of [registerLazySingleton] made is of that factory.
+  ///
+  /// It tells whether a type was registered anew since, as in a scope.
+  Object? registrationOf<T>([Type? type]) {
+    var t2 = type ?? T;
+    for (
+      Container? search = _current;
+      search != null;
+      search = search._parent
+    ) {
+      if (search._singletons.containsKey(t2) &&
+          !search._madeTypes.contains(t2)) {
+        return _Registration(search, search._singletons[t2]);
+      }
+      if (search._factories[t2] case var factory?) {
+        return _Registration(search, factory);
+      }
+    }
+    return null;
+  }
+
+  /// Whether this container itself has a singleton of the given type that
+  /// [registerSingleton] may replace, of an `overridable` [replaceSingleton].
+  bool isOverridable<T>([Type? type]) =>
+      _current._overridableTypes.contains(type ?? T);
+
+  /// Registers [object] as [registerSingleton] does, in place of the singleton
+  /// of the type that this container has, if any.
+  ///
+  /// One of a parent is not changed: this container, and its children, have
+  /// [object] instead, until [unregisterSingleton]. A factory of the type stays
+  /// too, and is not used until then.
+  ///
+  /// If [overridable], [registerSingleton] may replace it, once, where it
+  /// would throw: for a default that others may register their own in place of.
+  ///
+  /// Returns [object].
+  T replaceSingleton<T>(T object, {Type? as, bool overridable = false}) {
+    var t2 = as ?? (T == dynamic ? object.runtimeType : T);
+    unregisterSingleton(t2);
+    registerSingleton<T>(object, as: as);
+    if (overridable) _current._overridableTypes.add(t2);
+    return object;
+  }
+
+  /// Removes the singleton of the given type that this container has, and
+  /// returns whether it had one.
+  ///
+  /// One of a parent stays, and is what [make] gives then, as does a factory:
+  /// one of [registerLazySingleton] makes a new singleton when next asked.
+  bool unregisterSingleton<T>([Type? type]) {
+    var current = _current, t2 = type ?? T;
+    if (!current._singletons.containsKey(t2)) return false;
+    current._singletons.remove(t2);
+    current._madeTypes.remove(t2);
+    current._overridableTypes.remove(t2);
+    return true;
   }
 
   /// Finds a named singleton.
@@ -370,4 +574,23 @@ class Container {
     _namedSingletons[name] = object;
     return object;
   }
+}
+
+/// A singleton or a factory, [value], of [container], for
+/// [Container.registrationOf]: equal to another of the same one.
+class _Registration {
+  final Container container;
+  final Object? value;
+
+  _Registration(this.container, this.value);
+
+  @override
+  bool operator ==(Object other) =>
+      other is _Registration &&
+      identical(other.container, container) &&
+      identical(other.value, value);
+
+  @override
+  int get hashCode =>
+      Object.hash(identityHashCode(container), identityHashCode(value));
 }

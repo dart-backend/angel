@@ -10,6 +10,8 @@ import 'lockable_headers.dart';
 import 'response.dart';
 import 'session.dart';
 
+/// An [HttpRequest] without a connection, for tests: write its body to it as to
+/// a sink, then close it.
 class MockHttpRequest extends Stream<Uint8List>
     implements HttpRequest, StreamSink<List<int>>, StringSink {
   late final MockBodySink _body;
@@ -126,6 +128,7 @@ class MockHttpRequest extends Stream<Uint8List>
   @override
   Future get done => _body.done;
 
+  /// Sends what was written to the body so far to whoever reads it.
   Future flush() => _body.flush();
 
   /// The encoding [write] uses: the one it kept from the first write, or else

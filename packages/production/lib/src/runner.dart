@@ -32,14 +32,21 @@ import 'options.dart';
 /// The instances run in production mode unless `ANGEL_ENV` says otherwise
 /// (see [environment]).
 class Runner {
+  /// The name of the application, which its loggers are named after.
   final String name;
+
+  /// Sets up the application, in each instance.
   final AngelConfigurer configureServer;
+
+  /// The reflector of the applications.
   final Reflector reflector;
 
   /// The default headers to remove, with the values to remove, as
   /// [AngelHttp.removeResponseHeader] takes them: a `null` value removes a
   /// header whatever its values.
   final Map<String, Object?> removeResponseHeaders;
+
+  /// The headers to add to each response.
   final Map<String, Object> responseHeaders;
 
   /// How long the instances may take to close on a shutdown signal, before
@@ -48,6 +55,7 @@ class Runner {
   /// hooks.
   final Duration shutdownTimeout;
 
+  /// Creates a runner of the application that [configureServer] sets up.
   Runner(
     this.name,
     this.configureServer, {
@@ -429,9 +437,13 @@ class Runner {
 
 /// An instance that failed to start, which ends [Runner.run].
 class StartupException implements Exception {
+  /// The id of the instance.
   final int id;
+
+  /// The error, and its stack trace, as text.
   final String error, stackTrace;
 
+  /// Creates an exception for the instance [id].
   const StartupException(this.id, this.error, this.stackTrace);
 
   @override
@@ -685,20 +697,30 @@ class _Instance {
   }
 }
 
+/// What an instance is started with: the arguments of all of them, and its id.
 class RunnerArgsWithId {
+  /// The id of the instance.
   final int id;
+
+  /// The arguments that the instances share.
   final RunnerArgs args;
 
+  /// Creates the arguments of the instance [id].
   RunnerArgsWithId(this.id, this.args);
 }
 
+/// What a [Runner] passes to the isolate of each instance.
 class RunnerArgs {
+  /// The name of the application.
   final String name;
 
+  /// Sets up the application.
   final AngelConfigurer configureServer;
 
+  /// The options of the command line.
   final RunnerOptions options;
 
+  /// The reflector of the application.
   final Reflector reflector;
 
   /// The port of the messages of an instance to the main isolate: its log
@@ -709,6 +731,7 @@ class RunnerArgs {
   /// stopped (see [Driver.closeTimeout]).
   final Duration closeTimeout;
 
+  /// Creates the arguments that the instances share.
   RunnerArgs(
     this.name,
     this.configureServer,
@@ -719,5 +742,6 @@ class RunnerArgs {
     this.closeTimeout = const Duration(seconds: 5),
   });
 
+  /// The name of the logger of the application.
   String get loggerName => name;
 }

@@ -4,27 +4,25 @@
 
 ### Changes in 10.1.0
 
-* **SDK:** Requires Dart 3.14 or later, where it required 3.13
+* **SDK:** Requires Dart 3.14 or later
 
 ## 10.0.0
 
 ### Breaking changes in 10.0.0
 
-* **Breaking:** `ResponseCache` bypasses requests with cookies, as it does those with `Authorization`, so a page of a session is not served to others; set `cacheRequestsWithCookies` if no cached response depends on cookies
-* **Breaking:** `ResponseCache` no longer stores responses to `HEAD`, responses longer than `maxEntryBytes`, or those with `Cache-Control: no-cache`, a `Content-Encoding` set by the handler, or a `Vary` other than `Accept-Encoding`. Some were served to clients that could not read them
+* **Breaking:** `ResponseCache` skips requests with cookies, so a user's page is not served to others. Set `cacheRequestsWithCookies` if no cached response depends on cookies
+* **Breaking:** `ResponseCache` does not store responses to `HEAD`, those longer than `maxEntryBytes`, or those with `Cache-Control: no-cache`, their own `Content-Encoding`, or a `Vary` other than `Accept-Encoding`
 
 ### New in 10.0.0
 
-* `ResponseCache(maxEntryBytes: ...)` (default 1 MB), so the cache holds at most `maxEntries` times it, and `ResponseCache(cacheRequestsWithCookies: ...)`
+* **Limits:** `ResponseCache(maxEntryBytes: ...)`, 1 MB by default
 
 ### Fixes in 10.0.0
 
-* **Cache headers:** `ResponseCache` marks only the responses it stores `Cache-Control: public`, with `Last-Modified` and `Expires`, and keeps a `Cache-Control` the handler set, where it replaced it on the first response. `HEAD` responses are no longer buffered
-* **`CacheService` reads:** A read or index that overlaps a write, even one still in progress, no longer stores what it read over the written version, so instances no longer serve it (or a removed record) until the timeout. Ended entries are removed, where one was kept for every record ever read
-* **`CacheService.index`:** Returns a copy of the cached list, so a caller changing it does not change it for others
-* **`cacheSerializationResults`:** `shouldCache` is asked before a cached result is reused, so a request it refuses gets a fresh one; the timeout counts from after an async `shouldCache`
-* **Docs:** The README tells how to install and use the package, and how to migrate from 9.x, and a `MapService` used as the cache needs `autoIdAndDateFields: false`, or cached records get ids and dates of their own; responses of cached paths are buffered, not streamed
-
+* **Cache headers:** Only stored responses are marked `Cache-Control: public`, and a `Cache-Control` of the handler is kept
+* **`CacheService`:** No longer serves an old or removed record after a write, and removes ended entries from memory
+* **`CacheService.index`:** Returns a copy of the cached list
+* **`cacheSerializationResults`:** `shouldCache` is asked before a cached result is used
 
 ## 9.2.0
 

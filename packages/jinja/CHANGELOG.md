@@ -1,26 +1,30 @@
 # Change Log
 
+## 10.2.0
+
+### Changes in 10.2.0
+
+* **Dependencies:** Requires `jinja` 0.8.0, which removes `package:jinja/reflection.dart`. An app that imports it must stop doing so
+
 ## 10.1.0
 
 ### Changes in 10.1.0
 
-* **SDK:** Requires Dart 3.14 or later, where it required 3.13
+* **SDK:** Requires Dart 3.14 or later
 
 ## 10.0.0
 
 ### Breaking changes in 10.0.0
 
-* **Breaking:** A view outside the views directory (`../secret.html`, an absolute path, or a symbolic link out of it), or without an extension in `ext`, is not found, instead of being read. A view that is not found is a 404 `AngelHttpException`, not a `TemplateNotFound`
-* **Breaking:** With `followLinks: false`, a symbolic link within the views directory is not followed; it was only used when listing templates
-* **Breaking:** In production, templates are kept parsed, so changes to them are not seen until the app restarts
+* **Breaking:** A view outside the views directory, or without an extension in `ext`, is not found, instead of being read. A missing view is a `404`, not a `TemplateNotFound`
+* **Breaking:** With `followLinks: false`, symbolic links within the views directory are not followed
+* **Breaking:** In production, changes to templates are not seen until the app restarts
 * **Breaking:** Requires `angel3_framework` 10
 
 ### Fixes in 10.0.0
 
-* **Options:** `defaultValue` is what an undefined variable renders as, where it was ignored
-* **Views:** The templates a view names with string literals in `extends`, `include`, `import` and `from` tags are read without blocking
-* **Docs:** The README tells how to install and use the package, and how to migrate from 9.x, its example imports `angel3_framework` and `angel3_jinja`, and the README and example escape values from the request with `| e`
-
+* **Options:** `defaultValue` is what an undefined variable renders as
+* **Views:** Included templates are read without blocking
 
 ## 9.1.0
 

@@ -3,8 +3,12 @@ import 'dart:async';
 import 'package:angel3_framework/angel3_framework.dart';
 import 'package:sembast/sembast.dart';
 
+/// Keeps its records in a store of a Sembast database.
 class SembastService extends Service<String, Map<String, dynamic>> {
+  /// The database.
   final Database database;
+
+  /// The store that holds the records.
   final StoreRef<int, Map<String, dynamic>> store;
 
   /// If set to `true`, clients can remove all items by passing a `null` `id` to `remove`.
@@ -15,6 +19,8 @@ class SembastService extends Service<String, Map<String, dynamic>> {
   /// If set to `true`, parameters in `req.query` are applied to the database query.
   final bool allowQuery;
 
+  /// Creates a service of the records in the store named [store], or in the main
+  /// store if none is given.
   SembastService(
     this.database, {
     String? store,

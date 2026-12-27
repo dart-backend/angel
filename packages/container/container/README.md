@@ -13,7 +13,7 @@ In your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  angel3_container: ^10.2.0
+  angel3_container: ^10.3.0
 ```
 
 ## Usage
@@ -63,6 +63,31 @@ class Truck {
 }
 ```
 
+### Replacing what is registered
+
+Registering a second singleton of a type in the same container throws a `StateError`. To replace one, as in a test, use `replaceSingleton`, or `replaceFactory` for a factory. Neither changes a parent container:
+
+```dart
+container.replaceSingleton<Engine>(Engine(90));
+
+// Returns a function that puts the earlier factory back.
+var restore = container.replaceFactory<Truck>((_) => Truck(Engine(1)));
+restore();
+```
+
+`unregisterSingleton` removes a singleton, and `hasSingleton` tells whether the container itself has one.
+
+### Scopes
+
+`runScoped` runs a function for which what it registers in the container is temporary: it is gone once the function is done, and other scopes that run at the same time don't see it.
+
+```dart
+await container.runScoped(() async {
+  container.registerSingleton<Truck>(Truck(Engine(5666)));
+  await deliver(container.make<Truck>());
+});
+```
+
 ### Reflectors
 
 This package does not use `dart:mirrors`. Pick a `Reflector` backend:
@@ -73,7 +98,7 @@ This package does not use `dart:mirrors`. Pick a `Reflector` backend:
 
 Before 10.0.0, `MirrorsReflector` was imported from `package:angel3_container/mirrors.dart`. Add `angel3_container_mirrors` to your dependencies and import `package:angel3_container_mirrors/angel3_container_mirrors.dart` instead.
 
-A `Reflector` of your own can list the annotations of superclasses, and of overridden methods, that it does not describe itself in `ReflectedClass.inheritedAnnotations` and `ReflectedFunction.inheritedAnnotations`. Angel3 applies those of controllers to their routes. `StaticReflectedClass` and `StaticReflectedFunction` take them as arguments, and `angel3_container_generator` fills them in.
+A `Reflector` of your own throws a `ReflectionException` for a type that it cannot instantiate, so that the container leaves an optional dependency of that type out. It can list the annotations of superclasses, and of overridden methods, that it does not describe itself in `ReflectedClass.inheritedAnnotations` and `ReflectedFunction.inheritedAnnotations`. Angel3 applies those of controllers to their routes. `StaticReflectedClass` and `StaticReflectedFunction` take them as arguments, and `angel3_container_generator` fills them in.
 
 ### With Angel3
 

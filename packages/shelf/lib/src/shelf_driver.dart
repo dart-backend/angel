@@ -2,16 +2,22 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:angel3_framework/angel3_framework.dart';
+import 'package:meta/meta.dart';
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:shelf/shelf.dart';
 
 import 'shelf_request.dart';
 import 'shelf_response.dart';
+import 'shelf_session.dart';
 
+/// An empty stream. [AngelShelf] listens to [AngelShelf.incomingRequests]
+/// instead.
 Future<Stream<Request>> process(dynamic param1, int param2) {
   return Future.value(Stream.empty());
 }
 
+/// Serves an Angel app through shelf: give its [handler] to a shelf server, or
+/// its [middleware] to a shelf pipeline.
 class AngelShelf
     extends
         Driver<
@@ -21,21 +27,59 @@ class AngelShelf
           ShelfRequestContext,
           ShelfResponseContext
         > {
+  /// The requests of the server that [startServer] starts. Those given to
+  /// [handler] or [middleware] do not pass through it.
   final StreamController<shelf.Request> incomingRequests = StreamController();
 
+  /// Makes the response of [handler] to a request that the app does not answer.
   final FutureOr<shelf.Response> Function()? notFound;
 
-  AngelShelf(Angel app, {FutureOr<shelf.Response> Function()? notFound})
-    : notFound = notFound ?? (() => shelf.Response.notFound('Not Found')),
-      super(app, process, useZone: false) {
-    // Inject a final handler that will keep responses open, if we are using the
-    // driver as a middleware.
-    app.fallback((req, res) {
-      if (res is ShelfResponseContext) {
-        res.closeSilently();
-      }
-      return true;
-    });
+  /// The sessions of the clients.
+  final ShelfSessions _sessions;
+
+  /// How long a session may go unused before it is discarded.
+  Duration get sessionTimeout => _sessions.timeout;
+
+  /// Creates an adapter for [app].
+  ///
+  /// [notFound] defaults to a plain `404`, and [sessionTimeout] is how long a
+  /// session may go unused.
+  AngelShelf(
+    Angel app, {
+    FutureOr<shelf.Response> Function()? notFound,
+    Duration sessionTimeout = const Duration(minutes: 20),
+  }) : _sessions = ShelfSessions(sessionTimeout),
+       notFound = notFound ?? (() => shelf.Response.notFound('Not Found')),
+       super(app, process, useZone: false);
+
+  /// The requests in progress, which [drain] waits for.
+  final Set<Future<void>> _handling = {};
+
+  Future<void>? _draining;
+
+  /// Has the response of a request that no handler has answered stay open, for
+  /// shelf to answer, if this is used as a middleware.
+  @override
+  @protected
+  bool leaveUnanswered(ShelfResponseContext response) {
+    response.closeSilently();
+    return true;
+  }
+
+  /// Waits for the requests in progress, up to [closeTimeout].
+  ///
+  /// It cannot stop the shelf server from sending more: close that first.
+  @override
+  Future<void> drain() => _draining ??= _drain();
+
+  Future<void> _drain() async {
+    var elapsed = Stopwatch()..start();
+    await super.drain();
+    var left = closeTimeout - elapsed.elapsed;
+    if (_handling.isEmpty || left.isNegative) return;
+    await Future.wait(_handling.toList())
+        .then<void>((_) {})
+        .timeout(left, onTimeout: () {});
   }
 
   @override
@@ -71,6 +115,64 @@ class AngelShelf
     return handleAngelHttpException(e, st, req, res, req.rawRequest, response);
   }
 
+  /// Runs the handlers, and returns their response: once they are done, or
+  /// already when one streams its body, as it then waits for shelf to read it.
+  /// `null` if none answered. Fails with a [shelf.HijackException], for the
+  /// shelf adapter, if one hijacked the request.
+  ///
+  /// [onUnanswered] gets the request then, unless it could not be made.
+  Future<shelf.Response?> _respond(
+    shelf.Request request, {
+    void Function(ShelfRequestContext req)? onUnanswered,
+  }) {
+    var response = ShelfResponseContext(app);
+    var answer = Completer<shelf.Response?>();
+    response.handedOver.then((handedOver) {
+      if (!answer.isCompleted) answer.complete(handedOver);
+    });
+    late Future<void> handling;
+    handling = Future.sync(() => handleRawRequest(request, response))
+        .then(
+          (result) {
+            if (answer.isCompleted) return;
+            if (response.isHijacked) {
+              answer.completeError(const shelf.HijackException());
+              return;
+            }
+            // Nothing else would tell shelf of an error here, and the client
+            // would wait for ever.
+            try {
+              if (result is! shelf.Response && response.isOpen) {
+                if (response.correspondingRequest case var req?) {
+                  req.discardNewSession();
+                  onUnanswered?.call(req);
+                }
+              }
+              answer.complete(
+                result is shelf.Response
+                    ? result
+                    : response.isOpen
+                    ? null
+                    : response.shelfResponse,
+              );
+            } catch (e, st) {
+              answer.completeError(e, st);
+            }
+          },
+          onError: (Object e, StackTrace st) {
+            if (!answer.isCompleted) {
+              answer.completeError(e, st);
+            } else {
+              app.logger.severe('Failed after the response was sent', e, st);
+            }
+          },
+        )
+        .whenComplete(() => _handling.remove(handling));
+    _handling.add(handling);
+    return answer.future;
+  }
+
+  /// Answers [request] with the app, or else with [notFound].
   Future<shelf.Response> handler(shelf.Request request) async {
     shelf.Request checked;
     try {
@@ -78,18 +180,11 @@ class AngelShelf
     } on AngelHttpException catch (e, st) {
       return _rejectFraming(e, st, request);
     }
-    var response = ShelfResponseContext(app);
-    var result = await handleRawRequest(checked, response);
-    if (result is shelf.Response) {
-      return result;
-    } else if (!response.isOpen) {
-      return response.shelfResponse;
-    } else {
-      // return await handler(request);
-      return notFound!();
-    }
+    return await _respond(checked) ?? await notFound!();
   }
 
+  /// Answers a request with the app, or else passes it on to [handler]. It is a
+  /// shelf `Middleware`.
   shelf.Handler middleware(shelf.Handler handler) {
     return (request) async {
       shelf.Request checked;
@@ -98,16 +193,13 @@ class AngelShelf
       } on AngelHttpException catch (e, st) {
         return _rejectFraming(e, st, request);
       }
-      var response = ShelfResponseContext(app);
-      var result = await handleRawRequest(checked, response);
-      if (result is shelf.Response) {
-        return result;
-      } else if (!response.isOpen) {
-        return response.shelfResponse;
-      } else {
-        // The checked request, so the inner handler can read its length.
-        return await handler(checked);
-      }
+      // The checked request, so the inner handler can read its length.
+      var next = checked;
+      var response = await _respond(
+        checked,
+        onUnanswered: (req) => next = req.forNextHandler(checked),
+      );
+      return response ?? await handler(next);
     };
   }
 
@@ -121,6 +213,7 @@ class AngelShelf
     ShelfResponseContext? response, {
     bool ignoreFinalizers = false,
   }) async {
+    response?.clearFailure();
     await super.handleAngelHttpException(
       e,
       st,
@@ -135,8 +228,7 @@ class AngelShelf
 
   @override
   void addCookies(ShelfResponseContext? response, Iterable<Cookie> cookies) {
-    // Don't do anything here, otherwise you get duplicate cookies.
-    // response.cookies.addAll(cookies);
+    // Nothing: `shelfResponse` has those of the response itself.
   }
 
   @override
@@ -148,7 +240,7 @@ class AngelShelf
   Future<void> endFailedDetachedResponse(
     ShelfResponseContext? response,
     Object error,
-  ) async => response!.failDetached();
+  ) async => response!.failDetached(error);
 
   @override
   Uri get uri => throw _unsupported();
@@ -167,7 +259,7 @@ class AngelShelf
       app.container.createChild(),
       request,
       path,
-    );
+    )..useSessions(_sessions, () => response?.headersSent ?? false);
     return Future.value(rq);
   }
 

@@ -8,6 +8,8 @@ import 'connection_info.dart';
 import 'headers.dart';
 import 'lockable_headers.dart';
 
+/// An [HttpResponse] without a connection, for tests: read it as a stream to get
+/// its body.
 class MockHttpResponse extends Stream<List<int>> implements HttpResponse {
   late final MockBodySink _body;
   final LockableMockHttpHeaders _headers = LockableMockHttpHeaders();

@@ -4,24 +4,22 @@
 
 ### Changes in 10.1.0
 
-* **SDK:** Requires Dart 3.14 or later, where it required 3.13
+* **SDK:** Requires Dart 3.14 or later
 
 ## 10.0.0
 
 ### Breaking changes in 10.0.0
 
-* **Breaking:** `Paginator.current` is a `PaginationResult<T>`, where it was nullable, so `current!` is not needed
-* **Breaking:** A `Paginator` paginates a copy of its items, taken when it is created, so later changes to them are not seen, where pages showed them in `data` but not in their indices and `total`
-* **Breaking:** A `Paginator` with an `itemsPerPage` less than `1` throws an `ArgumentError`, where it threw an `UnsupportedError` or `ArgumentError` when its pages were read
-* **Breaking:** `angel3_framework` is no longer a dependency, as the library does not use it
+* **Breaking:** `Paginator.current` is not nullable: remove the `!` of `current!`
+* **Breaking:** A `Paginator` copies its items when it is created, so later changes to them are not seen
+* **Breaking:** An `itemsPerPage` below `1` throws an `ArgumentError` at once
+* **Breaking:** No longer depends on `angel3_framework`
 
 ### Fixes in 10.0.0
 
-* **Paginator:** `canGoForward` is `false` on the last page, and `next` does not go past it, where both went one page beyond it
-* **Paginator:** The `endIndex` of a page with no items is `-1`, as its `startIndex` is
-* **Paginator:** A lazy `Iterable` is read once, where it was read several times for each page
-* **Docs:** The README tells how to migrate from 9.x
-
+* **Last page:** `canGoForward` is `false` there, and `next` does not go past it
+* **Empty pages:** Their `endIndex` is `-1`, as is their `startIndex`
+* **Lazy items:** An `Iterable` is read once
 
 ## 9.1.0
 

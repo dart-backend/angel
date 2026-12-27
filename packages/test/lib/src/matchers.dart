@@ -45,6 +45,7 @@ Matcher hasStatus(int status) => _HasStatus(status);
 /// Expects a response to have a JSON body that is a `Map` and satisfies the given [validator] schema.
 Matcher hasValidBody(Validator validator) => _HasValidBody(validator);
 
+/// How a mismatch is described when the value is not an [http.Response].
 String notHttpResponse = "expected http.Response but got none\n";
 
 /// Stands for a body that is not JSON, which no matcher matches.

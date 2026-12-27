@@ -6,6 +6,7 @@ import 'package:http_parser/http_parser.dart';
 
 import '../core/abort.dart';
 import '../core/core.dart';
+import '../core/queued_writes.dart';
 import 'http_request_context.dart';
 
 /// An implementation of [ResponseContext] that abstracts over an [HttpResponse].
@@ -19,6 +20,7 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
   final HttpRequestContext? _correspondingRequest;
   bool _isDetached = false, _isClosed = false, _streamInitialized = false;
 
+  /// Wraps [rawResponse], a response of [app].
   HttpResponseContext(
     this.rawResponse,
     Angel? app, [
@@ -152,6 +154,14 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
   /// Writes made while response finalizers run, sent once headers go out.
   final List<List<int>> _queued = [];
   Future<void>? _finalizing;
+
+  /// Whether the headers go out once the finalizers are done: not if what
+  /// waited for that was dropped by [discardUnsent], to give another answer.
+  bool _isWanted = false;
+
+  /// How often [discardUnsent] was called, and how often to reopen this: what
+  /// waits for the finalizers stops if it was meanwhile.
+  int _discards = 0, _reopens = 0;
   Object? _finalizerError;
   StackTrace? _finalizerStackTrace;
 
@@ -162,6 +172,7 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
   /// produce a response.
   Future<void> _commit() {
     if (_streamInitialized) return Future.value();
+    _isWanted = true;
     var running = _finalizing;
     if (running != null) return running;
     if (!hasPendingFinalizers) {
@@ -173,6 +184,7 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
     return _finalizing = runFinalizers().then(
       (_) {
         _finalizing = null;
+        if (!_isWanted) return;
         _openStream();
         _flushQueued();
       },
@@ -210,6 +222,20 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
     }
   }
 
+  @override
+  int get unsentLength => _queued.byteLength + super.unsentLength;
+
+  @override
+  void discardUnsent({int keep = 0, bool reopen = false}) {
+    if (!isOpen) return;
+    super.discardUnsent(keep: _queued.discardAfter(keep));
+    _discards++;
+    if (reopen) {
+      _reopens++;
+      _isWanted = false;
+    }
+  }
+
   void _flushQueued() {
     for (var data in _queued) {
       _write(data);
@@ -226,7 +252,9 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
       await stream.forEach(buffer!.add);
       return;
     }
+    var discards = _discards;
     await _commitOrThrow();
+    if (discards != _discards) return stream.drop();
 
     var sink = _encoderSink;
     if (sink == null) return rawResponse.addStream(stream);
@@ -256,6 +284,8 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
           });
         } else {
           _openStream();
+          // Kept by a discardUnsent since.
+          _flushQueued();
           _write(data);
         }
       }
@@ -280,7 +310,10 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
       if (_finalizing != null ||
           hasPendingFinalizers ||
           _finalizerError != null) {
-        return _commitOrThrow().then((_) => _closeStream());
+        var reopens = _reopens;
+        return _commitOrThrow().then((_) {
+          if (reopens == _reopens) return _closeStream();
+        });
       }
       return _closeStream();
     } catch (e, st) {

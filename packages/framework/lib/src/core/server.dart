@@ -256,6 +256,7 @@ class Angel extends Routable {
   /// Outputs diagnostics and debug messages.
   Logger _logger = _defaultLogger();
 
+  /// Logs the errors and diagnostics of the app.
   Logger get logger => _logger;
 
   /// Assign a custom logger.
@@ -1112,7 +1113,7 @@ class Angel extends Routable {
     return null;
   }
 
-  /// Runs several optimizations, *if* [angelEnv.isProduction] is `true`.
+  /// Runs several optimizations, *if* `angelEnv.isProduction` is `true`.
   ///
   /// * Preprocesses all dependency injection, and eliminates the burden of reflecting handlers
   /// at run-time.
@@ -1212,6 +1213,15 @@ class Angel extends Routable {
       'For more, see the documentation:\n'
       'https://angel3-docs.dukefirehawk.com/guides/dependency-injection#enabling-dart-mirrors-or-other-reflection';
 
+  /// Creates an application.
+  ///
+  /// Pass a [reflector] to use `@Expose` methods, annotations and automatic
+  /// injection: without one, the app works, but not those. [serializer] turns
+  /// the values that handlers return into text, as JSON by default, and
+  /// [viewGenerator] renders the views of `res.render`.
+  ///
+  /// With [allowMethodOverrides], a request can name another method than its own
+  /// in an `X-HTTP-Method-Override` header.
   Angel({
     Reflector reflector = const ThrowingReflector(
       errorMessage: _reflectionErrorMessage,

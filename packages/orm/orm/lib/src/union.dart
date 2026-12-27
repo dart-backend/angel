@@ -28,6 +28,8 @@ class Union<T> extends QueryBase<T> {
   @override
   final String tableName;
 
+  /// Creates the union of [left] and [right], whose rows are read as those of
+  /// [left].
   Union(this.left, this.right, {this.all = false, String? tableName})
     : tableName = tableName ?? left.tableName;
 

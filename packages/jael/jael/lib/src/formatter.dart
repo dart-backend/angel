@@ -2,8 +2,13 @@ import 'ast/ast.dart';
 
 /// Jael formatter
 class JaelFormatter {
+  /// How many spaces a level is indented by, with [insertSpaces].
   final num tabSize;
+
+  /// Whether to indent with spaces, not with a tab. It must not be `null`.
   final bool? insertSpaces;
+
+  /// The length that lines are kept to, where they can be.
   final int maxLineLength;
   final _buffer = StringBuffer();
   int _level = 0;
@@ -17,6 +22,7 @@ class JaelFormatter {
     return b.toString();
   }
 
+  /// Creates a formatter. Use a new one for each document.
   JaelFormatter(this.tabSize, this.insertSpaces, this.maxLineLength) {
     _spaces = insertSpaces! ? _spaceString(tabSize.toInt()) : '\t';
   }
@@ -43,6 +49,7 @@ class JaelFormatter {
     return out;
   }
 
+  /// The source of [document], formatted.
   String apply(Document document) {
     if (document.doctype != null) {
       _buffer.write('<!doctype');

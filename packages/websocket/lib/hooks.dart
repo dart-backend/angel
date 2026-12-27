@@ -2,7 +2,7 @@ import 'package:angel3_framework/angel3_framework.dart';
 
 /// Prevents a WebSocket event from being broadcasted, to any client from the given [provider].
 ///
-/// [provider] can be a String, a [Provider], or an Iterable.
+/// [provider] can be a String, a `Provider`, or an Iterable.
 /// If [provider] is `null`, any provider will be blocked.
 HookedServiceEventListener<Id, Data, T>
 doNotBroadcast<Id, Data, T extends Service<Id, Data>>([Object? provider]) {

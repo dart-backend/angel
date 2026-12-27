@@ -2,14 +2,22 @@ part of 'router.dart';
 
 /// Represents a virtual location within an application.
 class Route<T> {
+  /// The HTTP method, or `*` for all of them.
   final String method;
+
+  /// The path, as it was given.
   final String path;
   final Map<String, Map<String, dynamic>> _cache = {};
   final RouteDefinition? _routeDefinition;
+
+  /// The handlers to run, in order.
   final List<T> handlers;
+
+  /// The name to look up the route by, if it has one.
   String? name;
   Parser<RouteResult>? _parser;
 
+  /// Creates a route of [path].
   Route(this.path, {required this.method, required this.handlers})
     : _routeDefinition = RouteGrammar.routeDefinition
           .parse(SpanScanner(path.replaceAll(_straySlashes, '')))
@@ -35,6 +43,8 @@ class Route<T> {
     */
   }
 
+  /// Creates a route at the path of [a] followed by that of [b], with the
+  /// method, handlers and name of [b].
   factory Route.join(Route<T> a, Route<T> b) {
     var start = a.path.replaceAll(_straySlashes, '');
     var end = b.path.replaceAll(_straySlashes, '');
@@ -47,6 +57,7 @@ class Route<T> {
 
   //List<T> get handlers => _handlers;
 
+  /// Matches request paths to this route.
   Parser<RouteResult>? get parser => _parser ??= _routeDefinition?.compile();
 
   /// This route as a single [RegExp], which matches as [parser] does but
@@ -94,25 +105,32 @@ class Route<T> {
   Route<T> _withHandlers(List<T> handlers) =>
       Route<T>(path, method: method, handlers: handlers)..name = name;
 
+  /// Copies the route, without its [name].
   Route<T> clone() {
     return Route<T>(path, method: method, handlers: handlers)
       .._cache.addAll(_cache);
   }
 
+  /// The path of this route, with its parameters replaced by their values in
+  /// [params].
+  ///
+  /// An optional parameter that is missing is left out, with its slash. Throws
+  /// an [ArgumentError] if any other is missing. Wildcards are left out, as
+  /// they have no name to give a value by.
   String makeUri(Map<String, dynamic> params) {
     var b = StringBuffer();
     var i = 0;
 
     if (_routeDefinition != null) {
       for (var seg in _routeDefinition.segments) {
+        if (seg is OptionalSegment && !params.containsKey(seg.name)) continue;
         if (i++ > 0) b.write('/');
         if (seg is ConstantSegment) {
           b.write(seg.text);
         } else if (seg is ParameterSegment) {
-          if (!params.containsKey(seg.name)) {
-            throw ArgumentError('Missing parameter "${seg.name}".');
-          }
-          b.write(params[seg.name]);
+          b.write(seg._textOf(params));
+        } else if (seg is ParsedParameterSegment) {
+          b.write(seg.parameter._textOf(params));
         }
       }
     }
@@ -131,6 +149,7 @@ class RouteResult {
 
   String? _tail;
 
+  /// Creates a result of the parameters [params].
   RouteResult(this.params, {this._tail});
 
   void _setTail(String? v) => _tail ??= v;

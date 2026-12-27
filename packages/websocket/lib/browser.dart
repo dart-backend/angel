@@ -24,6 +24,8 @@ class WebSockets extends BaseWebSocketClient {
   /// It is then not sent in an `authenticate` action too.
   final bool tokenInUrl;
 
+  /// Creates a client of the server at [baseUrl]. Call [connect] to open the
+  /// socket.
   WebSockets(
     String baseUrl, {
     super.reconnectOnClose,
@@ -40,6 +42,17 @@ class WebSockets extends BaseWebSocketClient {
   }) {
     var ctrl = StreamController<String>();
     var wnd = window.open(url, 'angel_client_auth_popup');
+    if (wnd == null) {
+      // Blocked by the browser, as one opened by no click of the user.
+      ctrl
+        ..addError(
+          AngelHttpException.notAuthenticated(
+            message: errorMessage ?? 'The browser blocked the popup window.',
+          ),
+        )
+        ..close();
+      return ctrl.stream;
+    }
     Timer? timer;
     late JSFunction listener;
 
@@ -59,7 +72,7 @@ class WebSockets extends BaseWebSocketClient {
 
     timer = Timer.periodic(Duration(milliseconds: 500), (_) {
       if (ctrl.isClosed) return;
-      if (wnd != null && wnd.closed) {
+      if (wnd.closed) {
         ctrl.addError(
           AngelHttpException.notAuthenticated(
             message: errorMessage ?? 'Authentication via popup window failed.',
@@ -73,17 +86,17 @@ class WebSockets extends BaseWebSocketClient {
   }
 
   /// The JWT of the last sign-in over the socket, unless [authToken] has
-  /// changed since, or else [authToken]: a browser cannot send it in a
+  /// changed since, or else [jwtOnUpgrade]: a browser cannot send it in a
   /// header, and in the URL it would be logged, unless [tokenInUrl].
   @override
   String? get jwtOnConnect =>
-      tokenInUrl ? super.jwtOnConnect : super.jwtOnConnect ?? authToken;
+      tokenInUrl ? super.jwtOnConnect : super.jwtOnConnect ?? jwtOnUpgrade;
 
   @override
   Future<WebSocketChannel> getConnectedWebSocket() {
     var url = websocketUri;
-    var token = authToken;
-    if (tokenInUrl && token != null && token.isNotEmpty) {
+    var token = jwtOnUpgrade;
+    if (tokenInUrl && token != null) {
       url = url.replace(
         queryParameters: {...url.queryParameters, 'token': token},
       );
@@ -127,9 +140,12 @@ class WebSockets extends BaseWebSocketClient {
   }
 }
 
+/// A client of a service, over a WebSocket of a browser.
 class BrowserWebSocketsService<Id, Data> extends WebSocketsService<Id, Data> {
+  /// The type given to `service`. It is not used.
   final Type? type;
 
+  /// Creates a client of a service. Use [WebSockets.service] instead.
   BrowserWebSocketsService(
     super.socket,
     WebSockets super.app,

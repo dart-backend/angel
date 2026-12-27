@@ -15,6 +15,7 @@ final class Authorities {
   /// The user's permissions.
   final Set<String> permissions;
 
+  /// Creates the authorities of a user. The default is none.
   const Authorities({this.roles = const {}, this.permissions = const {}});
 
   /// The authorities of the claims of a JWT's payload, as
@@ -33,14 +34,19 @@ final class Authorities {
     );
   }
 
+  /// Whether the user has [role].
   bool hasRole(String role) => roles.contains(role);
 
+  /// Whether the user has one of the roles [any].
   bool hasAnyRole(Iterable<String> any) => any.any(roles.contains);
 
+  /// Whether the user has every one of the roles [all].
   bool hasAllRoles(Iterable<String> all) => all.every(roles.contains);
 
+  /// Whether the user has [permission].
   bool hasPermission(String permission) => permissions.contains(permission);
 
+  /// Whether the user has one of the permissions [any].
   bool hasAnyPermission(Iterable<String> any) => any.any(permissions.contains);
 
   @override
@@ -52,8 +58,10 @@ final class Authorities {
 /// A user type that knows its own roles and permissions: `AngelAuth` reads
 /// them unless it has an `authoritiesOf`.
 abstract interface class HasAuthorities {
+  /// The roles of the user.
   Iterable<String> get roles;
 
+  /// The permissions of the user.
   Iterable<String> get permissions;
 }
 
@@ -109,6 +117,7 @@ final class RoleHierarchy {
 final class RoleMapping {
   final Map<String, Iterable<String>> _roles;
 
+  /// Creates a mapping from the name of each group to its roles.
   const RoleMapping(Map<String, Iterable<String>> roles) : _roles = roles;
 
   /// The roles of [groups].

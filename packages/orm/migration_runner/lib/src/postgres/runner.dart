@@ -13,8 +13,10 @@ import 'schema.dart';
 /// transaction, as PostgreSQL changes its tables in one, so that a migration
 /// that fails, or is cut off, is neither run nor recorded.
 class PostgresMigrationRunner extends SqlMigrationRunner<PostgresSchema> {
+  /// The connection the migrations run on, which [close] closes.
   final Connection connection;
 
+  /// Creates a runner of [migrations] on [connection], which must be open.
   PostgresMigrationRunner(
     this.connection, {
     Iterable<Migration> migrations = const [],

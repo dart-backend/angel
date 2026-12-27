@@ -5,7 +5,7 @@
 [![Discord](https://img.shields.io/discord/1060322353214660698)](https://discord.gg/3X6bxTUdCM)
 [![License](https://img.shields.io/github/license/dart-backend/angel)](https://github.com/dart-backend/angel/tree/master/packages/orm/orm_postgres/LICENSE)
 
-Angel3 ORM for working with PostgreSQL database 14 or later.
+Angel3 ORM for working with PostgreSQL 16 or later.
 
 For documentation about the ORM, see [Developer Guide](https://angel3-docs.dukefirehawk.com/guides/orm)
 
@@ -126,3 +126,7 @@ await executor.transaction((tx) async {
 * Savepoints at one level of nesting run one at a time. A transaction or savepoint waits for the savepoints started inside it, even those not awaited, before it is committed, released or rolled back.
 * A query on the executor of the transaction made while a savepoint is open, rather than on the executor of the savepoint, is part of that savepoint, and rolled back with it.
 * `PostgreSqlPoolExecutor.transaction` runs the transaction on a connection of the pool, and nests savepoints the same way.
+
+## Errors
+
+A query that the database refuses throws the error of its driver. `executor.classifyError(e)` tells what it is, without depending on the driver: a `QueryError` with its `kind`, such as `QueryErrorKind.uniqueViolation`, and its column or constraint if the database names them, or `null` for any other error. See [Errors](https://github.com/dart-backend/angel/tree/master/packages/orm#errors) for an example.

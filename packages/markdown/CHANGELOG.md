@@ -4,21 +4,21 @@
 
 ### Changes in 10.1.0
 
-* **SDK:** Requires Dart 3.14 or later, where it required 3.13
+* **SDK:** Requires Dart 3.14 or later
 
 ## 10.0.0
 
 ### Breaking changes in 10.0.0
 
-* **Breaking:** No longer uses `dart:mirrors`, so apps can be compiled with `dart compile exe`. `{{user.name}}` reads keys of a `Map` or of the object's `toJson()`, list indexes, `length`, `isEmpty`, `isNotEmpty`, `first` and `last`. Other getters (`{{date.year}}`) throw an `ArgumentError`; put such values in the locals
-* **Breaking:** Values of `{{...}}` are HTML-escaped, and percent-encoded in link URLs, which closes an XSS hole. A link made unsafe by its values (e.g. `javascript:`) becomes `#`. A bare `{{url}}` is no longer a link; use `<{{url}}>`. Pass `escape: false` to `markdown()` for trusted values
-* **Breaking:** A view name that resolves outside the views directory (`../secret`, an absolute path, a symbolic link out of it), and a missing view or views directory, throw a 404 `AngelHttpException` instead of reading the file or throwing `FileSystemException`
+* **Breaking:** No longer uses `dart:mirrors`. `{{user.name}}` reads a `Map`, the object's `toJson()`, or list members such as `length`. Other getters throw an `ArgumentError`: put such values in the locals
+* **Breaking:** Values of `{{...}}` are escaped, against XSS, and an unsafe link becomes `#`. Use `<{{url}}>` for a link, and `escape: false` for trusted values
+* **Breaking:** A missing view, or one outside the views directory, is a `404`
 
 ### Fixes in 10.0.0
 
-* **Expressions:** `{{user.name}}` resolves `Map` locals; spaces in `{{ title }}` are ignored; a `null` value renders as nothing
-* **Errors:** A missing key, a `null` or an object without `toJson()` mid-expression throws an `ArgumentError` naming the expression; an error inside `toJson()` is passed on as it is
-* **`toJson()`:** Called once per object in a render, and only its keys are read
+* **Expressions:** `{{user.name}}` works with `Map`s, spaces are ignored, and `null` renders as nothing
+* **Errors:** An expression that cannot be read throws an `ArgumentError` that names it
+* **`toJson()`:** Called once per object in a render
 
 ## 9.1.0
 

@@ -4,23 +4,18 @@
 
 ### Changes in 10.1.0
 
-* **SDK:** Requires Dart 3.14 or later, where it required 3.13
+* **SDK:** Requires Dart 3.14 or later
 
 ## 10.0.0
 
 ### Breaking changes in 10.0.0
 
-* **Breaking:** A view is resolved relative to its own directory, where it was the views directory, so that the `extend` and `include` tags of a view in a subdirectory are read relative to it, as those of its parents are, with `jael3_preprocessor` 10
-* **Breaking:** Requires `belatuk_code_buffer` 6 and `belatuk_symbol_table` 6, whose `CodeBuffer` a `createBuffer` returns
+* **Breaking:** `extend` and `include` are read relative to the view's own directory, not the views directory, with `jael3_preprocessor` 10
+* **Breaking:** Requires `belatuk_code_buffer` 6 and `belatuk_symbol_table` 6
 
 ### New in 10.0.0
 
-* `jael` reads the members of values through the app's reflector: with a `StaticReflector`, those of `@injectable` classes, without `dart:mirrors`; with a `MirrorsReflector`, those of any class. A `memberResolver` is asked first
-
-### Fixes in 10.0.0
-
-* **Docs:** The README tells how to migrate from 9.x
-
+* **Members:** Templates read values through the app's reflector: a `StaticReflector` for `@injectable` classes, or a `MirrorsReflector` for any. A `memberResolver` is asked first
 
 ## 9.1.0
 

@@ -15,6 +15,7 @@ class InMemoryRateLimiter<User> extends RateLimiter<User> {
   /// When ended windows were last removed from the cache.
   DateTime? _lastPrune;
 
+  /// Creates a rate limiter that knows a user by [getUser].
   InMemoryRateLimiter(
     super.maxPointsPerWindow,
     super.windowDuration,

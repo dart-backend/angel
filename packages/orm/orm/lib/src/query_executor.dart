@@ -12,8 +12,10 @@ const String insertIdParameter = 'angel3_insert_id';
 ///
 /// This class should be implemented.
 abstract class QueryExecutor {
+  /// Lets subclasses have a `const` constructor.
   const QueryExecutor();
 
+  /// The dialect of the database, which queries are written for.
   Dialect get dialect;
 
   /// Executes a single query, [query], which is complete: an insert, update

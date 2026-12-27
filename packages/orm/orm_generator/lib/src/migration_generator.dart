@@ -14,6 +14,7 @@ import 'package:logging/logging.dart';
 import 'package:source_gen/source_gen.dart' hide LibraryBuilder;
 
 import 'orm_build_context.dart';
+import 'readers.dart';
 
 /// Migration Builder
 Builder migrationBuilder(BuilderOptions options) {
@@ -38,6 +39,8 @@ class MigrationGenerator extends GeneratorForAnnotation<Orm> {
   /// If `true` (default), then field names will automatically be (de)serialized as snake_case.
   final bool autoSnakeCaseNames;
 
+  /// Creates a generator that names columns in snake case, unless
+  /// [autoSnakeCaseNames] is `false`.
   MigrationGenerator({this.autoSnakeCaseNames = true});
 
   @override
@@ -71,6 +74,8 @@ class MigrationGenerator extends GeneratorForAnnotation<Orm> {
       throw 'Invalid ORM build context';
     }
 
+    _warnOfCascades(ctx);
+
     // Create `FooMigration` class
     var lib = generateMigrationLibrary(ctx, element, resolver, buildStep);
 
@@ -79,6 +84,65 @@ class MigrationGenerator extends GeneratorForAnnotation<Orm> {
         .format(lib.accept(DartEmitter(useNullSafetySyntax: true)).toString());
   }
 
+  /// Whether the model that [reference], a `@BelongsTo` of the model of [ctx],
+  /// refers to has a relation to that model with `cascadeOnDelete`.
+  static bool _isCascadedBy(
+    OrmBuildContext ctx,
+    RelationshipReader reference,
+  ) =>
+      reference.foreign?.relations.values.any(
+        (r) => r.cascadeOnDelete && _isOther(r, ctx, reference),
+      ) ??
+      false;
+
+  /// Whether [reference], a `@BelongsTo` of the model of [ctx], is the other
+  /// side of [relation], of the model it refers to: the reference of an item,
+  /// or, of a many-to-many, that of its pivot.
+  static bool _isOther(
+    RelationshipReader relation,
+    OrmBuildContext ctx,
+    RelationshipReader reference,
+  ) {
+    if (relation.type == RelationshipType.belongsTo) return false;
+    if (relation.isManyToMany) {
+      return identical(relation.throughContext, ctx) &&
+          (!relation.foreignKeyGiven ||
+              relation.foreignKey == reference.localKey);
+    }
+    return identical(relation.foreign, ctx) &&
+        relation.foreignKey == reference.localKey &&
+        relation.localKey == reference.foreignKey;
+  }
+
+  /// Warns of each `cascadeOnDelete` of the model of [ctx] that has no
+  /// reference to cascade by.
+  void _warnOfCascades(OrmBuildContext ctx) {
+    ctx.relations.forEach((name, relation) {
+      if (!relation.cascadeOnDelete ||
+          relation.type == RelationshipType.belongsTo) {
+        return;
+      }
+      var other = relation.throughContext ?? relation.foreign;
+      if (other == null ||
+          other.relations.values.any(
+            (r) =>
+                r.type == RelationshipType.belongsTo &&
+                identical(r.foreign, ctx) &&
+                _isOther(relation, other, r),
+          )) {
+        return;
+      }
+      log.warning(
+        'The cascadeOnDelete of ${ctx.buildContext.originalClassName}.$name '
+        'has no effect: ${other.buildContext.originalClassName} has no '
+        '@BelongsTo with the key of the relation, whose reference would '
+        'cascade.',
+      );
+    });
+  }
+
+  /// Generates the migration of the model of [ctx], which creates and drops its
+  /// table.
   Library generateMigrationLibrary(
     OrmBuildContext ctx,
     ClassElement element,
@@ -209,9 +273,6 @@ class MigrationGenerator extends GeneratorForAnnotation<Orm> {
                     break;
                   case ColumnType.date:
                     methodName = 'date';
-                    break;
-                  case ColumnType.dateTime:
-                    methodName = 'dateTime';
                     break;
                   case ColumnType.timeStamp:
                     methodName = 'timeStamp';
@@ -418,11 +479,8 @@ class MigrationGenerator extends GeneratorForAnnotation<Orm> {
                   literal(relationship.foreignKey),
                 ]);
 
-                if (relationship.cascadeOnDelete != false &&
-                    const [
-                      RelationshipType.hasOne,
-                      RelationshipType.belongsTo,
-                    ].contains(relationship.type)) {
+                if (relationship.cascadeOnDelete ||
+                    _isCascadedBy(ctx, relationship)) {
                   ref = ref.property('onDeleteCascade').call([]);
                 }
                 closureBody.addExpression(ref);

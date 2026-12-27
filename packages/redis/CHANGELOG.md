@@ -4,30 +4,27 @@
 
 ### Changes in 10.1.0
 
-* **SDK:** Requires Dart 3.14 or later, where it required 3.13
+* **SDK:** Requires Dart 3.14 or later
 
 ## 10.0.0
 
 ### Breaking changes in 10.0.0
 
-* **Breaking:** `create` throws a 409 if the id already exists
-* **Breaking:** `create` throws a 400 unless the id is a non-empty string or an integer
-* **Breaking:** `modify` and `remove` throw a 409 if the record keeps changing during writes
-* **Breaking:** `read`, `modify` and `remove` throw a 404 for keys that are not JSON objects
+* **Breaking:** `create` throws a `409` if the id exists, and a `400` unless it is a non-empty string or an integer
+* **Breaking:** `modify` and `remove` throw a `409` if the record keeps changing meanwhile
+* **Breaking:** `read`, `modify` and `remove` throw a `404` for keys that are not JSON objects
 
 ### New in 10.0.0
 
-* `batchSize` and `maxWriteAttempts` options
-* `index` uses `SCAN` instead of `KEYS`
+* **Options:** `batchSize` and `maxWriteAttempts`
+* **Scanning:** `index` uses `SCAN` instead of `KEYS`
 
 ### Fixes in 10.0.0
 
 * **Index:** No more errors or stray results
 * **Modify and remove:** Concurrent writes no longer corrupt data
-* **Create:** Integer ids are accepted, and auto-ids no longer overwrite records. The id counter moved to `angel_redis:id:<prefix>`, continuing from the old counter
+* **Create:** Generated ids no longer overwrite records. Their counter moved to `angel_redis:id:<prefix>`, and continues from the old one
 * **Update:** Write errors are reported
-* **Docs:** The README tells how to install and use the package, and how to migrate from 9.x
-
 
 ## 9.1.0
 

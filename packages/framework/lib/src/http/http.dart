@@ -19,7 +19,7 @@ Future<HttpServer> startShared(Object? address, int port) =>
 /// launching multiple isolates.
 ///
 /// [requestClientCertificate] and [requireClientCertificate] are as of
-/// [AngelHttp.fromSecurityContext].
+/// `AngelHttp.fromSecurityContext`.
 Future<HttpServer> Function(Object?, int) startSharedSecure(
   SecurityContext securityContext, {
   bool requestClientCertificate = false,

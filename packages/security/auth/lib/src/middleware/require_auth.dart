@@ -3,23 +3,34 @@ import 'dart:async';
 import 'package:angel3_framework/angel3_framework.dart';
 
 import '../plugin.dart';
+import '../request_user.dart';
 import 'challenge.dart';
+import 'preflight.dart';
 
-/// Forces Basic authentication over the requested resource, with the given [realm] name, if no JWT is present.
+/// Forces Basic authentication over the requested resource, with the given [realm] name, if no JWT is present, or only that of a `token` cookie that has expired.
 ///
 /// [realm] defaults to `'angel3_auth'`.
+///
+/// A CORS preflight is answered as [requireAuthentication] does.
 ///
 /// It is tagged with a [SecurityRequirement] of a `Bearer` JWT or Basic
 /// authentication, and a `401`, which documents of the API list.
 RequestHandler forceBasicAuth<User>({String? realm}) {
   return _forceBasicAuth.tag((RequestContext req, ResponseContext res) async {
+    if (isPreflight(req)) return answerPreflight(res);
     try {
       if (await _hasUser<User>(req)) return true;
     } on AngelHttpException catch (e) {
+      if (e.statusCode != 401) rethrow;
       // A JWT that is not valid, as one that has expired: asked for again,
-      // not for a password.
-      if (e.statusCode == 401) challenge(res);
-      rethrow;
+      // not for a password. But a browser, which keeps sending such a cookie
+      // by itself, asks its user for a password, as without the cookie.
+      var container = req.container!;
+      if (!container.has<AngelAuth>() ||
+          !container.make<AngelAuth>().isJwtOfCookie(req)) {
+        challenge(res);
+        rethrow;
+      }
     }
 
     res.headers['www-authenticate'] = 'Basic realm="${realm ?? 'angel3_auth'}"';
@@ -34,7 +45,14 @@ const _forceBasicAuth = SecurityRequirement([
 
 /// Restricts access to a resource via authentication: a request without a
 /// user, as with no JWT, or with one that is invalid or has expired, is a
-/// `401`, with `WWW-Authenticate: Bearer`. `OPTIONS` passes, for CORS.
+/// `401`, with `WWW-Authenticate: Bearer`.
+///
+/// A CORS preflight, which a browser sends without credentials, is answered
+/// with an empty `204`, and no handler after this runs: use `cors()` before
+/// this for its headers. Any other `OPTIONS` request needs a user.
+///
+/// Called with `throwError: false`, it answers no request, and returns
+/// whether it has a user.
 ///
 /// It is tagged with a [SecurityRequirement] of a `Bearer` JWT and a `401`,
 /// which documents of the API list. The JWT may also be sent in the `token`
@@ -45,7 +63,7 @@ RequestHandler requireAuthentication<User>() {
     ResponseContext res, {
     bool throwError = true,
   }) async {
-    if (req.method == 'OPTIONS') return true;
+    if (throwError && isPreflight(req)) return answerPreflight(res);
     try {
       if (await _hasUser<User>(req)) return true;
     } on AngelHttpException catch (e) {
@@ -75,12 +93,17 @@ const _requireAuthentication = SecurityRequirement([
 Future<bool> _hasUser<User>(RequestContext req) async {
   var container = req.container;
   if (container == null) return false;
-  if (container.has<User>()) return true;
-  if (!container.has<Future<User>>()) return false;
-  if (container.has<AngelAuth<User>>() &&
-      container.make<AngelAuth<User>>().getJwt(req) == null) {
-    return false;
+  var auth = container.has<AngelAuth>() ? container.make<AngelAuth>() : null;
+  if (auth is AngelAuth<User> && auth.userType == User) {
+    return auth.hasUser(req);
   }
-  await container.makeAsync<User>();
-  return true;
+  var known = auth == null
+      ? registeredFor(req, User)
+      : auth.registeredUser(req, User);
+  if (known != null) return true;
+  if (!container.has<Future<User>>()) return false;
+  // Not makeAsync, which prefers a User of the container of the app.
+  // One that gives `null` found no user.
+  Object? user = await container.make<Future<User>>();
+  return user != null;
 }

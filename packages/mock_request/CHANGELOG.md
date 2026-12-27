@@ -4,7 +4,7 @@
 
 ### Changes in 10.1.0
 
-* **SDK:** Requires Dart 3.14 or later, where it required 3.13
+* **SDK:** Requires Dart 3.14 or later
 
 ## 10.0.0
 
@@ -12,23 +12,21 @@ The mocks now behave as `dart:io`'s `HttpRequest`, `HttpResponse` and `HttpHeade
 
 ### Breaking changes in 10.0.0
 
-* **Breaking:** `MockHttpRequest` extends `Stream<Uint8List>`, so its stream methods have the signatures of `dart:io`'s `HttpRequest`
-* **Breaking:** `write` throws `ArgumentError` for a character its encoding cannot represent, instead of truncating it
+* **Breaking:** `MockHttpRequest` extends `Stream<Uint8List>`
+* **Breaking:** `write` throws an `ArgumentError` for a character that its encoding cannot represent
 
 ### New in 10.0.0
 
-* `MockHttpHeaders.tryParseContentLength`
+* **Headers:** `MockHttpHeaders.tryParseContentLength`
 
 ### Fixes in 10.0.0
 
-* **Encoding:** `write` and its relatives use the charset of the `content-type` header (or UTF-8, or the response's `encoding`), chosen at the first write, instead of writing each UTF-16 code unit as a byte. `write('')` adds nothing, `write(null)` writes `null`, and `writeln` ends lines with `\n`
-* **Headers:** Properties such as `contentType`, `contentLength`, `date` and `expires` read and write their headers, as in `dart:io`. A header is removed with its last value, and locked headers reject more changes
-* **Content length:** `MockHttpRequest.close` sets `content-length` to the bytes written (unless set, empty or chunked); a response's length starts at `-1`, and the constructor's `contentLength` is optional
-* **Streams:** Errors come after the bytes added before them, no empty chunk is emitted on `close` or `flush`, `add([])` does nothing, and `firstWhere`, `lastWhere` and `singleWhere` throw `StateError` when nothing matches
-* **`close` and `addStream`:** `close` may be called more than once and returns `done`; during `addStream`, other writes throw `StateError`, and `addStream` completes with the source's first error
-* **Responses:** `MockHttpResponse` keeps the `statusCode` it is given, and `bufferOutput` takes effect
-* **Docs:** The README tells how to install and use the package, and how to migrate from 9.x
-
+* **Encoding:** `write` uses the charset of the `content-type` header, or UTF-8
+* **Headers:** Properties such as `contentType`, `contentLength` and `date` read and write their headers
+* **Content length:** `close` sets `content-length` to the bytes written, and the constructor's `contentLength` is optional
+* **Streams:** Errors keep their place among the data, and no empty chunks are sent
+* **`close` and `addStream`:** `close` may be called more than once. During `addStream`, other writes throw a `StateError`
+* **Responses:** `MockHttpResponse` keeps its `statusCode` and `bufferOutput`
 
 ## 9.2.0
 

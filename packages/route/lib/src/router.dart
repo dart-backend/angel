@@ -61,8 +61,10 @@ class Router<T> {
   /// and need not be worked out again for each request.
   static int get changeCount => _changeCount;
 
+  /// The handlers that run before every route of this router.
   List<T> get middleware => List<T>.unmodifiable(_middleware);
 
+  /// The routers mounted on this one, by their paths.
   Map<Pattern, Router<T>> get mounted =>
       Map<Pattern, Router<T>>.unmodifiable(_mounted);
 
@@ -548,12 +550,16 @@ class Router<T> {
   }
 }
 
+/// A router whose routes all have the same middleware, as `Router.chain`
+/// returns.
 class ChainedRouter<T> extends Router<T> {
   final List<T> _handlers = <T>[];
   final Router<T> _root;
 
+  /// Creates a router without middleware.
   ChainedRouter.empty() : _root = Router<T>();
 
+  /// Creates a router whose routes run [middleware] first.
   ChainedRouter(this._root, Iterable<T> middleware) {
     _handlers.addAll(middleware);
   }

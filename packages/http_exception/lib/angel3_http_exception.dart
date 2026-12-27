@@ -25,6 +25,7 @@ class AngelHttpException implements Exception {
 
   static const _defaultMessage = '500 Internal Server Error';
 
+  /// Creates an exception that is answered with [statusCode] and [message].
   AngelHttpException({
     this.message = _defaultMessage,
     this.stackTrace,
@@ -35,6 +36,8 @@ class AngelHttpException implements Exception {
     this.errors.addAll(errors);
   }
 
+  /// The exception as it is sent to clients, without its [error] and
+  /// [stackTrace].
   Map toJson() {
     return {
       'is_error': true,
@@ -45,6 +48,7 @@ class AngelHttpException implements Exception {
     };
   }
 
+  /// The same as [toJson].
   Map toMap() => toJson();
 
   @override

@@ -6,12 +6,21 @@ import 'expression.dart';
 import 'identifier.dart';
 import 'token.dart';
 
+/// A call of a function or constructor, such as `f(1, name: 2)`.
 class Call extends ChainExpression {
+  /// What is called.
   final Expression target;
+
+  /// The parentheses around the arguments.
   final Token lParen, rParen;
+
+  /// The positional arguments.
   final List<Expression> arguments;
+
+  /// The named arguments.
   final List<NamedArgument> namedArguments;
 
+  /// Creates a call of [target].
   Call(
     this.target,
     this.lParen,
@@ -33,9 +42,11 @@ class Call extends ChainExpression {
         .expand(rParen.span);
   }
 
+  /// The values of the positional arguments in [scope].
   List computePositional(SymbolTable? scope) =>
       arguments.map((e) => e.compute(scope)).toList();
 
+  /// The values of the named arguments in [scope], by name.
   Map<Symbol, dynamic> computeNamed(SymbolTable? scope) {
     return namedArguments.fold<Map<Symbol, dynamic>>({}, (out, a) {
       return out..[Symbol(a.name.name)] = a.value.compute(scope);
@@ -53,11 +64,18 @@ class Call extends ChainExpression {
   }
 }
 
+/// A named argument of a [Call], such as `name: 2`.
 class NamedArgument extends AstNode {
+  /// The name of the argument.
   final Identifier name;
+
+  /// The `:` after the name.
   final Token colon;
+
+  /// The value of the argument.
   final Expression value;
 
+  /// Creates an argument called [name], of [value].
   NamedArgument(this.name, this.colon, this.value);
 
   @override

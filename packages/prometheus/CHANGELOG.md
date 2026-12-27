@@ -4,12 +4,12 @@
 
 ### Changes in 10.1.0
 
-* **SDK:** Requires Dart 3.14 or later, where it required 3.13
+* **SDK:** Requires Dart 3.14 or later
 
 ## 10.0.0
 
 ### New in 10.0.0
 
-* **Metrics:** `PrometheusMetrics` times each request (`http_request_duration_seconds`, by `method` and `code`), counts those in progress (`http_requests_in_progress`), and adds the metrics of the Dart process. `ignore` leaves out requests such as health checks; add your own metrics to `registry`
-* **Middleware:** `configureServer` measures every request, of a middleware that matches every path, but keeps the `404 Not Found` of a path that no other route matches, where such a middleware makes it an empty `200`. It warns when configured after other routes, which it does not measure
-* **Serving:** `serve` answers `GET /metrics` in the Prometheus text format on a server of its own, closed when the app closes, such as one port for each instance of `angel3_production`. `handler` serves them on a route of the app, and `collect` gives them as text
+* **Metrics:** `PrometheusMetrics` measures the duration of requests, those in progress and the Dart process. `ignore` leaves out requests such as health checks. Add your own metrics to `registry`
+* **Middleware:** `configureServer` measures every request. Configure it before other routes, or it warns
+* **Serving:** `serve` answers `GET /metrics` on a server of its own. `handler` serves them on a route of the app, and `collect` gives them as text

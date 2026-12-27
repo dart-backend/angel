@@ -4,25 +4,20 @@
 
 ### Changes in 10.2.0
 
-* **SDK:** Requires Dart 3.14 or later, where it required 3.13
+* **SDK:** Requires Dart 3.14 or later
 
 ## 10.1.0
 
 ### Deprecations in 10.1.0
 
-* **Deprecated:** `Model.idAsInt`, which is `-1` for every record of a UUID or other text key, so that a query of it matches nothing. Use `id`, or `int.parse(id!)` of an integer key. It is to be removed in 11.0.0
+* **Deprecated:** `Model.idAsInt`, which is `-1` for every UUID or text key. Use `id`, or `int.parse(id!)`. It will be removed in 11.0.0
 
 ## 10.0.0
 
 ### Breaking changes in 10.0.0
 
-* **Breaking:** `none` is an instance of `None` (`const None()`), as documented, so `none is None` is true; compare types with `None` (`T == None`), as `T == none` is now false
-* **Breaking:** `None` is a `final class` with a `const` constructor; every `None` equals `none`, which can no longer be in constant sets or a constant map key
-
-### Fixes in 10.0.0
-
-* **Docs:** The README tells how to install and use the package, and how to migrate from 9.x
-
+* **Breaking:** `none` is an instance of `None`. Compare types with `T == None`, not `T == none`
+* **Breaking:** `None` is a `final class`, and every `None` equals `none`, which can no longer be in a constant set or a constant map key
 
 ## 9.1.0
 

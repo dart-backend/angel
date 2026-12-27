@@ -28,6 +28,8 @@ abstract class Saml2Store {
 /// than forget one that could then be used again. Only an assertion that the
 /// IdP signed is added.
 class MemorySaml2Store implements Saml2Store {
+  /// The most assertions to remember. Once there are as many, further ones are
+  /// refused until some expire.
   final int maxEntries;
   final DateTime Function() _now;
 
@@ -36,6 +38,7 @@ class MemorySaml2Store implements Saml2Store {
   // dropped first, without looking at the others.
   final _byExpiry = SplayTreeMap<DateTime, Set<String>>();
 
+  /// Creates an empty store. [clock] gives the time, for tests.
   MemorySaml2Store({this.maxEntries = 100000, DateTime Function()? clock})
     : _now = clock ?? DateTime.now;
 

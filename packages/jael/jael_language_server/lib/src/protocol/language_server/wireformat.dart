@@ -4,6 +4,8 @@ import 'dart:convert';
 import 'package:stream_channel/stream_channel.dart';
 import 'package:async/async.dart';
 
+/// A channel of JSON messages over [stream] and [sink], each with the
+/// `Content-Length` header of the Language Server Protocol.
 StreamChannel<String> lspChannel(
   Stream<List<int>> stream,
   StreamSink<List<int>> sink,

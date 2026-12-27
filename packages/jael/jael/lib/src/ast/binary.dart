@@ -4,10 +4,15 @@ import 'package:source_span/source_span.dart';
 import 'expression.dart';
 import 'token.dart';
 
+/// Two expressions with an operator between them, such as `a + b`.
 class BinaryExpression extends Expression {
+  /// The expressions on both sides of the [operator].
   final Expression left, right;
+
+  /// The operator.
   final Token operator;
 
+  /// Creates an expression of [operator] with [left] and [right].
   BinaryExpression(this.left, this.operator, this.right);
 
   @override

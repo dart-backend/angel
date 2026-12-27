@@ -34,6 +34,7 @@ abstract class Angel extends http.BaseClient {
   /// The root URL at which the target server.
   final Uri baseUrl;
 
+  /// Creates a client of the server at [baseUrl], a [Uri] or a [String].
   Angel(dynamic baseUrl)
     : baseUrl = baseUrl is Uri ? baseUrl : Uri.parse(baseUrl.toString());
 
@@ -131,11 +132,14 @@ abstract class Angel extends http.BaseClient {
 /// Represents the result of authentication with an Angel server.
 class AngelAuthResult {
   String? _token;
+
+  /// The user that the server sent with the [token], as JSON.
   final Map<String, dynamic> data = {};
 
   /// The JSON Web token that was sent with this response.
   String? get token => _token;
 
+  /// Creates a result of [token] and [data].
   AngelAuthResult({String? token, Map<String, dynamic> data = const {}}) {
     _token = token;
     this.data.addAll(data);
@@ -199,6 +203,7 @@ abstract class Service<Id, Data> {
   /// The Angel instance powering this service.
   Angel get app;
 
+  /// Closes the service, and the streams of its events.
   Future close();
 
   /// Retrieves all resources.
@@ -297,11 +302,13 @@ class ServiceList<Id, Data> extends DelegatingList<Data> {
 
   /// A function used to compare the ID's two items for equality.
   ///
-  /// Defaults to comparing the [idField] of `Map` instances.
+  /// Defaults to comparing the [idField] of `Map` instances. Those without one
+  /// are equal to none.
   Equality<Data>? get equality => _equality;
 
   Equality<Data>? _equality;
 
+  /// The service that the list follows.
   final Service<Id, Data> service;
 
   final StreamController<ServiceList<Id, Data>> _onChange =
@@ -309,18 +316,16 @@ class ServiceList<Id, Data> extends DelegatingList<Data> {
 
   final List<StreamSubscription> _subs = [];
 
+  /// Creates a list of what [service] indexes, creates, modifies, updates and
+  /// removes from now on.
+  ///
+  /// Two records are the same if [equality] says so, or by default if their
+  /// [idField]s are equal.
   ServiceList(this.service, {this.idField = 'id', Equality<Data>? equality})
     : super([]) {
     _equality = equality;
-    _equality ??= EqualityBy<Data, Id?>((map) {
-      if (map is Map) {
-        return map[idField] as Id?;
-      } else {
-        throw UnsupportedError(
-          'ServiceList only knows how to find the id from a Map object. Provide a custom `Equality` in your call to the constructor.',
-        );
-      }
-    });
+    _equality ??= _SameId<Data>(idField);
+
     // Index
     _subs.add(
       service.onIndexed.where(_notNull).listen((data) {
@@ -338,6 +343,16 @@ class ServiceList<Id, Data> extends DelegatingList<Data> {
         _onChange.add(this);
       }, onError: _onChange.addError),
     );
+
+    // An error, as of an item that is not a Map, is one of [onChange]: nothing
+    // could catch it here.
+    void Function(Data) reporting(void Function(Data item) handle) => (item) {
+      try {
+        handle(item);
+      } catch (e, st) {
+        _onChange.addError(e, st);
+      }
+    };
 
     // Modified/Updated
     void handleModified(Data item) {
@@ -359,18 +374,23 @@ class ServiceList<Id, Data> extends DelegatingList<Data> {
     _subs.addAll([
       service.onModified
           .where(_notNull)
-          .listen(handleModified, onError: _onChange.addError),
+          .listen(reporting(handleModified), onError: _onChange.addError),
       service.onUpdated
           .where(_notNull)
-          .listen(handleModified, onError: _onChange.addError),
+          .listen(reporting(handleModified), onError: _onChange.addError),
     ]);
 
     // Removed
     _subs.add(
-      service.onRemoved.where(_notNull).listen((item) {
-        removeWhere((x) => _equality!.equals(item, x));
-        _onChange.add(this);
-      }, onError: _onChange.addError),
+      service.onRemoved
+          .where(_notNull)
+          .listen(
+            reporting((item) {
+              removeWhere((x) => _equality!.equals(item, x));
+              _onChange.add(this);
+            }),
+            onError: _onChange.addError,
+          ),
     );
   }
 
@@ -380,9 +400,35 @@ class ServiceList<Id, Data> extends DelegatingList<Data> {
   /// errors of its streams.
   Stream<ServiceList<Id, Data>> get onChange => _onChange.stream;
 
+  /// Stops following [service], and closes [onChange].
   Future close() async {
     await Future.wait(_subs.map((s) => s.cancel()));
     _subs.clear();
     await _onChange.close();
   }
+}
+
+/// Compares the `idField` of two Maps.
+class _SameId<Data> implements Equality<Data> {
+  final String idField;
+
+  const _SameId(this.idField);
+
+  Object? _idOf(Object? item) => item is Map
+      ? item[idField]
+      : throw UnsupportedError(
+          'ServiceList only knows how to find the id from a Map object. Provide a custom `Equality` in your call to the constructor.',
+        );
+
+  @override
+  bool equals(Data e1, Data e2) {
+    var id = _idOf(e1), other = _idOf(e2);
+    return id != null && id == other;
+  }
+
+  @override
+  int hash(Data e) => _idOf(e).hashCode;
+
+  @override
+  bool isValidKey(Object? o) => o is Data;
 }

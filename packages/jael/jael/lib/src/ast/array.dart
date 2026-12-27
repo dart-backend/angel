@@ -4,10 +4,15 @@ import 'package:source_span/source_span.dart';
 import 'expression.dart';
 import 'token.dart';
 
+/// A list, such as `[1, 2]`.
 class Array extends Expression {
+  /// The brackets around the items.
   final Token lBracket, rBracket;
+
+  /// The items of the list.
   final List<Expression> items;
 
+  /// Creates a list of [items].
   Array(this.lBracket, this.rBracket, this.items);
 
   @override
@@ -21,10 +26,15 @@ class Array extends Expression {
   }
 }
 
+/// An item of a list or a map, such as `items[0]`.
 class IndexerExpression extends ChainExpression {
+  /// The list or map, and the index or key in the brackets.
   final Expression target, indexer;
+
+  /// The brackets around the [indexer].
   final Token lBracket, rBracket;
 
+  /// Creates an expression that reads the item [indexer] of [target].
   IndexerExpression(this.target, this.lBracket, this.indexer, this.rBracket);
 
   @override

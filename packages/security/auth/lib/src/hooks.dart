@@ -21,10 +21,15 @@
 library;
 
 import 'package:angel3_framework/angel3_framework.dart';
+import 'package:logging/logging.dart';
 
 import 'authorities.dart';
 import 'middleware/challenge.dart';
 import 'non_empty.dart';
+import 'plugin.dart';
+import 'request_user.dart';
+
+final _log = Logger('AngelAuth');
 
 /// Requires the request's user to have one of [roles], of which there must
 /// be at least one.
@@ -97,6 +102,10 @@ HookedServiceEventListener<Id, Data, T> restrictToPermission<
 /// `angel3_websocket` sends every connected client of a `create`, `modify`,
 /// `update` or `remove`: filter those, as with a `ws:filter` of the service,
 /// or others' records reach every socket.
+///
+/// On a service of `service.map`, the hooks of the inner service see the read
+/// that checks the owner as a call without a request, which `allowInternal:
+/// false` refuses with a `403`: register this on the inner service there.
 HookedServiceEventListener<Id, Data, T>
 restrictToOwner<User, Id, Data, T extends Service<Id, Data>>({
   required String field,
@@ -188,6 +197,12 @@ restrictToOwner<User, Id, Data, T extends Service<Id, Data>>({
         var record = await event.service.read(event.id as Id, {
           for (var MapEntry(:key, :value) in event.params.entries)
             '$key': value,
+          // Of a service that this one wraps, whose hooks check the user too,
+          // as HookedService passes them on for the call itself.
+          if (event.service is HookedService) ...{
+            '__requestctx': event.request,
+            '__responsectx': event.response,
+          },
         });
         // No record, of a service that answers null, is a 404 as another's,
         // so that the IDs of records cannot be probed.
@@ -285,7 +300,35 @@ Future<Object> _userIdOf<User>(
   if (container == null) {
     throw StateError('The request has no container, of its user.');
   }
-  var id = idOf(await container.makeAsync<User>());
+  // The one that the roles of the request are of.
+  var auth = container.has<AngelAuth>() ? container.make<AngelAuth>() : null;
+  // One of its own type is found with userOf, below.
+  var known = auth == null
+      ? registeredFor(req, User)
+      : auth.userType == User
+      ? null
+      : auth.registeredUser(req, User);
+  var user = known?.$1;
+  if (user == null &&
+      (auth == null || auth.userType != User) &&
+      container.has<Future<User>>()) {
+    // Of a type that the app finds itself, as by an API key, whatever the
+    // AngelAuth: as requireAuthentication does.
+    user = await container.make<Future<User>>();
+  }
+  user ??= await auth?.userOf(req);
+  // Not one of the container of the app, which is of no request.
+  if (user is! User) {
+    if (user != null) {
+      _log.warning(
+        'The user of the request is a ${user.runtimeType}, not a $User, which '
+        'a hook reads: give its idOf the user type of AngelAuth, or register '
+        'a Future<$User>.',
+      );
+    }
+    throw AngelHttpException.notAuthenticated();
+  }
+  var id = idOf(user);
   if (id == null) throw AngelHttpException.forbidden();
   return id;
 }

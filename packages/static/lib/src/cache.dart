@@ -26,6 +26,7 @@ class CachingVirtualDirectory extends VirtualDirectory {
   /// `Expires` header is.
   final int maxAge;
 
+  /// Serves the files of a directory, with headers that let clients cache them.
   CachingVirtualDirectory(
     super.app,
     super.fileSystem, {
@@ -168,6 +169,8 @@ class CachingVirtualDirectory extends VirtualDirectory {
     }
   }
 
+  /// Sets the `Cache-Control`, `Last-Modified` and `Expires` headers of [res],
+  /// for a file last changed at [modified].
   void setCachedHeaders(
     DateTime modified,
     RequestContext req,
@@ -184,10 +187,16 @@ class CachingVirtualDirectory extends VirtualDirectory {
   }
 }
 
+/// Who may cache a response.
 enum CacheAccessLevel {
+  /// Any cache, such as that of a proxy.
   public('public'),
+
+  /// Only the client's own cache.
   private('private');
 
   const CacheAccessLevel(this.level);
+
+  /// The level as `Cache-Control` names it.
   final String level;
 }

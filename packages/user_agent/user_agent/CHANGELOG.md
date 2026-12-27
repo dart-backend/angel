@@ -4,37 +4,35 @@
 
 ### Changes in 10.1.0
 
-* **SDK:** Requires Dart 3.14 or later, where it required 3.13
+* **SDK:** Requires Dart 3.14 or later
 
 ## 10.0.1
 
 ### Breaking changes in 10.0.1
 
-* **Breaking:** Uses `user_agent_analyzer` ^6.0.0, whose `UserAgent` this package exports, so some of its checks give other results. See the [`user_agent_analyzer` 6.0.0 changelog](https://pub.dev/packages/user_agent_analyzer/changelog) for all of them
-* **Breaking:** `isChrome` is `false` for Edge, Opera and Samsung Internet, and `true` for Chrome on iOS, so a Chrome-only check turns away Edge, Opera and Samsung Internet. The example also accepts Edge and Opera, with `isEdge` and `isOpera`
-* **Breaking:** `isOpera` is `true` for Opera 15 and later, and `cssPrefix` and `propertyPrefix` only give the Opera prefix for Opera 12 and earlier
-* **Breaking:** `isMobile` also checks the first four characters against `knownMobileUserAgentPrefixes`, and the keywords `mmp`, `palm`, `psp` and `wap` only match at the start of a word
-* **Breaking:** `isBlackberry` no longer matches `rim` inside other words, and matches `RIM Tablet` instead
+* **Breaking:** Uses `user_agent_analyzer` 6.0.0, so some checks give other results, as listed below. See [its changelog](https://pub.dev/packages/user_agent_analyzer/changelog) for all of them
+* **Breaking:** `isChrome` is `false` for Edge, Opera and Samsung Internet, and `true` for Chrome on iOS. For a Chrome-only check, also accept `isEdge` and `isOpera`
+* **Breaking:** `isSafari` is `false` for other browsers that also send `Safari`, such as Chrome and Edge
+* **Breaking:** `isOpera` is `true` for Opera 15 and later. `cssPrefix` and `propertyPrefix` give the Opera prefix only up to Opera 12
 * **Breaking:** `isIE` is `true` for Internet Explorer 7 and earlier, and `isFirefox` for Firefox on iOS
-* **Breaking:** `isSafari` is `false` for Chrome, Edge, Opera, Firefox on iOS and Android browsers, which also send `Safari`
-* **Breaking:** iPhones, iPads and iPods are no longer reported as macOS or as desktops, and Android and BlackBerry tablets are reported as tablets, not desktops
+* **Breaking:** iPhones, iPads and iPods are not macOS or desktops, and Android and BlackBerry tablets are tablets
+* **Breaking:** `isMobile` also checks `knownMobileUserAgentPrefixes`, and matches `mmp`, `palm`, `psp` and `wap` only at the start of a word
+* **Breaking:** `isBlackberry` matches `RIM Tablet`, and no longer `rim` inside other words
 
 ### New in 10.0.1
 
-* `UserAgent` has `isIOS` and `isEdge`, from `user_agent_analyzer` 6.0.0
+* **API:** `UserAgent` has `isIOS` and `isEdge`
 
 ## 10.0.0
 
 ### New in 10.0.0
 
-* Exports `package:user_agent_analyzer`, as the README says, so `UserAgent` needs no other import
+* **Exports:** `package:user_agent_analyzer`, so `UserAgent` needs no other import
 
 ### Fixes in 10.0.0
 
-* **`parseUserAgent`:** It can be used twice on a request, where the second use failed with a 500. The user agent is parsed once per request, and a request without headers is a 400
-* **Example:** Serves, where all of it was commented out
-* **Dependencies:** `lints` is a dev dependency, where apps got it as a runtime one
-* **Docs:** The README tells how to install and use the package
+* **`parseUserAgent`:** Can be used twice on a request, and one without headers is a `400`
+* **Dependencies:** `lints` is only a dev dependency
 
 ## 9.1.0
 

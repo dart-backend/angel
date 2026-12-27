@@ -54,6 +54,8 @@ class OpenIdOptions {
   /// at most once a minute. Default: an hour.
   final Duration keysLifetime;
 
+  /// Creates the options for the provider [issuer], whose keys are at [jwksUri].
+  /// Both must be `https` URLs, or `http` ones of localhost.
   OpenIdOptions({
     required this.issuer,
     required this.jwksUri,
@@ -190,15 +192,21 @@ class OpenIdOptions {
 /// The configuration of an OpenID Provider, of [OpenIdOptions.discover]:
 /// the endpoints to give an `OAuth2Strategy`, and its [openId].
 class OpenIdProvider {
+  /// The endpoints of the login, and of the exchange of its code for tokens.
   final Uri authorizationEndpoint, tokenEndpoint;
+
+  /// The endpoint that gives the claims of a user, if the provider has one.
   final Uri? userInfoEndpoint;
 
   /// The endpoint at which the provider signs its user out (OpenID Connect
   /// RP-Initiated Logout 1.0), if it has one, of [endSessionUrl].
   final Uri? endSessionEndpoint;
 
+  /// How the ID tokens of the provider are checked.
   final OpenIdOptions openId;
 
+  /// Creates the configuration of a provider. [OpenIdOptions.discover] reads one
+  /// from the provider.
   OpenIdProvider({
     required this.authorizationEndpoint,
     required this.tokenEndpoint,
@@ -256,6 +264,7 @@ class IdToken {
   /// The claims of the token.
   final Map<String, dynamic> claims;
 
+  /// Wraps [token], whose claims are [claims]. This checks nothing.
   IdToken(this.token, this.claims);
 
   /// The `iss` of the token.
@@ -284,7 +293,10 @@ class IdToken {
 
 /// An ID token that is refused, of [message].
 class IdTokenException implements Exception {
+  /// Why the token was refused.
   final String message;
+
+  /// Creates an exception of [message].
   IdTokenException(this.message);
 
   @override
@@ -317,7 +329,10 @@ class _Keys {
 /// Checks the ID tokens of [options] (OpenID Connect Core 1.0 §3.1.3.7), of
 /// the keys of its JSON Web Key Set, fetched by [client].
 class IdTokenVerifier {
+  /// The provider, and how its tokens are checked.
   final OpenIdOptions options;
+
+  /// Fetches the keys of the provider.
   final http.Client client;
 
   /// How long a fetch of the keys may take.
@@ -334,6 +349,7 @@ class IdTokenVerifier {
   /// cannot make the app fetch them for each.
   DateTime? _refreshed;
 
+  /// Creates a verifier of the tokens of one provider.
   IdTokenVerifier(this.options, this.client, {required this.timeout});
 
   /// The keys of the JSON Web Key Set, fetched again if they are older than

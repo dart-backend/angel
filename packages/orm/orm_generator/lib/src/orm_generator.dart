@@ -13,6 +13,7 @@ import 'package:source_gen/source_gen.dart';
 import 'orm_build_context.dart';
 import 'readers.dart';
 
+/// The column types whose values are read as a `double`.
 var floatTypes = [
   ColumnType.decimal,
   ColumnType.float,
@@ -30,6 +31,7 @@ Builder ormBuilder(BuilderOptions options) {
   ], 'angel3_orm');
 }
 
+/// The type `Future<type>`, for the name of a [type].
 TypeReference futureOf(String type) {
   return TypeReference(
     (b) => b
@@ -40,8 +42,10 @@ TypeReference futureOf(String type) {
 
 /// Generate `<Model>.g.dart` from an abstract `Model` class.
 class OrmGenerator extends GeneratorForAnnotation<Orm> {
+  /// Whether columns are named in snake case.
   final bool? autoSnakeCaseNames;
 
+  /// Creates a generator.
   OrmGenerator({this.autoSnakeCaseNames});
 
   @override
@@ -71,6 +75,7 @@ class OrmGenerator extends GeneratorForAnnotation<Orm> {
     }
   }
 
+  /// Generates the query, where and values classes of the model of [ctx].
   Library buildOrmLibrary(AssetId inputId, OrmBuildContext ctx) {
     return Library((lib) {
       // Create `FooQuery` class

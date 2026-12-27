@@ -3,6 +3,7 @@ import 'dialect/dialect.dart';
 import 'identifier.dart';
 import 'query.dart';
 
+/// The values of an insert or an update, usually a generated class.
 abstract class QueryValues {
   // The parameter name reserved for each column, in [_namesQuery]; reused when
   // the values are compiled again (e.g. a query inserted twice), so a value
@@ -10,6 +11,7 @@ abstract class QueryValues {
   final Map<String, String> _names = {};
   Query? _namesQuery;
 
+  /// The SQL types that values are cast to, by column name.
   Map<String, String> get casts => {};
 
   String _nameFor(Query query, String column) {
@@ -26,6 +28,7 @@ abstract class QueryValues {
   String? parameterNameOf(Query query, String column) =>
       identical(query, _namesQuery) ? _names[column] : null;
 
+  /// The values, by column name.
   Map<String, dynamic> toMap();
 
   /// [sub], the placeholder of [name], cast to its type of [casts].
@@ -53,6 +56,11 @@ abstract class QueryValues {
     return keys.contains(fieldName);
   }
 
+  /// The `INSERT` of these values into [tableName], or an empty string if there
+  /// are none.
+  ///
+  /// Creation and update times that are `null` are set to the current time. Keys
+  /// that are not fields of [query] are left out.
   String compileInsert(Query query, String tableName) {
     var data = Map<String, dynamic>.from(toMap());
     var now = DateTime.now();
@@ -86,6 +94,7 @@ abstract class QueryValues {
     return b.toString();
   }
 
+  /// A condition that compares each value with its column of [tableName].
   @Deprecated(
     'Not used: an insert into a table without an id returns the values it '
     'inserted, as a row of no key cannot be selected again by its values.',

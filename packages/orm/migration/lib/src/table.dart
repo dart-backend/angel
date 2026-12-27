@@ -2,18 +2,25 @@ import 'package:angel3_orm/angel3_orm.dart';
 
 import 'column.dart';
 
+/// Declares the columns of a table.
 abstract class Table {
+  /// Declares a column called [name], with the type and attributes of [column].
   MigrationColumn declareColumn(String name, Column column);
 
+  /// Declares a column called [name], of [type].
   MigrationColumn declare(String name, ColumnType type) =>
       declareColumn(name, MigrationColumn(type));
 
+  /// Declares an integer column that the database numbers itself.
   MigrationColumn serial(String name) => declare(name, ColumnType.serial);
 
+  /// Declares an `int` column.
   MigrationColumn integer(String name) => declare(name, ColumnType.int);
 
+  /// Declares a `float` column.
   MigrationColumn float(String name) => declare(name, ColumnType.float);
 
+  /// Declares a `double precision` column.
   MigrationColumn double(String name) => declare(name, ColumnType.double);
 
   /// A `numeric(precision, scale)` column. Without a [precision] or [scale], it is
@@ -48,13 +55,17 @@ abstract class Table {
     );
   }
 
+  /// Declares a `boolean` column.
   MigrationColumn boolean(String name) => declare(name, ColumnType.boolean);
 
+  /// Declares a `date` column, without a time.
   MigrationColumn date(String name) => declare(name, ColumnType.date);
 
   //@deprecated
   //MigrationColumn dateTime(String name) => timeStamp(name, timezone: true);
 
+  /// Declares a `timestamp` column, or one with a time zone if [timezone] is
+  /// `true`.
   MigrationColumn timeStamp(String name, {bool timezone = false}) {
     if (!timezone) {
       return declare(name, ColumnType.timeStamp);
@@ -62,8 +73,11 @@ abstract class Table {
     return declare(name, ColumnType.timeStampWithTimeZone);
   }
 
+  /// Declares a `text` column.
   MigrationColumn text(String name) => declare(name, ColumnType.text);
 
+  /// Declares a `varchar` column of at most [length] characters, or of
+  /// [Column.defaultLength] if it is not given.
   MigrationColumn varChar(String name, {int? length}) {
     if (length == null) return declare(name, ColumnType.varChar);
     return declareColumn(
@@ -84,11 +98,15 @@ final class _NoDefault {
   String toString() => 'noDefault';
 }
 
+/// Changes an existing table. The columns it declares are added to it.
 abstract class MutableTable extends Table implements MutableIndexes {
+  /// Renames the table to [newName].
   void rename(String newName);
 
+  /// Drops the column [name].
   void dropColumn(String name);
 
+  /// Renames the column [name] to [newName].
   void renameColumn(String name, String newName);
 
   /// Changes the type of the column [name] to [type], with its [length],
@@ -126,15 +144,21 @@ abstract class MutableTable extends Table implements MutableIndexes {
     String? using,
   });
 
+  /// Allows `NULL` in the column [name].
   void dropNotNull(String name);
 
+  /// Makes the column [name] `NOT NULL`.
   void setNotNull(String name);
 }
 
+/// Adds and drops the indexes of an existing table.
 abstract class MutableIndexes {
+  /// Adds an index of [type] called [name], on [columns].
   void addIndex(String name, List<String> columns, IndexType type);
 
+  /// Drops the index [name].
   void dropIndex(String name);
 
+  /// Drops the primary key.
   void dropPrimaryIndex();
 }

@@ -63,6 +63,7 @@ class ClientRegistration {
   /// change it here.
   final Map<String, dynamic> metadata;
 
+  /// Describes a client that was registered.
   ClientRegistration({
     required this.clientId,
     required this.clientSecret,

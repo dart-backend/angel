@@ -25,6 +25,7 @@ class PubSubSynchronizationChannel extends StreamChannelMixin<WebSocketEvent> {
     close,
   );
 
+  /// The client that publishes the events, and subscribes to them.
   final pub_sub.Client client;
 
   /// How long [close] waits for the server, to finish subscribing and to
@@ -32,6 +33,7 @@ class PubSubSynchronizationChannel extends StreamChannelMixin<WebSocketEvent> {
   /// never answers.
   final Duration closeTimeout;
 
+  /// Creates a channel of the events that [client] publishes and receives.
   PubSubSynchronizationChannel(
     this.client, {
     this.closeTimeout = const Duration(seconds: 5),

@@ -21,6 +21,7 @@ class Pkce {
   /// The proof key that is used to secure public clients.
   final String? codeChallenge;
 
+  /// Creates the PKCE parameters of a request.
   Pkce(this.codeChallengeMethod, this.codeChallenge) {
     assert(
       _isMethod(codeChallengeMethod),
@@ -57,10 +58,10 @@ class Pkce {
     return Pkce(codeChallengeMethod, codeChallenge);
   }
 
-  /// Returns [true] if the [codeChallengeMethod] is `plain`.
+  /// Returns `true` if the [codeChallengeMethod] is `plain`.
   bool get isPlain => codeChallengeMethod == 'plain';
 
-  /// Returns [true] if the [codeChallengeMethod] is `S256` (or `s256`).
+  /// Returns `true` if the [codeChallengeMethod] is `S256` (or `s256`).
   bool get isS256 =>
       codeChallengeMethod == 'S256' || codeChallengeMethod == 's256';
 

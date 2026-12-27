@@ -14,6 +14,7 @@ import 'util.dart';
 /// A database gives how its table is created and queried, its schema [S], and
 /// how one is run and recorded, or undone and removed.
 abstract class SqlMigrationRunner<S extends Schema> implements MigrationRunner {
+  /// Logs the migrations that are run and undone.
   final Logger log;
 
   /// The migrations added, by their names, once the runner has started.
@@ -21,6 +22,7 @@ abstract class SqlMigrationRunner<S extends Schema> implements MigrationRunner {
 
   final Queue<Migration> _queue = Queue();
 
+  /// Creates a runner of [migrations] that logs to [log].
   SqlMigrationRunner(this.log, Iterable<Migration> migrations) {
     migrations.forEach(addMigration);
   }

@@ -4,12 +4,18 @@ import 'package:belatuk_symbol_table/belatuk_symbol_table.dart';
 import 'expression.dart';
 import 'token.dart';
 
+/// A name, whose value is that of the variable in the scope.
 class Identifier extends Expression {
+  /// The name in the source.
   late Token id;
 
+  /// Creates a name.
   Identifier(this.id);
 
   // TODO: Fix for SyntheticIdentifier
+  /// Creates a name that may not be in the source.
+  ///
+  /// Without a [token], [id] is not set, and reading it throws an error.
   Identifier.noToken(Token? token) {
     if (token != null) {
       id = token;
@@ -35,18 +41,21 @@ class Identifier extends Expression {
     }
   }
 
+  /// The name.
   String get name => id.span.text;
 
   @override
   FileSpan get span => id.span;
 }
 
+/// A name that is not in the source.
 class SyntheticIdentifier extends Identifier {
   @override
   final String name;
 
   final Token? _token;
 
+  /// Creates a name, placed where the token given is, if any.
   SyntheticIdentifier(this.name, [Token? token])
     : _token = token,
       super.noToken(token);

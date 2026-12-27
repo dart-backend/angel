@@ -7,8 +7,13 @@ import 'package:logging/logging.dart';
 import '../change_column.dart';
 import '../sql.dart' as sql;
 
+/// Compiles columns to the SQL of PostgreSQL.
 abstract class PostgresGenerator {
+  /// The PostgreSQL type of [column], such as `varchar(255)`.
   static String columnType(MigrationColumn column) {
+    // PostgreSQL has no `datetime`: its `timestamp` is the same, a date and
+    // time without a time zone.
+    if (column.type == ColumnType.dateTime) return ColumnType.timeStamp.name;
     var str = column.type.name;
     // Without a precision or scale, an unbounded numeric.
     if (column.type.hasPrecision) {
@@ -21,6 +26,8 @@ abstract class PostgresGenerator {
     }
   }
 
+  /// The definition of [column] after its name: its type, constraints and
+  /// references.
   static String compileColumn(MigrationColumn column) {
     var buf = StringBuffer(columnType(column));
 
@@ -51,6 +58,7 @@ abstract class PostgresGenerator {
     nonFinite: true,
   );
 
+  /// The `REFERENCES` clause of [ref].
   static String compileReference(MigrationColumnReference ref) {
     var buf = StringBuffer(
       'REFERENCES ${sql.quotePostgresTableName(ref.foreignTable)}(${sql.quotePostgresIdentifier(ref.foreignKey)})',
@@ -91,6 +99,7 @@ String columnIndexName(String table, String column) => sql.quotePostgresPart(
   '${sql.unquoteIdentifier(column, '"')}_idx',
 );
 
+/// A new table of PostgreSQL.
 class PostgresTable extends Table {
   final _log = Logger('PostgresTable');
 
@@ -106,6 +115,7 @@ class PostgresTable extends Table {
     return col;
   }
 
+  /// Writes the columns to [buf], indented by [indent] levels.
   void compile(StringBuffer buf, int indent) {
     var i = 0;
 
@@ -138,8 +148,11 @@ class PostgresTable extends Table {
   }
 }
 
+/// Changes a table of PostgreSQL.
 class PostgresAlterTable extends Table implements MutableTable {
   final Map<String, MigrationColumn> _columns = {};
+
+  /// The name of the table, before any rename.
   final String tableName;
 
   /// The clauses, and the renames, which are statements of their own.
@@ -160,6 +173,7 @@ class PostgresAlterTable extends Table implements MutableTable {
   /// The columns added in the statement so far, by [_columnKey].
   final Set<String> _added = {};
 
+  /// Creates a change of the table [tableName].
   PostgresAlterTable(this.tableName) : _currentName = tableName;
 
   /// Adds [clause], of the columns [columns], after a break if one of them is
@@ -569,10 +583,13 @@ class _AddedColumn {
   _AddedColumn(this.name);
 }
 
+/// Adds and drops indexes of a table of PostgreSQL.
 class PostgresIndexes implements MutableIndexes {
+  /// The name of the table.
   final String tableName;
   final Queue<String> _stack = Queue<String>();
 
+  /// Creates changes of the indexes of the table [tableName].
   PostgresIndexes(this.tableName);
 
   /// Compiles the statements of the indexes, which may be compiled again.

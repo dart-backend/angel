@@ -7,7 +7,7 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:logging/logging.dart';
 
-/// Calls [BASE64URL], but also works for strings with lengths
+/// Calls [base64Url], but also works for strings with lengths
 /// that are *not* multiples of 4.
 ///
 /// Throws a [FormatException] if [str] is not base64url, or not UTF-8.
@@ -42,6 +42,8 @@ bool _constantTimeEquals(String a, String b) {
   return diff == 0;
 }
 
+/// The content of a JWT that signs a user in: who they are, how long it is
+/// valid, and any other data in its [payload].
 class AuthToken {
   static final _log = Logger('AuthToken');
 
@@ -50,15 +52,28 @@ class AuthToken {
     'typ': 'JWT',
   });
 
+  /// The IP address of the client that signed in, if it is known.
   String? ipAddress;
 
   /// How long the token is valid after [issuedAt], in milliseconds, or `-1`
-  /// for ever.
+  /// for ever. With any other below 0, as of a time left that has passed, it has
+  /// expired already.
+  ///
+  /// Give one that you calculate as `max(0, left)`: a time that ended 1 ms ago is
+  /// `-1` too.
   num lifeSpan;
+
+  /// The id of the user, as the serializer of `AngelAuth` gives it.
   String userId;
+
+  /// When the token was issued.
   late DateTime issuedAt;
+
+  /// More data to keep in the token, which must be JSON. The client can read it,
+  /// but not change it.
   Map<String, dynamic> payload = {};
 
+  /// Creates a token for the user [userId], issued now by default.
   AuthToken({
     this.ipAddress,
     this.lifeSpan = -1,
@@ -75,10 +90,19 @@ class AuthToken {
     }
   }
 
-  /// When the token stops being valid, or `null` if it never does.
-  DateTime? get expiresAt => lifeSpan > -1
-      ? issuedAt.add(Duration(milliseconds: lifeSpan.toInt()))
-      : null;
+  /// The latest [DateTime], in milliseconds since the epoch.
+  static const int _latest = 8640000000000000;
+
+  /// When the token stops being valid, or `null` if it never does: at most the
+  /// latest [DateTime], in the year 275760.
+  DateTime? get expiresAt {
+    if (lifeSpan == -1) return null;
+    // As a double, which does not overflow.
+    var end = issuedAt.millisecondsSinceEpoch + lifeSpan.toDouble();
+    return end.abs() < _latest
+        ? issuedAt.add(Duration(milliseconds: lifeSpan.toInt()))
+        : DateTime.fromMillisecondsSinceEpoch(end > 0 ? _latest : -_latest);
+  }
 
   /// Whether the token is no longer valid at [now] (default: now).
   bool isExpired([DateTime? now]) {
@@ -86,6 +110,7 @@ class AuthToken {
     return expiry != null && !expiry.isAfter(now ?? DateTime.now());
   }
 
+  /// Reads the claims of a token from JSON text; see [AuthToken.fromMap].
   factory AuthToken.fromJson(String jsons) =>
       AuthToken.fromMap(json.decode(jsons) as Map<String, dynamic>);
 
@@ -94,7 +119,8 @@ class AuthToken {
   /// before 10.0.0, an ISO 8601 `iat` and a lifespan in milliseconds as
   /// `exp`, are read too.
   ///
-  /// Throws a [FormatException] for claims of the wrong types.
+  /// Throws a [FormatException] for claims of the wrong types, and for an
+  /// `exp` before `iat`, or claims that are no date.
   factory AuthToken.fromMap(Map<String, dynamic> data) {
     var sub = data['sub'];
     if (sub is! String) throw FormatException('Missing `sub` claim.');
@@ -103,6 +129,9 @@ class AuthToken {
     var payload = pld is Map ? Map<String, dynamic>.from(pld) : null;
 
     var iat = data['iat'], exp = data['exp'];
+    if (exp != null && (exp is! num || !exp.isFinite)) {
+      throw FormatException('The `exp` claim is not a number.');
+    }
     DateTime issuedAt;
     num lifeSpan;
     if (iat is String) {
@@ -110,10 +139,22 @@ class AuthToken {
       issuedAt = DateTime.parse(iat);
       lifeSpan = exp is num ? exp : -1;
     } else if (iat is num) {
+      // One that no DateTime can be.
+      if (!((iat * 1000).abs() <= _latest)) {
+        throw FormatException('The `iat` claim is out of range.');
+      }
+      if (exp is num && !((exp - iat) * 1000).isFinite) {
+        throw FormatException('The `exp` claim is out of range.');
+      }
       issuedAt = DateTime.fromMillisecondsSinceEpoch((iat * 1000).round());
       lifeSpan = exp is num ? ((exp - iat) * 1000).round() : -1;
     } else {
       throw FormatException('Missing `iat` claim.');
+    }
+    // Expired before it was issued; one of -1 would be without an end, as is
+    // that of a token issued before 10.0.0.
+    if (lifeSpan < 0 && exp != null && !(iat is String && exp == -1)) {
+      throw FormatException('The `exp` claim is before `iat`.');
     }
 
     return AuthToken(
@@ -125,7 +166,7 @@ class AuthToken {
     );
   }
 
-  /// Reads a JWT without checking its signature; see [validate].
+  /// Reads a JWT without checking its signature; see [AuthToken.validate].
   ///
   /// Throws a 401 [AngelHttpException] if it is not a JWT of [toJson].
   factory AuthToken.parse(String jwt) {
@@ -140,6 +181,9 @@ class AuthToken {
   }
 
   /// Reads a JWT whose signature [hmac] makes.
+  ///
+  /// Only the signature is checked: one that has expired is read too, as is
+  /// one of another IP address. See [isExpired] and [ipAddress].
   ///
   /// Throws a 401 [AngelHttpException] if it is not a JWT of [toJson], or its
   /// signature is not that of [hmac].
@@ -178,6 +222,7 @@ class AuthToken {
     }
   }
 
+  /// The JWT, signed with [hmac].
   String serialize(Hmac hmac) {
     var headerString = base64Url.encode(json.encode(_header).codeUnits);
     var payloadString = base64Url.encode(utf8.encode(json.encode(toJson())));
@@ -190,10 +235,14 @@ class AuthToken {
   /// since the epoch, as standard JWTs have them.
   Map<String, dynamic> toJson() {
     var iat = issuedAt.millisecondsSinceEpoch / 1000;
+    var exp = iat + lifeSpan / 1000;
+    if (!(exp.abs() * 1000 < _latest)) {
+      exp = (expiresAt?.millisecondsSinceEpoch ?? 0) / 1000;
+    }
     return _splayify({
       'iss': 'angel3_auth',
       'aud': ipAddress,
-      if (lifeSpan > -1) 'exp': iat + lifeSpan / 1000,
+      if (lifeSpan != -1) 'exp': exp,
       'iat': iat,
       'sub': userId,
       'pld': _splayify(payload),
@@ -213,7 +262,9 @@ dynamic _splay(dynamic value) {
   if (value is Iterable) {
     return value.map(_splay).toList();
   } else if (value is Map) {
-    return _splayify(value as Map<String, dynamic>);
+    return _splayify({
+      for (var MapEntry(:key, :value) in value.entries) '$key': value,
+    });
   } else {
     return value;
   }

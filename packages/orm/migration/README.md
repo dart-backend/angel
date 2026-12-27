@@ -59,6 +59,18 @@ table.varChar('status').defaultsTo('active');
 table.timeStamp('created_at').defaultsTo(currentTimestamp);
 ```
 
+## Changing a column
+
+`changeColumnType` changes the type of a column, and keeps its other properties unless you give them. Pass `defaultValue: noDefault` to remove its default:
+
+```dart
+schema.alter('users', (table) {
+  table.changeColumnType('status', ColumnType.varChar, length: 64, defaultValue: noDefault);
+});
+```
+
+SQLite can't change the type of a column: there it throws an `UnsupportedError`.
+
 ## Limitation
 
 * Alter table/fields based on updated ORM models is not supported

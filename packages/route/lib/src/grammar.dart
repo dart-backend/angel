@@ -18,9 +18,12 @@ String _decode(String s) {
   }
 }
 
+/// The parsers of a route's path, such as `/users/int:id`.
 class RouteGrammar {
+  /// Matches a path segment: text without a slash.
   static const String notSlashRgx = r'([^/]+)';
   //static final RegExp rgx = RegExp(r'\((.+)\)');
+  /// Parses a path segment as text.
   static final Parser<String> notSlash = match<String>(RegExp(notSlashRgx))
       .value((r) => r.span?.text ?? '');
 
@@ -40,6 +43,8 @@ class RouteGrammar {
     ),
   ).value((r) => r.scanner.lastMatch!);
 
+  /// Parses a parameter: `:id`, `:id?` if it is optional, or `:id([0-9]+)` with
+  /// a pattern.
   static final Parser<ParameterSegment> parameterSegment =
       // Nullable, as the optional elements give no value when absent.
       chain<Object?>([
@@ -74,6 +79,7 @@ class RouteGrammar {
         return r.value![1] == true ? OptionalSegment(s) : s;
       });
 
+  /// Parses a parameter that is a number: `int:id`, `double:id` or `num:id`.
   static final Parser<ParsedParameterSegment> parsedParameterSegment =
       chain([
         match(
@@ -88,6 +94,7 @@ class RouteGrammar {
         );
       });
 
+  /// Parses a wildcard, `*`, with any text around it.
   static final Parser<WildcardSegment> wildcardSegment =
       match<WildcardSegment>(
         RegExp(
@@ -102,12 +109,15 @@ class RouteGrammar {
         return WildcardSegment(pre, post);
       });
 
+  /// Parses a segment that is matched as it is.
   static final Parser<ConstantSegment> constantSegment = notSlash
       .map<ConstantSegment>((r) => ConstantSegment(r.value));
 
+  /// Parses one or more slashes.
   static final Parser<SlashSegment> slashSegment = match(SlashSegment.rgx)
       .map((_) => SlashSegment());
 
+  /// Parses any kind of segment, but slashes.
   static final Parser<RouteSegment> routeSegment = any([
     //slashSegment,
     parsedParameterSegment,
@@ -121,19 +131,26 @@ class RouteGrammar {
   //     .map<RouteDefinition>((r) => RouteDefinition(r.value ?? []))
   //     .surroundedBy(match(RegExp(r'/*')).opt());
 
+  /// Parses slashes, or none.
   static final Parser slashes = match(RegExp(r'/*'));
 
+  /// Parses a whole path.
   static final Parser<RouteDefinition> routeDefinition = routeSegment
       .separatedBy(slashes)
       .map<RouteDefinition>((r) => RouteDefinition(r.value ?? []))
       .surroundedBy(slashes.opt());
 }
 
+/// The parsed path of a route: its [segments].
 class RouteDefinition {
+  /// The segments of the path, in order, without the slashes.
   final List<RouteSegment> segments;
 
+  /// Creates a path of [segments].
   RouteDefinition(this.segments);
 
+  /// The parser that matches request paths to this one, or `null` if it has no
+  /// segments.
   Parser<RouteResult>? compile() {
     Parser<RouteResult>? out;
 
@@ -316,15 +333,22 @@ class _RouteRegExp {
   }
 }
 
+/// One part of a route's path, between slashes.
 abstract class RouteSegment {
+  /// The parser of the segment, which [isLast] says is the last one of its path.
   Parser<RouteResult> compile(bool isLast);
 
+  /// The parser of the segments that [p] parses, followed by this one, which
+  /// [isLast] says is the last one of its path.
   Parser<RouteResult> compileNext(Parser<RouteResult> p, bool isLast);
 }
 
+/// One or more slashes.
 class SlashSegment implements RouteSegment {
+  /// Matches one or more slashes.
   static final RegExp rgx = RegExp(r'/+');
 
+  /// Creates a segment of slashes.
   const SlashSegment();
 
   @override
@@ -341,9 +365,12 @@ class SlashSegment implements RouteSegment {
   String toString() => 'Slash';
 }
 
+/// A segment that is matched as it is, such as `users`.
 class ConstantSegment extends RouteSegment {
+  /// The text to match.
   final String? text;
 
+  /// Creates a segment that matches [text].
   ConstantSegment(this.text);
 
   @override
@@ -362,9 +389,13 @@ class ConstantSegment extends RouteSegment {
   }
 }
 
+/// A wildcard, `*`, which matches any text: up to the next slash, or, as the
+/// last segment, the whole rest of the path.
 class WildcardSegment extends RouteSegment {
+  /// The text before and after the `*`, each used as a regular expression.
   final String pre, post;
 
+  /// Creates a wildcard between [pre] and [post].
   WildcardSegment(this.pre, this.post);
 
   @override
@@ -408,10 +439,15 @@ class WildcardSegment extends RouteSegment {
   }
 }
 
+/// A parameter that may be left out, such as `:id?`.
 class OptionalSegment extends ParameterSegment {
+  /// The parameter.
   final ParameterSegment parameter;
 
-  OptionalSegment(this.parameter) : super(parameter.name, parameter.regExp);
+  /// Makes [parameter] optional.
+  OptionalSegment(this.parameter) : super(parameter.name, parameter.regExp) {
+    _parts = parameter._parts;
+  }
 
   @override
   String toString() {
@@ -440,8 +476,13 @@ class OptionalSegment extends ParameterSegment {
   }
 }
 
+/// A parameter, such as `:id`, which matches a segment and gives its text a
+/// name.
 class ParameterSegment extends RouteSegment {
+  /// The name of the parameter.
   final String name;
+
+  /// What the segment must match, or `null` if it may be any text.
   final RegExp? regExp;
 
   /// What [regExp] was made of, when parsed from a route: the text before
@@ -449,7 +490,22 @@ class ParameterSegment extends RouteSegment {
   /// (escaped). [RouteDefinition._compileRegExp] needs them.
   (String, String, String)? _parts;
 
+  /// Creates the parameter [name].
   ParameterSegment(this.name, this.regExp);
+
+  /// The text of this segment with its value in [params], between the literal
+  /// text around it, or throws an [ArgumentError] if it has none.
+  String _textOf(Map<String, dynamic> params) {
+    if (!params.containsKey(name)) {
+      throw ArgumentError('Missing parameter "$name".');
+    }
+    var (pre, _, post) = _parts ?? ('', '', '');
+    return '${_unescape(pre)}${params[name]}${_unescape(post)}';
+  }
+
+  /// The text that [RegExp.escape] made [escaped] of.
+  static String _unescape(String escaped) =>
+      escaped.replaceAllMapped(RegExp(r'\\(.)'), (m) => m[1]!);
 
   @override
   String toString() {
@@ -481,12 +537,19 @@ class ParameterSegment extends RouteSegment {
   }
 }
 
+/// A parameter whose value is a number, such as `int:id`.
 class ParsedParameterSegment extends RouteSegment {
+  /// The type of the number: `int`, `double` or `num`.
   final String type;
+
+  /// The parameter, without its type.
   final ParameterSegment parameter;
 
+  /// Creates a parameter whose value is a [type].
   ParsedParameterSegment(this.type, this.parameter);
 
+  /// The number that [s] is. If it is not one of [type], this throws, and the
+  /// route does not match.
   num getValue(String s) {
     var value = switch (type) {
       'int' => int.tryParse(s),

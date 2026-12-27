@@ -4,61 +4,56 @@
 
 ### Changes in 10.2.0
 
-* **SDK:** Requires Dart 3.14 or later, where it required 3.13
-* **Dependencies:** Depends on `build` 5.0.0 or later, where it depended on 4.0.0
+* **SDK:** Requires Dart 3.14 or later
+* **Dependencies:** Requires `build` 5.0.0
 
 ## 10.1.1
 
 ### Fixes in 10.1.1
 
-* **Constructors:** A model class may have a constructor with parameters of its fields, as `_User(this.name)`, positional or named, where the generated class did not compile (issue 171)
+* **Constructors:** A model class may have a constructor with parameters for its fields, such as `_User(this.name)` (issue 171)
 
 ## 10.1.0
 
 ### Breaking changes in 10.1.0
 
-* **Breaking:** `toMap` writes an enum field as its index, which `fromMap` reads, where it wrote the enum value, which `json.encode` cannot encode, so a `toJson` of a model with an enum failed in a JSON response. Regenerate your models; code that reads the enum value out of a `toMap` reads its index
-* **Breaking:** `toMap` throws a `FormatException` if a required field (`@SerializableField(isNullable: false)`) is `null`, as `fromMap` does, where it wrote `null`. Regenerate your models, and set such fields before serializing
+* **Breaking:** `toMap` writes an enum field as its index, not the enum value, so it can be encoded as JSON. Regenerate your models, and update code that reads the enum from `toMap`
+* **Breaking:** `toMap` throws a `FormatException` if a required field is `null`, as `fromMap` does. Regenerate your models, and set such fields first
 
 ### New in 10.1.0
 
-* **JSON Schema:** Each serializer has `jsonSchema`, the JSON Schema (2020-12) of the map its `toMap` writes, `schemaName`, and `addJsonSchemas`, which adds it and those of the models it holds to a map by name, for the `components.schemas` of an OpenAPI document (`angel3_openapi`)
+* **JSON Schema:** Each serializer has `jsonSchema`, `schemaName` and `addJsonSchemas`, as for `angel3_openapi`
 
 ### Fixes in 10.1.0
 
-* **Aliases:** An `alias` with `'`, `$` or `\`, such as `$ref`, works, where the generated code did not compile, or read another key
-* **Nested models:** `toMap` writes `null` of a nullable `Map` of models that is `null`, where the generated code did not compile
-* **Nested models:** `toMap` writes `null` of a nullable model field that is `null`, where it threw "Required field [model] cannot be null", as of a `@BelongsTo Author? author` that is not set
-* **Nested models:** A non-nullable model field without a default is required by `fromMap`, where it was read as `null`, so the generated class did not compile
+* **Aliases:** An `alias` may contain `'`, `$` or `\`
+* **Nested models:** A nullable model, or map of models, may be `null`. A required one is checked by `fromMap`
 
 ## 10.0.1
 
 ### Fixes in 10.0.1
 
-* **Constructors:** `buildContext` accepts a class without an unnamed constructor, instead of failing with "Null check operator used on a null value", so `graphql_generator2` can generate a `@graphQLClass` with only named constructors
-* **Constructors:** A model class without an unnamed constructor, which the generated class extends, fails the build with an error telling to add one. A model of only abstract fields, which the generated class implements, needs none
-* **Enums:** `fromMap` reads an enum field from its value, its name or its index, so a map from JSON, or from a service that stores enums as text, can be deserialized. Before, only the enum value itself was read, and a name or an index failed with a cast error. `toMap` still writes the enum value
+* **Constructors:** A `@graphQLClass` may have only named constructors. A model without an unnamed constructor gives a clear build error
+* **Enums:** `fromMap` reads an enum from its value, name or index
 
 ## 10.0.0
 
 ### Breaking changes in 10.0.0
 
-* **Breaking:** No longer uses `dart:mirrors`: `SerializableFieldMirror.serializer` and `deserializer` are function names as `String`s, where they were `Symbol`s. The generated code is the same
-* **Breaking:** Generated `hashCode` getters use `Object.hashAll` instead of `hashObjects`; regenerate existing models
-* **Breaking:** A generated class is named by removing a `modelPrefix` (`_`, `Entity`), then a `modelSuffix` (`Entity`), matched by case: `UserIdentity` keeps its name, where it became `UserId`. The prefixes and suffixes are capitalised
+* **Breaking:** `SerializableFieldMirror.serializer` and `deserializer` are function names as `String`s, not `Symbol`s
+* **Breaking:** Generated `hashCode` getters use `Object.hashAll`: regenerate your models
+* **Breaking:** Class names lose only a whole `_` or `Entity` prefix, or `Entity` suffix: `UserIdentity` keeps its name, where it became `UserId`
 * **Breaking:** A value in `includeAnnotations` that is not a constant instance of a class or enum fails the build
 
 ### Fixes in 10.0.0
 
-* **Hash codes:** `List` and `Map` fields are hashed by their length, so equal models have equal hash codes
-* **Serializers:** `Serializable.serializers` is read by enum value name, including from other constants; an unknown value is logged. The serializer class is generated only for `map` or `json`, and is a `Codec` only for `map`
-* **Names:** Generated classes and their serializers are named in pascal case everywhere (`UrlSerializer` of `_URL`), models refer to each other by their generated names, and two models of the same generated name fail the build
-* **Types:** Types are written with their import prefixes, nullability and type arguments, and fields of function or record types are generated, where any of these could fail the build or not compile
-* **Annotations:** Enum values and constants are generated as references, and keep their import prefixes
-* **ORM:** `ShimFieldImpl` makes its own member reference, so ORM models with `@BelongsTo` build with `analyzer` 14.5; `ShimFieldImpl` is deprecated
+* **Hash codes:** Equal models with `List` or `Map` fields have equal hash codes
+* **Serializers:** Only those listed in `Serializable.serializers` are generated
+* **Names:** Generated names are in pascal case, such as `UrlSerializer` for `_URL`. Two models of the same name fail the build
+* **Types:** Imported, nullable, generic, function and record types are generated correctly
+* **Annotations:** Enum values and constants keep their import prefixes
+* **ORM:** Models with `@BelongsTo` build with `analyzer` 14.5. `ShimFieldImpl` is deprecated
 * **Dependencies:** Removed `quiver`
-* **Docs:** The README tells how to install and use the package, and how to migrate from 9.x
-
 
 ## 9.1.0
 

@@ -362,6 +362,116 @@ void main() {
       ),
     );
   });
+
+  // RFC 7578, section 4.2: the disposition of each part is form-data.
+  for (var (name, disposition) in [
+    ('an attachment of a file', 'attachment; name="f"; filename="a.bin"'),
+    ('an inline file', 'inline; name="f"; filename="a.bin"'),
+    ('an attachment of no filename', 'attachment; name="f"'),
+    ('an inline part of no filename', 'inline; name="f"'),
+    ('an attachment of no name', 'attachment'),
+    ('a disposition that starts as form-data', 'form-data-x; name="f"'),
+  ]) {
+    for (var isLater in [false, true]) {
+      test('a multipart body with $name is a 400'
+          '${isLater ? ', also after a valid part' : ''}', () async {
+        var req = await rawRequest(
+          'multipart/form-data; boundary=XYZ',
+          '${isLater ? '--XYZ\r\n'
+                        'Content-Disposition: form-data; name="a"\r\n\r\n'
+                        'value\r\n' : ''}'
+              '--XYZ\r\n'
+              'Content-Disposition: $disposition\r\n\r\n'
+              'data\r\n'
+              '--XYZ--\r\n',
+        );
+        await expectLater(
+          req.parseBody(),
+          throwsA(
+            isA<AngelHttpException>()
+                .having((e) => e.statusCode, 'status', 400)
+                .having(
+                  (e) => e.message,
+                  'message',
+                  startsWith('Invalid multipart body: '),
+                ),
+          ),
+        );
+      });
+    }
+  }
+
+  test('the case of a form-data disposition does not matter', () async {
+    var req = await rawRequest(
+      'multipart/form-data; boundary=XYZ',
+      '--XYZ\r\n'
+          'Content-Disposition: FORM-DATA; name="a"\r\n\r\n'
+          'value\r\n'
+          '--XYZ\r\n'
+          'Content-Disposition: Form-Data; name="f"; filename="a.bin"\r\n\r\n'
+          'data\r\n'
+          '--XYZ--\r\n',
+    );
+    await req.parseBody();
+    expect(req.bodyAsMap, {'a': 'value'});
+    expect(req.uploadedFiles!.single.filename, 'a.bin');
+    expect(await req.uploadedFiles!.single.readAsBytes(), utf8.encode('data'));
+  });
+
+  // RFC 7578, section 4.2: each part has a name.
+  for (var (name, headers) in [
+    ('a field', 'Content-Disposition: form-data'),
+    ('a file', 'Content-Disposition: form-data; filename="a.bin"'),
+    (
+      'a binary part of no filename',
+      'Content-Disposition: form-data\r\n'
+          'Content-Type: application/octet-stream',
+    ),
+    ('a part whose name has no value', 'Content-Disposition: form-data; name'),
+  ]) {
+    for (var isLater in [false, true]) {
+      test('a multipart body with a nameless part is a 400: $name'
+          '${isLater ? ', also after a valid part' : ''}', () async {
+        var valid =
+            '--XYZ\r\n'
+            'Content-Disposition: form-data; name="a"\r\n\r\n'
+            'value\r\n';
+        var req = await rawRequest(
+          'multipart/form-data; boundary=XYZ',
+          '${isLater ? valid : ''}--XYZ\r\n$headers\r\n\r\ndata\r\n--XYZ--\r\n',
+        );
+        await expectLater(
+          req.parseBody(),
+          throwsA(
+            isA<AngelHttpException>()
+                .having((e) => e.statusCode, 'status', 400)
+                .having(
+                  (e) => e.message,
+                  'message',
+                  startsWith('Invalid multipart body: '),
+                ),
+          ),
+        );
+      });
+    }
+  }
+
+  // As a browser sends for FormData.append('', ...): there is a name.
+  test('a multipart part of an empty name is not a 400', () async {
+    var req = await rawRequest(
+      'multipart/form-data; boundary=XYZ',
+      '--XYZ\r\n'
+          'Content-Disposition: form-data; name=""\r\n\r\n'
+          'value\r\n'
+          '--XYZ\r\n'
+          'Content-Disposition: form-data; name=""; filename="a.bin"\r\n\r\n'
+          'data\r\n'
+          '--XYZ--\r\n',
+    );
+    await req.parseBody();
+    expect(req.bodyAsMap, {'': 'value'});
+    expect(req.uploadedFiles!.single.name, '');
+  });
 }
 
 class Todo {

@@ -4,18 +4,16 @@
 
 ### Changes in 10.1.0
 
-* **SDK:** Requires Dart 3.14 or later, where it required 3.13
+* **SDK:** Requires Dart 3.14 or later
 
 ## 10.0.0
 
 ### Fixes in 10.0.0
 
-* **Security:** An asset is a file of the asset directory, with a leading `/` its root; `../` and absolute paths could inline any file of the server into a page. `/site.css` was looked up at the root of the file system, and so never inlined. References with a host are left as they are
-* **Inlining:** Content is inlined safely, with `</script` and `</style` escaped. Stylesheets keep `media` and `nonce`, and those in the body are inlined too. `async` and non-module `defer` scripts stay external
-* **`inlineAssetsFromVirtualDirectory`:** Serves the inlined page through the directory it wraps, so caching, `Range` and `callback` apply, with an ETag of the page and its assets. It keeps `useBuffer` and `followLinksOutsideSource`, and inlines `.htm` and extensions of any case
-* **Charset:** `inlineAssets` decodes the page's declared charset and sends UTF-8, with a matching `<meta charset>`
-* **Docs:** The README tells how to install and use the package, and its examples are up to date
-
+* **Security:** Only files in the asset directory are inlined, where `../` and absolute paths could read any file. A leading `/` is the root of that directory
+* **Inlining:** `</script` and `</style` are escaped, stylesheets keep `media` and `nonce`, and `async` and `defer` scripts stay external
+* **`inlineAssetsFromVirtualDirectory`:** Caching, `Range` and `callback` of the directory apply
+* **Charset:** `inlineAssets` reads the page's charset, and sends UTF-8
 
 ## 9.1.0
 

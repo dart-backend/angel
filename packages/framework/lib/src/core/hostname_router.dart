@@ -33,6 +33,10 @@ class HostnameRouter {
   final Map<Pattern, Future<Angel>> _pending = {};
   final List<Pattern> _patterns = [];
 
+  /// Creates a router of [apps], and of the apps that [creators] make, each on
+  /// the first request for its hostname.
+  ///
+  /// Patterns are tried in order, those of [apps] first.
   HostnameRouter({
     Map<Pattern, Angel> apps = const {},
     Map<Pattern, FutureOr<Angel> Function()> creators = const {},
@@ -60,6 +64,9 @@ class HostnameRouter {
     // print(_creators);
   }
 
+  /// Creates a router whose apps are made of [configurers], each on the first
+  /// request for its hostname. The other arguments are those of [Angel.new], for
+  /// every app.
   factory HostnameRouter.configure(
     Map<Pattern, FutureOr<void> Function(Angel)> configurers, {
     Reflector reflector = const EmptyReflector(),

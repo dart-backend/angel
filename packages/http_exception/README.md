@@ -36,3 +36,14 @@ void main() {
   print(e.statusCode); // 400
 }
 ```
+
+If the body of a response may have no valid status code, pass the status of the response as `fallbackStatusCode`. It is `500` otherwise:
+
+```dart
+var e = AngelHttpException.fromJson(
+  response.body,
+  fallbackStatusCode: response.statusCode,
+);
+```
+
+`fromJson` throws a `FormatException` if the body is not a JSON object.

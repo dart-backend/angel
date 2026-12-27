@@ -4,21 +4,32 @@ import 'package:belatuk_symbol_table/belatuk_symbol_table.dart';
 
 import 'object.dart';
 
+/// A [Parser] that also checks a template, and finds its variables and custom
+/// elements.
 class Analyzer extends Parser {
+  /// Logs the errors.
   final Logger logger;
+
+  /// Creates an analyzer of the tokens of a scanner.
   Analyzer(super.scanner, this.logger);
 
   //@override
   //final errors = <JaelError>[];
 
   SymbolTable<JaelObject>? _scope = SymbolTable<JaelObject>();
+
+  /// The custom elements that the template declares.
   var allDefinitions = <Variable<JaelObject>>[];
 
+  /// The scope around the current one, or the current one if there is none.
   SymbolTable<JaelObject>? get parentScope =>
       _scope!.isRoot ? _scope : _scope!.parent;
 
+  /// The scope of the element being parsed.
   SymbolTable<JaelObject>? get scope => _scope;
 
+  /// Whether [element] has the attribute [name] with a value. Adds an error if
+  /// not.
   bool ensureAttributeIsPresent(Element element, String name) {
     if (element.getAttribute(name)?.value == null) {
       addError(
@@ -33,11 +44,14 @@ class Analyzer extends Parser {
     return true;
   }
 
+  /// Adds [e] to the errors, and logs it.
   void addError(JaelError e) {
     errors.add(e);
     logger.severe(e.message, e.span.highlight());
   }
 
+  /// Whether the attribute [name] of [element] is a string literal. Adds a
+  /// warning if not.
   bool ensureAttributeIsConstantString(Element element, String name) {
     var a = element.getAttribute(name);
     if (a?.value is! StringLiteral || a?.value == null) {
@@ -51,6 +65,21 @@ class Analyzer extends Parser {
     }
 
     return true;
+  }
+
+  /// Declares [object] in [scope], or adds an error and returns `null` if its
+  /// name is taken there.
+  Variable<JaelObject>? _declare(
+    SymbolTable<JaelObject> scope,
+    JaelObject object, {
+    bool constant = false,
+  }) {
+    try {
+      return scope.create(object.name, value: object, constant: constant);
+    } on StateError catch (e) {
+      addError(JaelError(JaelErrorSeverity.error, e.message, object.span));
+      return null;
+    }
   }
 
   @override
@@ -73,16 +102,16 @@ class Analyzer extends Parser {
         var asAttr = element.getAttribute('as');
         if (asAttr != null) {
           if (ensureAttributeIsConstantString(element, 'as')) {
-            var asName = asAttr.string!.value;
-            _scope!.create(
-              asName,
-              value: JaelVariable(asName, asAttr.span),
+            var asName = (asAttr.value as StringLiteral).value;
+            _declare(
+              _scope!,
+              JaelVariable(asName, asAttr.span),
               constant: true,
             );
           }
         }
 
-        if (forEach.value != null) {
+        if (forEach.value == null) {
           addError(
             JaelError(
               JaelErrorSeverity.error,
@@ -95,11 +124,11 @@ class Analyzer extends Parser {
 
       var iff = element.getAttribute('if');
       if (iff != null) {
-        if (iff.value != null) {
+        if (iff.value == null) {
           addError(
             JaelError(
               JaelErrorSeverity.error,
-              'Missing value for `iff` directive.',
+              'Missing value for `if` directive.',
               iff.span,
             ),
           );
@@ -125,10 +154,7 @@ class Analyzer extends Parser {
             );
           } else {
             for (var attr in element.attributes) {
-              _scope!.create(
-                attr.name,
-                value: JaelVariable(attr.name, attr.span),
-              );
+              _declare(_scope!, JaelVariable(attr.name, attr.span));
             }
           }
         } else if (element.tagName.name == 'element') {
@@ -137,22 +163,12 @@ class Analyzer extends Parser {
             var name = nameCtx.value;
             //logger.info(
             //    'Found custom element $name at ${element.span.start.toolString}');
-            try {
-              var symbol = parentScope!.create(
-                name,
-                value: JaelCustomElement(name, element.tagName.span),
-                constant: true,
-              );
-              allDefinitions.add(symbol);
-            } on StateError catch (e) {
-              addError(
-                JaelError(
-                  JaelErrorSeverity.error,
-                  e.message,
-                  element.tagName.span,
-                ),
-              );
-            }
+            var symbol = _declare(
+              parentScope!,
+              JaelCustomElement(name, element.tagName.span),
+              constant: true,
+            );
+            if (symbol != null) allDefinitions.add(symbol);
           }
         } else if (element.tagName.name == 'extend') {
           ensureAttributeIsConstantString(element, 'src');

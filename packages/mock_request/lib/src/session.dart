@@ -1,12 +1,14 @@
 import 'dart:collection';
 import 'dart:io';
 
+/// An [HttpSession] kept in memory.
 class MockHttpSession extends MapBase implements HttpSession {
   final Map _data = {};
 
   @override
   String id;
 
+  /// Creates an empty session of [id].
   MockHttpSession({required this.id});
 
   @override

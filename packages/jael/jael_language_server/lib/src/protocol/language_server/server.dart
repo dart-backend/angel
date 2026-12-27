@@ -10,6 +10,8 @@ import 'wireformat.dart';
 /// A Language Server communicating over stdin and stdout.
 class StdIOLanguageServer {
   final LanguageServer _server;
+
+  /// Completes when the server is done.
   Future<void>? onDone;
 
   /// Wrap [_server] and register RPC methods using the LSP wire protocol.

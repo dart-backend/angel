@@ -75,6 +75,8 @@ class TestClient extends client.BaseAngelClient {
   /// meanwhile share: a driver starts one server.
   Future<void>? _serving;
 
+  /// Creates a client of [server], without running its startup hooks, which
+  /// [connectTo] does.
   TestClient(this.server, {this.autoDecodeGzip = true, bool useZone = false})
     : super(http.IOClient(), '/') {
     _http = AngelHttp(server, useZone: useZone);
@@ -219,6 +221,7 @@ class TestClient extends client.BaseAngelClient {
   }
 
   //@override
+  /// Not used.
   late String basePath;
 
   @override
