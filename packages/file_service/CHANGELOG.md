@@ -4,30 +4,26 @@
 
 ### Changes in 10.1.0
 
-* **SDK:** Requires Dart 3.14 or later, where it required 3.13
+* **SDK:** Requires Dart 3.14 or later
 
 ## 10.0.0
 
 ### Breaking changes in 10.0.0
 
-* **Breaking:** Strings are no longer turned into `DateTime`s when the file is read, which changed ids such as `20240101` into dates. A `DateTime` is stored and returned as its ISO 8601 string; convert dates with a `TypedService` or a model's `fromMap`
-* **Breaking:** Passing `allowRemoveAll` or `allowQuery` with a `store` that has another value throws an `ArgumentError`, as they are set on the store, where they were ignored
-* **Breaking:** `close` closes only a store the service made, not a `store` it is given
-* **Breaking:** Values are stored with `json.encode`. One it cannot encode, such as an object without a `toJson()`, throws its error, and nothing is stored. It was stored as its `toString()`
-* **Breaking:** Requires `angel3_framework` 10, whose `MapService` the service keeps its records in
+* **Breaking:** Strings that look like dates, such as an id `20240101`, are no longer read as `DateTime`s. A `DateTime` is returned as its ISO 8601 string: convert it with a `TypedService` or a model's `fromMap`
+* **Breaking:** `allowRemoveAll` and `allowQuery` are set on the `store`: passing other values beside it throws an `ArgumentError`
+* **Breaking:** `close` does not close a `store` that you passed
+* **Breaking:** A value that `json.encode` cannot encode throws an error, instead of being stored as its `toString()`
+* **Breaking:** Requires `angel3_framework` 10
 
 ### Fixes in 10.0.0
 
-* **`modify`:** Changes only the given fields, and a missing id is a 404, where it replaced the record, and created a missing one
-* **Writes:** A write is no longer lost when another call reads the file between the change and its save, and the service no longer reads the file again after each of its own writes
-* **Changes on disk:** The file is also read again when its size changes, or its modification time goes back, as when it is restored from a backup. A quick edit that keeps the size can still be missed
-* **A file that cannot be read:** One that is not a JSON list of objects is a 500, whose logged error names the file, where it was a `FormatException`, which can be reported as a client error
-* **Records handed out:** Share no map or list with the stored records, so changing one does not change what is stored, or saved by the next write
-* **A failed save:** A save first writes a copy, `<file>.tmp`, from which the next call restores a file that was only partly written. A change that failed to be saved is not served
-* **Values with a `toJson`:** Are stored as its JSON, as `json.encode` does, where they were stored as their `toString()`
-* **`close`:** Waits for the reads and writes in progress, and a call after it fails with a `StateError`; calling it again does nothing more
-* **Docs:** The README tells how to install and use the package, and how to migrate from 9.x
-
+* **`modify`:** Changes only the given fields, and a missing id is a `404`
+* **Writes:** No longer lost when calls overlap. A failed save is restored from `<file>.tmp`
+* **Changes on disk:** Also noticed when the file's size changes, or its date goes back
+* **Unreadable files:** One that is not a JSON list of objects is a `500`, and the logged error names it
+* **Records:** Changing a returned record does not change the stored one
+* **`close`:** Waits for calls in progress. Later calls throw a `StateError`
 
 ## 9.1.0
 

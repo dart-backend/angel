@@ -64,6 +64,14 @@ A listener on the server that should run once per change can skip the events who
 
 `create` gives a record without a primary key a random UUID under it, as RethinkDB does, so that the changefeed's event of it is known for the service's change. The primary key is the table's (from `info`), `id` unless it was created with another. If `info` fails, as for a user not allowed it, the service takes it to be `id`, logs a warning, and looks it up again on its next write.
 
+A changefeed takes a moment to start. Before a change that must fire its event, as in a test, wait for `changefeedStarted`:
+
+```dart
+var service = RethinkService(conn, r.table('todos'));
+app.use('/todos', service);
+await service.changefeedStarted;
+```
+
 ## CRUD
 
 On the server, call the service directly:

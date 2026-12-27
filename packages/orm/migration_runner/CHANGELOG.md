@@ -4,63 +4,60 @@
 
 ### Changes in 10.3.0
 
-* **SDK:** Requires Dart 3.14 or later, where it required 3.13
+* **SDK:** Requires Dart 3.14 or later
 
 ## 10.2.0
 
 ### New in 10.2.0
 
-* **UUID columns:** A `ColumnType.uuid` column is `uuid` on PostgreSQL, `CHAR(36)`, compared exactly, on MySQL and MariaDB, and `TEXT` on SQLite. Requires `angel3_orm` 10.3.0
+* **UUID columns:** `ColumnType.uuid` is `uuid` on PostgreSQL, `CHAR(36)` on MySQL and MariaDB, and `TEXT` on SQLite. Requires `angel3_orm` 10.3.0
 
 ### Fixes in 10.2.0
 
-* **JSON columns:** A `ColumnType.jsonb` column is `json` on MySQL and MariaDB, which have no `jsonb`, where its name was written as it is, and a table of one, as of a `Map`, a `List` or a `@serializable` class that is not an ORM model, failed to be created
+* **JSON columns:** `ColumnType.jsonb` works on MySQL and MariaDB, as `json`
 
 ## 10.1.0
 
 ### New in 10.1.0
 
-* **SQLite:** `SqliteMigrationRunner`, of `package:angel3_migration_runner/sqlite.dart`, runs migrations on SQLite 3.35 or later. A migration that fails is neither applied nor recorded. `changeColumnType`, `setNotNull`, `dropNotNull` and changes of a primary key throw an `UnsupportedError`
+* **SQLite:** `SqliteMigrationRunner`, of `package:angel3_migration_runner/sqlite.dart`, for SQLite 3.35 or later. `changeColumnType`, `setNotNull`, `dropNotNull` and changes of a primary key throw an `UnsupportedError`
 
 ## 10.0.1
 
 ### Breaking changes in 10.0.1
 
-* **Breaking:** The MySQL and MariaDB runners use `mysql_dart` 4: pass them its `MySQLConnection`. With TLS, its default, it verifies the server's certificate, so `connect()` fails for the self-signed ones that MySQL and MariaDB generate, as in Docker. Pass `verifyServerCertificate: false`, or trust your own CA with `securityContext`. See the README
+* **Breaking:** The MySQL and MariaDB runners use `mysql_dart` 4, which verifies the server's certificate. For a self-signed one, pass `verifyServerCertificate: false`, or trust your CA with `securityContext`. See the README
 
 ## 10.0.0
 
 ### Breaking changes in 10.0.0
 
-* **Breaking:** The runners no longer use `dart:mirrors`, so they work with `dart compile exe`. A migration is recorded by its `Migration.name` (default: its class name), not its source path. Paths recorded by earlier versions are renamed on start; an ambiguous one throws a `StateError`. See the README
-* **Breaking:** `MySqlMigrationRunner` uses [`mysql_dart`](https://pub.dev/packages/mysql_dart) 3 instead of `mysql_client`, and `MariaDbMigrationRunner` and `MariaDbSchema.run` use it instead of `mysql1`: pass its `MySQLConnection`, and import `package:mysql_dart/mysql_dart.dart`
-* **Breaking:** `up` of every runner throws when a migration fails, and runs none after it, where the PostgreSQL and MariaDB runners only logged it. `MySqlSchema.run` throws when its SQL fails
-* **Breaking:** Two migrations of the same name throw a `StateError`, including two of a class that takes arguments without their own `name`
-* **Breaking:** For security, string defaults are quoted and escaped on every database, where a crafted default could inject SQL. A `String` default is always a literal: write `defaultsTo('active')`, not `"'active'"`, and give SQL as `RawSql`, as `defaultsTo(RawSql('CURRENT_TIMESTAMP'))`
-* **Breaking:** `numeric` and `decimal` columns are created with their precision and scale, where MySQL and MariaDB rounded values to whole numbers. Without them, they are `numeric(17, 3)` on MySQL and MariaDB, and unbounded on PostgreSQL. Values above a database's limits throw an `ArgumentError`
-* **Breaking:** `changeColumnType` takes the `precision`, `scale` and `length` of the new type (default length 255), the constraints after the change, and `using` (PostgreSQL)
-* **Breaking:** Table names are quoted per part: MySQL and MariaDB in backticks (`` `shop`.`orders` ``), PostgreSQL by schema (`"audit"."events"`); a name already quoted is quoted once. A PostgreSQL table with a `.` in its own name is given in double quotes. `rename` keeps a table in its schema
+* **Breaking:** A migration is recorded by its `Migration.name`, not its source path, so `dart:mirrors` is not needed. Earlier records are renamed on start; an ambiguous one throws a `StateError`. See the README
+* **Breaking:** The MySQL and MariaDB runners use [`mysql_dart`](https://pub.dev/packages/mysql_dart): import `package:mysql_dart/mysql_dart.dart`, and pass its `MySQLConnection`
+* **Breaking:** `up` throws when a migration fails, and stops there. `MySqlSchema.run` throws when its SQL fails
+* **Breaking:** Two migrations of the same name throw a `StateError`
+* **Breaking:** A `String` default is always a literal, against SQL injection: write `defaultsTo('active')`, not `"'active'"`. Give SQL as `defaultsTo(RawSql('CURRENT_TIMESTAMP'))`
+* **Breaking:** `numeric` and `decimal` columns keep their precision and scale. Without them, they are `numeric(17, 3)` on MySQL and MariaDB, and unbounded on PostgreSQL. Values above a database's limits throw an `ArgumentError`
+* **Breaking:** `changeColumnType` takes the `precision`, `scale` and `length` of the new type (default length 255), its constraints, and `using` (PostgreSQL)
+* **Breaking:** Table names are quoted per part, such as `"audit"."events"`. Put a PostgreSQL name that itself contains a `.` in double quotes
 
 ### New in 10.0.0
 
-* `SqlMigrationRunner<S>`, which all the runners extend, and `MySqlFamilyMigrationRunner`, `MySqlFamilySchema`, `MySqlFamilyGenerator`, `MySqlFamilyTable` and `MySqlFamilyIndexes`, which those of MySQL and MariaDB share
-* `PostgresSchema.run` also takes a `Session`, such as a transaction
-* `changeColumnType(..., defaultValue: noDefault)` removes a column's default
-* Deprecated the unused `connected` parameter of the runners. Removed `ModifyingAlterTable.modifications` and the `charcode` dependency
+* **Runners:** All extend `SqlMigrationRunner<S>`. Those of MySQL and MariaDB share `MySqlFamilyMigrationRunner` and related classes
+* **PostgreSQL:** `PostgresSchema.run` also takes a `Session`, such as a transaction
+* **Defaults:** `changeColumnType(..., defaultValue: noDefault)` removes a default
+* **Removed:** `ModifyingAlterTable.modifications`. The `connected` parameter of the runners is deprecated
 
 ### Fixes in 10.0.0
 
-* **`changeColumnType` on MySQL and MariaDB:** The column's other properties, such as `NOT NULL`, its default, `AUTO_INCREMENT`, comment and character set, are kept, where they were dropped
-* **`changeColumnType` on PostgreSQL:** Keeps the column's constraints, changes to a serial type's integer with a sequence of its own (resized as needed), and handles identity columns
-* **Alter tables:** Clauses on a column added, renamed or changed earlier in the same alter table run in separate statements; added columns keep their order and indexes; `setNotNull` and `dropNotNull` work on MySQL and MariaDB; `renameColumn` of MariaDB works
-* **Statements:** Schemas of several statements run on every database (one by one on MySQL and MariaDB, by the simple protocol on PostgreSQL), and an alter table is no longer ended twice
-* **Quoting:** Columns are quoted in every clause, so they may be reserved words; index columns are quoted only when they are names, so prefixes (`body(100)`) and expressions work; `REFERENCES` are quoted; PostgreSQL doubles quotes in identifiers
-* **Indexes:** A standard index of a PostgreSQL alter table, or of a column declared with one, is created, and `dropIndex` drops an index or unique constraint. A unique index of an expression is a `CREATE UNIQUE INDEX`, and a primary key of an expression throws
-* **Recording:** The paths of the `migrations` table are passed as parameters. On PostgreSQL, a migration runs and is recorded in one transaction. `rollback` and `reset` undo the newest first, once each. `NULL` paths and text batch numbers are read
-* **Legacy paths:** Generic migrations, case-sensitive paths, and names with `#` are matched correctly; a migration whose `legacyPath` matches no path throws a `StateError`
-* **Defaults:** Non-finite `double`s are `'NaN'`/`'Infinity'` on PostgreSQL and throw on MySQL and MariaDB; MySQL 8 expression defaults and `bit` defaults are kept
-* **`runMigrations`:** Closes the runner when a migration fails, and throws that migration's error
-* **Docs:** The README tells how to install and use the package, and how to migrate from 9.x
+* **`changeColumnType`:** Keeps the column's other properties, and handles PostgreSQL's serial and identity columns
+* **Alter tables:** Changes to a column that was added or renamed in the same alter table work, as do `setNotNull` and `dropNotNull` on MySQL and MariaDB, and `renameColumn` on MariaDB
+* **Statements:** Schemas of several statements run on every database
+* **Quoting:** Columns may be reserved words. Index prefixes (`body(100)`) and expressions work
+* **Indexes:** Indexes in a PostgreSQL alter table are created, and `dropIndex` works
+* **Recording:** On PostgreSQL, a migration runs and is recorded in one transaction. `rollback` and `reset` undo the newest first
+* **Defaults:** Non-finite `double`s, and expression and `bit` defaults of MySQL 8, work
+* **`runMigrations`:** Closes the runner when a migration fails, and throws its error
 
 ## 9.1.0
 

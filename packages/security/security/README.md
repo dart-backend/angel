@@ -55,6 +55,27 @@ var rateLimiter = InMemoryRateLimiter(
 app.fallback(rateLimiter.handleRequest);
 ```
 
+### Signed cookies
+
+`CookieSigner` signs cookies, so that a client can't change them unnoticed. It doesn't encrypt them: the client can still read their values.
+
+```dart
+var signer = CookieSigner.fromStringKey(keyFromConfiguration);
+
+app.get('/theme/:name', (req, res) {
+  signer.writeCookie(res, Cookie('theme', req.params['name'] as String));
+  return 'Saved';
+});
+
+app.get('/', (req, res) {
+  for (var cookie in req.cookies) {
+    // `null` if the signature is missing or wrong.
+    if (cookie.name == 'theme') return signer.readPayload(cookie);
+  }
+  return 'No theme';
+});
+```
+
 ## Migrating from 9.x to 10.0.0
 
 The breaking changes of each release are listed in the [CHANGELOG](CHANGELOG.md). Those of 10.0.0 that may need changes in an app:

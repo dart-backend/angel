@@ -4,21 +4,19 @@
 
 ### Changes in 10.1.0
 
-* **SDK:** Requires Dart 3.14 or later, where it required 3.13
+* **SDK:** Requires Dart 3.14 or later
 
 ## 10.0.0
 
 ### Breaking changes in 10.0.0
 
-* **Breaking:** `Serializers` is an `enum`, and `Serializable.serializers` a `List<Serializers>`, so an unknown serializer is a compile-time error; replace integer values (e.g. `[0]`) with the enum's
+* **Breaking:** `Serializers` is an `enum`: replace integer values, such as `[0]`, with its values
 * **Breaking:** `Serializable.includeAnnotations` is a `List<Object>`
-* **Breaking:** No longer exports `hashObjects` or depends on `quiver`: regenerate models (they use `Object.hashAll`), and use `Object.hashAll` in your own code
+* **Breaking:** No longer exports `hashObjects`: regenerate your models, and use `Object.hashAll` in your own code
 
 ### Fixes in 10.0.0
 
-* **Docs:** The README tells how to install and use the package, and how to migrate from 9.x, and the doc comments of `Exclude`, `canDeserialize` and `deserializer` are corrected
-* **Dependencies:** Removed the unused `meta`
-
+* **Dependencies:** Removed `meta`
 
 ## 9.1.0
 

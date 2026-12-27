@@ -4,24 +4,23 @@
 
 ### Changes in 10.2.0
 
-* **SDK:** Requires Dart 3.14 or later, where it required 3.13
+* **SDK:** Requires Dart 3.14 or later
 
 ## 10.1.0
 
 ### New in 10.1.0
 
-* **Environment overrides:** With `envPrefix`, environment variables override the values of the YAML files, as `APP__AUTH__ENABLED=true` for `auth.enabled`, and are converted to their type. The process's environment takes precedence over `.env`. See the README
-* **`environment`:** `loadStandaloneConfiguration` and `configuration` take the variables to use instead of the process's, for `$VARIABLE` and overrides
+* **Environment overrides:** With `envPrefix`, environment variables override the YAML values, such as `APP__AUTH__ENABLED=true` for `auth.enabled`. See the README
+* **`environment`:** `loadStandaloneConfiguration` and `configuration` can take the variables to use
 
 ## 10.0.0
 
 ### Fixes in 10.0.0
 
-* **Null values:** A key without a value (`key:` or `key: ~`), and a `null` in a list or map, are loaded as `null`, where loading failed with a `TypeError`
-* **Includes:** A file that includes itself, directly or through other files, is not loaded again, with a warning, where loading never ended
-* **`.env`:** Read from the `FileSystem` given, where it was read from the disk, so it was ignored on other file systems (e.g. `MemoryFileSystem`)
-* **Docs:** `loadStandaloneConfiguration` documents that an undefined `$VARIABLE` throws without `onWarning`, and the README installs version 10.0.0
-* **Dependencies:** Requires `belatuk_merge_map` 6, so a nested map of another key or value type is merged into the one it extends, where it replaced it
+* **Null values:** Keys without a value are loaded as `null`
+* **Includes:** A file that includes itself logs a warning, instead of loading forever
+* **`.env`:** Read from the given `FileSystem`
+* **Dependencies:** Requires `belatuk_merge_map` 6, which also merges nested maps of different types
 
 ## 9.1.0
 

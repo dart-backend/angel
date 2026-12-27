@@ -4,55 +4,50 @@
 
 ### Breaking changes in 10.3.0
 
-* **Breaking:** `make` no longer hides an `ArgumentError` or an `UnsupportedError` that the constructor or factory of an optional dependency throws. The dependency was left out, as if it could not be constructed. `Container.isUnconstructible` is `false` for such an error, so handlers of `angel3_framework` with an optional parameter fail with it too. A dependency that needs a type the reflector does not know is still left out. A `Reflector` of your own must throw a `ReflectionException`, not one of these errors, from `newInstance` of a type that it cannot instantiate
+* **Breaking:** `make` no longer hides an `ArgumentError` or `UnsupportedError` that an optional dependency throws. Handlers of `angel3_framework` with such a parameter fail too. Your own `Reflector` must throw a `ReflectionException` for a type it cannot instantiate
 
 ### New in 10.3.0
 
-* **Replacing singletons:** `Container.replaceSingleton` registers a singleton in place of the one a container has, `unregisterSingleton` removes it, and `hasSingleton` tells whether the container itself has one. They never change a parent: in a scope of `runScoped`, they end with it. With `overridable: true`, `registerSingleton` may replace the new one, which `isOverridable` tells. `angel3_auth` 10.4.0 needs them
-* **Replacing factories:** `Container.replaceFactory` registers a factory in place of the one a container has, and returns a function that puts the old one back. It never changes a parent. `angel3_auth` 10.4.0 needs it
-* **`hasSingletonUpTo`:** `Container.hasSingletonUpTo` looks for a singleton in a container and its parents, no further than the nearest that has one of another type; `hasUpTo` looks for a factory too. `angel3_auth` 10.4.0 needs them
-* **`registrationOf`:** `Container.registrationOf` gives a value that is equal as long as a type resolves to the same singleton or factory, and runs no factory. It tells whether a type was registered anew, as in a scope. `angel3_auth` 10.4.0 needs it
-* **`hasBelow`:** `Container.hasBelow` tells whether a type is registered in a container or its parents, up to a given one. It tells what is registered for a request from what the app gives every request. `angel3_auth` 10.4.0 needs it
+* **Replacing registrations:** `Container.replaceSingleton`, `unregisterSingleton` and `replaceFactory` change what a container has, never its parents. See also `hasSingleton`, `isOverridable` and the `overridable` parameter
+* **Finding registrations:** `hasSingletonUpTo`, `hasUpTo` and `hasBelow` look in a container and its parents, up to a limit. `registrationOf` tells whether a type was registered anew
 
 ### Fixes in 10.3.0
 
-* **Singleton beside a lazy one:** If a container has both a singleton that you registered and a `registerLazySingleton` of the same type, its children get your singleton, as the container does. They ran the lazy factory
+* **Lazy singletons:** A child container gets the singleton you registered, not that of a `registerLazySingleton` of the same type
 * **Reflected functions:** `ReflectedFunction`s with different parameters are no longer equal
 
 ## 10.2.0
 
 ### New in 10.2.0
 
-* **Inherited annotations:** `ReflectedClass.inheritedAnnotations` and `ReflectedFunction.inheritedAnnotations`, empty by default, list annotations of superclasses and overridden methods that the reflector does not describe. `angel3_framework` 10.5.0 and `angel3_container_generator` 10.1.1 need them
-* **Scopes:** `Container.runScoped` runs a function in a scope of a container: what it, or what it starts, registers in the container is gone once it is done. Scopes that run at the same time do not see each other's. `angel3_websocket` 10.2.0 runs the guards of each action in one
+* **Scopes:** `Container.runScoped` runs a function in a scope: what it registers is gone once it is done, and other scopes do not see it
+* **Inherited annotations:** `ReflectedClass.inheritedAnnotations` and `ReflectedFunction.inheritedAnnotations`, which `angel3_framework` 10.5.0 uses
 
 ## 10.1.0
 
 ### Changes in 10.1.0
 
-* **SDK:** Requires Dart 3.14 or later, where it required 3.13
+* **SDK:** Requires Dart 3.14 or later
 
 ## 10.0.0
 
 ### Breaking changes in 10.0.0
 
-* **Breaking:** `package:angel3_container/mirrors.dart` is removed: `MirrorsReflector` is in the new `angel3_container_mirrors` package, so `angel3_container` no longer depends on `dart:mirrors`
-* **Breaking:** `Container.make` leaves out an optional positional parameter whose type is not registered (it is `null`, or keeps its default), instead of constructing it by reflection
-* **Breaking:** `StaticReflectedInstance.getField` throws a `ReflectionException` for a name that is no member, instead of returning `null`; a `StaticMemberReader` returns the new `noStaticMember` for it
+* **Breaking:** `MirrorsReflector` moved to the new `angel3_container_mirrors` package, and `package:angel3_container/mirrors.dart` is removed
+* **Breaking:** `Container.make` leaves out an optional positional parameter whose type is not registered, instead of constructing it
+* **Breaking:** `StaticReflectedInstance.getField` throws a `ReflectionException` for an unknown name. A `StaticMemberReader` returns `noStaticMember` for it
 
 ### New in 10.0.0
 
-* Static reflection, without `dart:mirrors`: `@injectable`, `ReflectionData`, `StaticReflector.combine` and the `StaticReflected*` classes, for the data `angel3_container_generator` generates
-* `ReflectedClass.supertypes`, `ReflectedParameter.hasDefaultValue` and `Container.isUnconstructible` (whether an error of `make` means a type cannot be constructed)
+* **Static reflection:** `@injectable`, `ReflectionData` and `StaticReflector.combine` work without `dart:mirrors`, with data that `angel3_container_generator` generates
+* **API:** Added `ReflectedClass.supertypes`, `ReflectedParameter.hasDefaultValue` and `Container.isUnconstructible`
 
 ### Fixes in 10.0.0
 
-* **Parameters:** `Container.make` keeps the default of a constructor parameter whose type is not registered, and leaves out an optional named one whose type cannot be constructed; an error thrown by a constructor is no longer swallowed
-* **MirrorsReflector:** Named constructor parameters are passed, where required ones failed and optional ones were `null`
-* **Cycles:** A circular dependency throws a `ReflectionException`, instead of overflowing the stack
-* **Lazy singletons:** A child container gets its own `registerLazySingleton` instance, and `registerLazySingleton` returns `f`, as documented
-* **Docs:** The README tells how to install and use the package, and how to migrate from 9.x
-
+* **Parameters:** `Container.make` keeps default values, and no longer hides the errors of a constructor
+* **`MirrorsReflector`:** Named constructor parameters are passed
+* **Cycles:** A circular dependency throws a `ReflectionException`
+* **Lazy singletons:** A child container gets its own `registerLazySingleton` instance
 
 ## 9.1.0
 

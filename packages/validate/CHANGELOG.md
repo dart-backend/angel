@@ -4,23 +4,21 @@
 
 ### Changes in 10.1.0
 
-* **SDK:** Requires Dart 3.14 or later, where it required 3.13
-* **Dev dependencies:** `build_web_compilers` 4.10.0 or later, where it was 4.8.0
+* **SDK:** Requires Dart 3.14 or later
+* **Dev dependencies:** `build_web_compilers` 4.10.0
 
 ## 10.0.0
 
 ### Breaking changes in 10.0.0
 
-* **Breaking:** A nested `Validator` filters its data, where keys it does not know were kept (a mass-assignment hole). With several `Validator`s on one key, the keys of each are kept
-* **Breaking:** `validate` and `validateQuery` validate a request without an `app`, where they let it through unvalidated; a validator with an `AngelMatcher` then throws a `StateError`
+* **Breaking:** A nested `Validator` removes keys that it does not know, where clients could set any field
+* **Breaking:** `validate` and `validateQuery` also validate requests without an `app`, where they let them through. An `AngelMatcher` then throws a `StateError`
 
 ### Fixes in 10.0.0
 
-* **Null values:** An `AngelMatcher` or `ContextAwareMatcher` does not match `null`, where it failed with a `TypeError` (a 500, or a 400 with the error as its message)
-* **`asyncApplyValidator`:** Uses the validator's `customErrorMessages`, runs the `AngelMatcher`s of nested `Validator`s, gives `AngelMatcher`s the input as their context, as `check` does, where keys without rules were missing, and takes an optional `app`
-* **`validateEvent`:** Is generic, so it can be listened to on a typed service such as `MapService`; data that is not a `Map` is a 400 instead of a cast error
-* **Docs:** The README tells how to install and use the package, and how to migrate from 9.x
-
+* **Null values:** An `AngelMatcher` or `ContextAwareMatcher` does not match `null`, instead of failing
+* **`asyncApplyValidator`:** Uses `customErrorMessages` and nested `AngelMatcher`s, and takes an optional `app`
+* **`validateEvent`:** Works on typed services. Data that is not a `Map` is a `400`
 
 ## 9.1.0
 

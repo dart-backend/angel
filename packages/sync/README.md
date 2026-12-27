@@ -3,7 +3,7 @@
 ![Pub Version (including pre-releases)](https://img.shields.io/pub/v/angel3_sync?include_prereleases)
 [![Null Safety](https://img.shields.io/badge/null-safety-brightgreen)](https://dart.dev/null-safety)
 [![Discord](https://img.shields.io/discord/1060322353214660698)](https://discord.gg/3X6bxTUdCM)
-[![License](https://img.shields.io/github/license/dart-backend/belatuk-common-utilities)](https://github.com/dart-backend/angel/tree/angel3/packages/sync/LICENSE)
+[![License](https://img.shields.io/github/license/dart-backend/angel)](https://github.com/dart-backend/angel/tree/master/packages/sync/LICENSE)
 
 Easily synchronize and scale WebSockets using [belatuk_pub_sub](<https://pub.dev/packages/belatuk_pub_sub>).
 
@@ -31,4 +31,4 @@ await app.configure(ws.configureServer);
 app.get('/ws', ws.handleRequest);
 ```
 
-The channel is closed, with its `pub_sub` client, when the app is.
+The channel is closed, with its `pub_sub` client, when the app is. It waits up to `closeTimeout` (5 seconds by default) for the `pub_sub` server at each step.

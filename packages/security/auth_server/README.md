@@ -44,7 +44,7 @@ In your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  angel3_framework: ^10.5.0
+  angel3_framework: ^10.6.0
   angel3_auth_server: ^10.2.0
 ```
 

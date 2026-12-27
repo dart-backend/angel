@@ -163,6 +163,10 @@ A zero date or time (`0000-00-00`), which MySQL and MariaDB store where a date i
 
 The queries of a connection run one at a time. A transaction holds the connection until it ends, so a query given in it to another executor of the connection, such as that of the application, runs in the transaction, as a transaction begun in it is of it: MySQL and MariaDB nest none. Use the executor given to the transaction. The queries given to it before the transaction ends, even those not waited for, and the later queries of an operation of the ORM they start, such as the update of an `update`, run in it, before its `COMMIT` or `ROLLBACK`; one given after it has ended throws a `StateError`, as does `close`, of its executor or of another of the connection, in it. Await the queries of a transaction, so that their errors roll it back.
 
+## Errors
+
+A query that the database refuses throws the error of its driver. `executor.classifyError(e)` tells what it is, without depending on the driver: a `QueryError` with its `kind`, such as `QueryErrorKind.uniqueViolation`, and its column or constraint if the database names them, or `null` for any other error. See [Errors](https://github.com/dart-backend/angel/tree/master/packages/orm#errors) for an example.
+
 ## Migrating from 9.x to 10.0.0
 
 The breaking changes of each release are listed in the [CHANGELOG](CHANGELOG.md). Those of 10.0.0 that may need changes in an app:

@@ -4,21 +4,20 @@
 
 ### Fixes in 10.1.1
 
-* **Reloads:** A reload returns once the new server serves, and the old one closes after, so that a slow request no longer holds it back. At most one old server stays open, as long as its shutdown hooks finish in time
-* **`reload()`:** Called without `hot`, it reloads the source code too, if `hotReload` is on and the VM service is available. Called during `startServer`, it runs once the server has started; called before, it does nothing
-* **Failed reloads:** If the code does not compile, or a startup hook fails, the last good server keeps serving. The app whose startup hook failed is closed
-* **Closing old servers:** WebSockets and shutdown hooks that take longer than `shutdownGracePeriod` are logged and left to finish, and no longer block later reloads and `close()`. A shutdown hook that fails is logged, and the others still run
-* **`close()`:** It answers the requests in progress before it closes their connections. Called during `startServer`, it closes the new server too, and `startServer` throws a `StateError`. Requests handed to `handleRequest` after it get a `503` at once
-* **Mounted apps:** The startup and shutdown hooks of mounted apps run too, and all hooks run at once, as with an `angel3_framework` driver
-* **Logging:** A reload no longer removes the listeners of a logger that the old and new apps share. Attach listeners to a shared logger once, outside the generator, or they add up with each reload
-* **Paths:** An absolute `Glob` watches the directory it names, where it matched nothing. A path that cannot be watched is refused by the constructor or logged, instead of failing `startServer`
+* **Reloads:** A slow request no longer holds back a reload. If the code does not compile, or a startup hook fails, the last good server keeps serving
+* **`reload()`:** Also reloads the source code, if `hotReload` is on
+* **Closing old servers:** Those that take longer than `shutdownGracePeriod` no longer block later reloads
+* **`close()`:** Answers the requests in progress first. During `startServer`, it closes the new server too
+* **Mounted apps:** Their startup and shutdown hooks run
+* **Logging:** A reload keeps the listeners of a logger that the apps share. Attach them once, outside the generator
+* **Paths:** An absolute `Glob` works, and a path that cannot be watched no longer fails `startServer`
 * **Dependencies:** Requires `angel3_framework` 10.5.0
 
 ## 10.1.0
 
-### New in 10.1.0
+### Changes in 10.1.0
 
-* **SDK:** Requires Dart 3.14 or later, where it required 3.13
+* **SDK:** Requires Dart 3.14 or later
 
 ## 10.0.0
 
@@ -28,22 +27,19 @@
 
 ### New in 10.0.0
 
-* `reload()` reloads on demand, and `hotReload: false` makes the server again without reloading the VM
-* `debounce` (default 200 ms) and `shutdownGracePeriod` (default 10 s)
-* HTTPS: `securityContext` serves over HTTP/1.1 with `HttpServer.bindSecure`, and `requestClientCertificate` asks clients for a certificate
+* **Reloading:** `reload()` reloads on demand, and `hotReload: false` only makes the server again
+* **Options:** `debounce` (default 200 ms) and `shutdownGracePeriod` (default 10 s)
+* **HTTPS:** `securityContext` and `requestClientCertificate`
 
 ### Fixes in 10.0.0
 
-* **Reloads:** The old server is closed once the new one serves, after the requests it is answering (at most `shutdownGracePeriod`); it used to be never closed, leaking every reload's connections and timers
-* **Errors:** A failing `createServer` or reload is logged, and the last good server goes on serving, instead of ending the process. A successful hot reload is no longer reported as failed
-* **Concurrency:** File changes are debounced, and reloads run one at a time, with changes during one gathered into the next; `reload()` called meanwhile returns once its reload has run. Requests during a reload wait for it
-* **Restart:** `R` makes the server again, instead of adding listeners, watchers and VM connections each time
-* **VM service:** The isolate reloaded is this one, and `vmServiceHost` and `vmServicePort` are used when the VM does not tell its URI. Without the VM service, a change still makes the server again
-* **`close()`:** Closes the server, the app, the VM connection, the watchers and `stdin`, restores the terminal, answers waiting requests with `503`, and may be called before `startServer`
-* **Paths:** A `Glob` watches only its leading directory and matches files created later; watchers are ready before `startServer` returns, and paths of another type are refused by the constructor
-* **Logging:** A reload logs to the logger of the server it replaces, and `sendError` sends the status it is given
-* **Docs:** The README tells how to migrate from 9.x
-
+* **Reloads:** The old server is closed after a reload, where each one leaked. Reloads run one at a time, and requests wait for them
+* **Errors:** A failed reload is logged, and the last good server keeps serving
+* **Restart:** `R` makes the server again without adding listeners each time
+* **VM service:** `vmServiceHost` and `vmServicePort` are used. Without the VM service, a change still makes the server again
+* **`close()`:** Closes everything, and restores the terminal
+* **Paths:** A `Glob` also matches files created later
+* **Logging:** `sendError` sends the status it is given
 
 ## 9.1.0
 

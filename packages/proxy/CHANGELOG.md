@@ -4,22 +4,20 @@
 
 ### Fixes in 10.1.1
 
-* **WebSockets:** The request of a proxied WebSocket is closed once both sockets are, so that its `shutdownHooks` run, and it no longer stays in memory
-* **WebSockets:** If the remote cannot be reached, the next handlers run with `recoverFromDead`, as for an HTTP request; otherwise it is a `502`, or a `504` after `timeout`. The client's socket was left open, without an answer. A socket that fails now closes the other
+* **WebSockets:** The request of a proxied WebSocket is closed with its sockets, so its `shutdownHooks` run
+* **WebSockets:** If the remote cannot be reached, the client gets a `502` or `504`, or the next handlers run with `recoverFromDead`
 
 ## 10.1.0
 
 ### Changes in 10.1.0
 
-* **SDK:** Requires Dart 3.14 or later, where it required 3.13
+* **SDK:** Requires Dart 3.14 or later
 
 ## 10.0.0
 
 ### Fixes in 10.0.0
 
-* **`Content-Length`:** Left out when the upstream length is unknown, instead of sending `-1`, which `dart:io` rejects with an `HttpException` (and which left proxied responses empty)
-* **Docs:** The README tells how to install and use the package
-
+* **`Content-Length`:** Left out if the upstream length is unknown, where the response was empty
 
 ## 9.1.0
 

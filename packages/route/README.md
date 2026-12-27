@@ -20,6 +20,7 @@ A powerful, isomorphic routing library for Dart.
     - [Routing](#routing)
     - [Hierarchy](#hierarchy)
     - [Custom Routers](#custom-routers)
+    - [Caching](#caching)
   - [In the Browser](#in-the-browser)
   - [Route State](#route-state)
   - [Route Parameters](#route-parameters)
@@ -121,6 +122,18 @@ class LoggingRouter<T> extends Router<T> {
 ```
 
 See [the tests](test/) for good examples.
+
+### Caching
+
+`enableCache` keeps the results of resolving paths, so that the next request for the same path is faster. It holds the 1024 most recently used, or as many as you pass:
+
+```dart
+router.enableCache(maxSize: 5000);
+```
+
+Call it once all routes are added. `angel3_framework` has a cache of its own in production mode, so an Angel3 app doesn't need it.
+
+`LruMap`, the map behind it, can be used on its own. It holds at most `maxSize` entries, and drops the least recently used one to make room.
 
 ## In the Browser
 

@@ -4,43 +4,42 @@
 
 ### Changes in 10.2.0
 
-* **SDK:** Requires Dart 3.14 or later, where it required 3.13
+* **SDK:** Requires Dart 3.14 or later
 
 ## 10.1.0
 
 ### New in 10.1.0
 
-* **Errors:** `MySqlExecutor` and `MariaDbExecutor` classify the errors of the database (`classifyError`), as a duplicate key, a missing value, a foreign key or an invalid value, with the column or key. `classifyMySqlError` is the function they use. Requires `angel3_orm` 10.3.0
+* **Errors:** The executors classify database errors (`classifyError`), such as a duplicate key. Requires `angel3_orm` 10.3.0
 
 ## 10.0.1
 
 ### Breaking changes in 10.0.1
 
-* **Breaking:** Upgrade to `mysql_dart:4.0.0`
+* **Breaking:** Requires `mysql_dart` 4.0.0
 
 ### Fixes in 10.0.1
 
-* **Time zones:** With `MariaDbExecutor`, a `where` clause on a local `DateTime` matches the rows written with it, as `angel3_orm` 10.0.1 binds it as a parameter, which is sent as UTC. With `MySqlExecutor`, which stores local time, it matches the same rows as before. Requires `angel3_orm` 10.0.1
+* **Time zones:** With `MariaDbExecutor`, a `where` clause on a local `DateTime` matches the rows written with it. Requires `angel3_orm` 10.0.1
 
 ## 10.0.0
 
 ### Breaking changes in 10.0.0
 
-* **Breaking:** `MySqlExecutor` uses [`mysql_dart`](https://pub.dev/packages/mysql_dart) 3.0.3 or later (supports MySQL 9 and MariaDB 11) instead of `mysql_client`: pass its `MySQLConnection`, and import `package:mysql_dart/mysql_dart.dart`
-* **Breaking:** `MariaDbExecutor` uses `mysql_dart` instead of `mysql1`, as a subclass of `MySqlExecutor`, and works with MySQL too; it still stores a `DateTime` as UTC. Import `package:angel3_orm_mysql/angel3_orm_mysql.dart`, not `src/orm_mariadb.dart`
+* **Breaking:** `MySqlExecutor` uses [`mysql_dart`](https://pub.dev/packages/mysql_dart), instead of `mysql_client`: import `package:mysql_dart/mysql_dart.dart`, and pass its `MySQLConnection`
+* **Breaking:** `MariaDbExecutor` uses `mysql_dart` instead of `mysql1`, and works with MySQL too. Import `package:angel3_orm_mysql/angel3_orm_mysql.dart`, not `src/orm_mariadb.dart`
 
 ### New in 10.0.0
 
-* `MySqlExecutor` has a public `logger`
+* **Logging:** `MySqlExecutor` has a public `logger`
 
 ### Fixes in 10.0.0
 
-* **Connections:** The commands of a connection run one at a time, in turn, as `mysql_dart` runs them; `close` waits for those given before it
-* **Transactions:** All queries of a transaction, also those not awaited, run in it before its `COMMIT` or `ROLLBACK`, and so do those given meanwhile to another executor of the connection. A transaction within one is part of it. An executor refuses queries once its transaction has ended, and `close` in a transaction throws a `StateError`. Failures are logged at `fine`, as they are thrown to the caller
-* **Inserts:** Return the row of the id given (e.g. a UUID) or of the insert id, not the last row by id, which may be another connection's, including an insert id of a `BIGINT UNSIGNED` above that of an `int`
-* **Parameters:** Passed as positional `?` with `replacePlaceholders` of `angel3_orm`, so non-ASCII column names work and `DateTime`s in the given map are not changed
-* **Values:** A zero or invalid date (`0000-00-00`, `2024-02-30`) is read as `null`, not as another day. `MariaDbExecutor` no longer reads some times an hour off at changes to daylight saving time
-* **Docs:** The README tells how to install and use the package, and how to migrate from 9.x, tells how each executor stores a `DateTime` (local time or UTC), why a `date` may shift by a day, and how transactions run
+* **Connections:** Commands of a connection run one at a time, and `close` waits for them
+* **Transactions:** All queries of a transaction finish before its `COMMIT` or `ROLLBACK`. A nested transaction is part of the outer one
+* **Inserts:** Return their own row, not one of another connection
+* **Parameters:** Non-ASCII column names work
+* **Values:** An invalid date, such as `0000-00-00`, is `null`. `MariaDbExecutor` reads times right around daylight saving changes
 
 ## 9.1.0
 

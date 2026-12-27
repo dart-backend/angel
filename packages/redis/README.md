@@ -17,7 +17,7 @@ In your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-    angel3_framework: ^10.5.0
+    angel3_framework: ^10.6.0
     angel3_redis: ^10.1.0
 ```
 

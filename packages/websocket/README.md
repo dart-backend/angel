@@ -62,6 +62,8 @@ myService.create(data, {
 
 **Shutting down:** as the app shuts down, its sockets are closed, with code `1000` and the reason "The server is shutting down.", so that clients reconnect to the next server. Each client has `closeTimeout` (5 seconds by default) to answer, after which its socket is no longer handled. The shutdown waits for their requests to close, after a controller's `onDisconnect` (or a `handleConnect` still running, whose socket gets no `onConnection`), and `synchronizationChannel` is closed after that, so `onDisconnect` can still broadcast; events after that are not given to other nodes.
 
+**Closing sockets:** `await ws.closeClients()` closes all sockets while the app keeps running. To close one, call `socket.close()`, optionally with a code and a reason, such as `socket.close(4000, 'Banned')`. A client that reconnects on close connects again, so refuse it when it does.
+
 **Origins:** `allowedOrigins` is empty by default, which allows connections from every origin. A browser sends its cookies with the upgrade request, even to a socket that another site opens, so the `token` cookie of `AngelAuth` signs a socket in only if `allowedOrigins` is set to your site's origins: otherwise another site could open a socket in the user's name (cross-site WebSocket hijacking). A handler before `handleRequest` that reads the JWT, as `requireAuthentication`, signs it in whatever the origin. Without `allowedOrigins`, a query token, if `allowTokenInQuery`, signs the socket in even when a cookie is sent too. Once `allowedOrigins` is set, a connection with no `Origin` header, as most clients outside a browser make, is refused too.
 
 #### Without a Controller

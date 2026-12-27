@@ -4,26 +4,24 @@
 
 ### Changes in 10.1.0
 
-* **SDK:** Requires Dart 3.14 or later, where it required 3.13
+* **SDK:** Requires Dart 3.14 or later
 
 ## 10.0.0
 
 ### Breaking changes in 10.0.0
 
-* **Breaking:** No longer uses `dart:mirrors`, so templates work in programs compiled with `dart compile exe`. `{{ a.b }}` reads a `Map` key, a common member of a core type, or the value's `toJson()`; other getters need a `memberResolver`, which `angel3_jael` gives from the app's reflector. See the README
-* **Breaking:** Removed `new`, `NewExpression` and `TokenType.$new`, which could never be parsed; put a function that makes the value in the scope instead
-* **Breaking:** With `strictResolution: false`, an unknown member, or a member of `null`, is `null`. `readMember` takes `resolver` as a named parameter, and the new `tryReadMember` returns `noMember`
-* **Breaking:** Requires `belatuk_code_buffer` 6 and `belatuk_symbol_table` 6, whose `CodeBuffer` and `SymbolTable` `Renderer.render` takes; the HTML it renders is unchanged
+* **Breaking:** No longer uses `dart:mirrors`. `{{ a.b }}` reads a `Map` key, a common member of a core type, or the value's `toJson()`. Other getters need a `memberResolver`. See the README
+* **Breaking:** Removed `new`, `NewExpression` and `TokenType.$new`. Put a function that makes the value in the scope
+* **Breaking:** With `strictResolution: false`, an unknown member is `null`. `readMember` takes `resolver` as a named parameter; see also `tryReadMember`
+* **Breaking:** Requires `belatuk_code_buffer` 6 and `belatuk_symbol_table` 6
 
 ### Fixes in 10.0.0
 
-* **Members:** `{{ user.name }}` reads the key of a `Map`. `toJson()` is called once per value in a render, its own errors are thrown, and one that takes an argument is not called
-* **Null safety:** `?.` makes the rest of the chain `null`, as in Dart
-* **Operators:** `%` works; `&&` and `||` are added, and like `??` compute their right side only if needed; `=` is no longer an operator
-* **Parsing:** Map literals with keys (`{'a': 1}`) and calls with named arguments (`f(x: 1)`) are parsed; a key-value pair's span starts at its key, and `SyntheticIdentifier.span` works
+* **Members:** `{{ user.name }}` reads the key of a `Map`
+* **Null safety:** `?.` makes the rest of the chain `null`
+* **Operators:** `%`, `&&` and `||` work, and `=` is no longer an operator
+* **Parsing:** Maps with keys (`{'a': 1}`) and named arguments (`f(x: 1)`) work
 * **Rendering:** The same `SymbolTable` can be rendered again
-* **Docs:** The README tells how to install and use the package, and how to migrate from 9.x
-
 
 ## 9.1.0
 

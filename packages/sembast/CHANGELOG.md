@@ -4,30 +4,27 @@
 
 ### Changes in 10.1.0
 
-* **SDK:** Requires Dart 3.14 or later, where it required 3.13
+* **SDK:** Requires Dart 3.14 or later
 
 ### Fixes in 10.1.0
 
-* **IDs:** An ID that is not an integer is a `400`. With `angel3_framework` 10.5.0, it would otherwise be a `500`
+* **IDs:** An ID that is not an integer is a `400`
 
 ## 10.0.0
 
 ### Breaking changes in 10.0.0
 
-* **Breaking:** A record matches a query only if it matches every field of it, where matching any field was enough
-* **Breaking:** A `$sort` of `-1` sorts in descending order and `1` in ascending order, where they were the other way round
-* **Breaking:** Removing all records removes only those that match the query, if there is one, where it removed every record
-* **Breaking:** `findOne` throws a 404 `AngelHttpException` when no record matches, where it returned `{}`
-* **Breaking:** `modify` and `update` of an id with no record throw a 404 `AngelHttpException`, where they created the record
-* **Breaking:** The `id` of the data given to `create`, `modify` and `update` is not stored, as it is the key of the record; `id` in a query matches the key
+* **Breaking:** A record must match every field of a query, not any one
+* **Breaking:** `$sort` of `-1` is descending and `1` ascending, where they were swapped
+* **Breaking:** Removing all records with a query removes only those that match
+* **Breaking:** `findOne`, `modify` and `update` throw a `404` if there is no such record. `findOne` returned `{}`, and the others created it
+* **Breaking:** The `id` in the data is not stored, as it is the record's key. An `id` in a query matches the key
 * **Breaking:** Requires `angel3_framework` 10
 
 ### Fixes in 10.0.0
 
-* **Query:** `$sort` in the query of a request sorts the records, where it was taken for a field and matched none
-* **`findOne`:** The record it returns has its `id`
-* **Docs:** The README tells how to migrate from 9.x
-
+* **Query:** `$sort` in a request sorts the records
+* **`findOne`:** The record has its `id`
 
 ## 9.1.0
 

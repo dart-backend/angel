@@ -176,11 +176,17 @@ A query's `@name` placeholders are bound by position. A query with a placeholder
 - **Comments and bracketed names count.** An `@word` in an SQL comment of raw SQL, such as `-- @todo`, is a placeholder. So is one in a name in square brackets, such as `[col@x]`. Quote such a name with double quotes instead.
 - **Quoted strings don't count.** An `@word` inside a quoted string is not a placeholder.
 
+## Errors
+
+A query that the database refuses throws the error of its driver. `executor.classifyError(e)` tells what it is, without depending on the driver: a `QueryError` with its `kind`, such as `QueryErrorKind.uniqueViolation`, and its column or constraint if the database names them, or `null` for any other error. See [Errors](https://github.com/dart-backend/angel/tree/master/packages/orm#errors) for an example.
+
+SQLite checks foreign keys only after `PRAGMA foreign_keys = ON`.
+
 ## Known limitations
 
 - **Connection state with `SqliteAsyncExecutor`.** Outside a transaction, a `SELECT` runs on any reading connection. So a query about the writing connection's state, such as `SELECT last_insert_rowid()` or `changes()`, gives the wrong value. Run it in a transaction, together with the statement it is about.
 - **Backslashes in raw SQL.** The placeholders of raw SQL are found by the parser of `angel3_orm`. It reads `\'` in a quoted string as an escaped quote, as MySQL does, though SQLite doesn't. So a string that ends in a backslash, such as `'C:\'`, hides the placeholders after it. Bind the string as a value instead.
 - **Savepoint rollback with `SqliteAsyncExecutor`.** In rare cases a savepoint fails, and rolling it back fails too. `sqlite_async` then ignores the rollback error, so the savepoint's writes may be committed with the transaction. `SqliteExecutor` rolls back the whole transaction instead.
 - **Dates.** The date-part queries (`where.createdAt.year` and so on) use `EXTRACT`, which SQLite doesn't have. A comparison without the time (`includeTime: false`) compares text, so with `equals` it matches no stored time.
-- **JSON.** The JSON queries (`where.data.property` and so on) are written for PostgreSQL. A JSON column is read back as text, not as a `Map` or a `List`.
+- **JSON.** The JSON queries (`where.data.property` and so on) work, except that `contains`, `containsPair` and `asDateTime` are not supported, and `equals` compares the JSON text. Models read a JSON column as a `Map` or a `List`, but raw queries get its text.
 - **`skipLocked`.** It has no effect, because SQLite locks the whole database, not rows.
