@@ -1,5 +1,11 @@
 # Change Log
 
+## 10.4.1
+
+### Changes in 10.4.1
+
+* **Docs:** The README describes multi-tenancy, with a database for each tenant or with shared tables, and the public API has more comments
+
 ## 10.4.0
 
 ### Changes in 10.4.0

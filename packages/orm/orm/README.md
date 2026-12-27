@@ -18,7 +18,7 @@ In your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  angel3_orm: ^10.4.0
+  angel3_orm: ^10.4.1
 ```
 
 ## Usage
@@ -53,6 +53,51 @@ Optional<Employee> jane = await insert.insert(executor);
 ```
 
 See [Angel3 ORM](https://github.com/dart-backend/angel/tree/master/packages/orm) for models, relations and columns.
+
+## Multi-tenancy
+
+A query runs on the executor that it is given, so an app can keep each tenant in a database of its own. Open a pool for each tenant when it is first needed, here with `angel3_orm_postgres`:
+
+```dart
+final pools = <String, PostgreSqlPoolExecutor>{};
+
+PostgreSqlPoolExecutor executorOf(String tenant) {
+  // Never make a database name of what a client sends.
+  if (!knownTenants.contains(tenant)) {
+    throw ArgumentError.value(tenant, 'tenant', 'No such tenant');
+  }
+  return pools[tenant] ??= PostgreSqlPoolExecutor(
+    Pool.withEndpoints([
+      Endpoint(
+        host: 'localhost',
+        database: 'app_$tenant',
+        username: 'app',
+        password: password,
+      ),
+    ], settings: PoolSettings(maxConnectionCount: 5)),
+  );
+}
+
+List<Employee> employees = await EmployeeQuery().get(executorOf('acme'));
+```
+
+* **The tenant of a request:** take it from something the client cannot forge, such as a claim of its signed-in user, not from a query parameter or a header.
+* **Services:** `OrmService.of` of [`angel3_orm_service`](https://pub.dev/packages/angel3_orm_service) 10.2.0 or later chooses the executor of each call, such as by the tenant of the request. See [A database of each tenant](https://github.com/dart-backend/angel/tree/master/packages/orm/orm_service#a-database-of-each-tenant).
+* **Migrations:** run them on the database of each tenant, with a `MigrationRunner` for each.
+* **Transactions:** one is of a single database, so it cannot span tenants.
+* **Connections:** each tenant has a pool, and each isolate of `angel3_production` has its own pools, so keep `maxConnectionCount` within what the server allows. Close the pools when the app shuts down.
+
+### Tenants in shared tables
+
+Tenants can also share tables, with a column that names the tenant of each row. The ORM does not add the condition for you: give it in every query, including updates and deletes, and set the column in every insert.
+
+```dart
+var query = InvoiceQuery()
+  ..where!.tenantId.equals(tenant)
+  ..where!.paid.isFalse;
+```
+
+Beware of `orWhere`: `where.tenantId.equals(tenant)` followed by `orWhere(...)` also returns the rows of other tenants that meet the second condition. Repeat the tenant in each `orWhere`.
 
 ## Errors
 

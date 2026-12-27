@@ -103,52 +103,46 @@ Branch: `master`
 * Status       : Production
 * Notes        : Use this branch for all PR submission
 
-### Release Notes (version: 10.0.0)
+### Release Notes (version: 10.x)
 
-* New packages: `angel3_oidc_server`, an OpenID Connect Provider on top of `angel3_auth_server`
+The main changes since 10.0.0. Each package's `CHANGELOG.md` lists them in full, with the version that has them. Read the change logs before upgrading, as some versions have breaking changes, including: [`angel3_auth`](packages/security/auth/CHANGELOG.md), [`angel3_container`](packages/container/container/CHANGELOG.md), [`angel3_framework`](packages/framework/CHANGELOG.md), and [`angel3_websocket`](packages/websocket/CHANGELOG.md).
+
+* New packages:
+  * `angel3_auth_saml2`: SAML 2.0 single sign-on, as a service provider
+  * `angel3_oidc_server`: an OpenID Connect Provider on top of `angel3_auth_server`
+  * `angel3_openapi`: OpenAPI 3.1 documents of the routes and services, with a Swagger UI page
+  * `angel3_orm_sqlite`: SQLite support for the ORM, including migrations
+  * `angel3_prometheus`: Prometheus metrics of the requests and the process, with a port for each instance of `angel3_production`
+* Renamed packages: `angel3_auth_oauth2` is now `angel3_auth_client`, and `angel3_oauth2` is now `angel3_auth_server`
+* Removed the use of `dart:mirrors`, so apps can be compiled with `dart compile exe`. `MirrorsReflector` moved to the new `angel3_container_mirrors` package, and `angel3_container_generator` generates reflection data for `@injectable` classes, used through `StaticReflector`. `angel3_websocket`, `jael3` and `angel3_markdown` no longer use `dart:mirrors`
 * Framework: graceful shutdown, in which requests in progress finish before the shutdown hooks run; malformed requests are a 400 instead of a 500
-* ORM: `@HasMany` and `@ManyToMany` are loaded with a query each instead of joins, nested transactions use savepoints on PostgreSQL.
+* Framework 10.5.0: mounted apps start and close with the app they are mounted on, and annotations of your own can add a middleware to a controller
+* Framework 10.6.0: a multipart body with a part that is not `form-data`, or has no `name`, is a 400. `angel3_auth` 10.4.0 requires it. Its `http2` 3.2.1 ends HTTP/2 connections that flood the server, as with "Rapid Reset"
+* Container: the singletons and factories of a container can be replaced (`angel3_container` 10.3.0)
+* Routing: `makeUri`, `navigate` and redirects fill in typed parameters, such as `int:id` (`angel3_route` 10.4.1)
+* CORS: a request that repeats a CORS header is no longer a 500 (`angel3_cors` 10.1.1)
+* Shelf: `AngelShelf` sends cookies and streams, and runs the response finalizers. `req.ip` is the address of the client, so users with a JWT of `enforceIp` must sign in again (`angel3_shelf` 10.1.2)
+* Performance improvements for `angel3_framework:10.3.0` and `angel3_route:10.2.0`
+* ORM: Requires PostgreSQL 16 or later, MySQL 8 or later, or MariaDB 10.2 or later
 * ORM: MySQL and MariaDB switch to using the `mysql_dart` driver
-* ORM: Requires PostgreSQL 14 or later, MySQL 8 or later, or MariaDB 10.2 or later
-* Security: Added CSRF protection (`CsrfFilter`) to `angel3_security`
+* ORM: `@HasMany` and `@ManyToMany` are loaded with a query each instead of joins, nested transactions use savepoints on PostgreSQL
+* ORM: UUID primary keys, JSON columns of `@serializable` classes, and a database for each tenant
+* ORM: `cascadeOnDelete` works, for tables created from now on, and the migration of a `ColumnType.dateTime` column compiles (`angel3_orm_generator` 10.2.2). The column is a `timestamp` on PostgreSQL (`angel3_migration_runner` 10.3.1)
+* Security: Roles and permissions in `angel3_auth` 10.3.0, as with `requireRole`, `@RequireRole` and `restrictToOwner`
+* Security: `OPTIONS` requests no longer pass the login and role checks, except that CORS preflights are answered, and `logout` leaves the request without a user (`angel3_auth` 10.4.0)
+* Security: The JWT of a login that a callback refuses is not sent (`angel3_shelf` 10.1.2)
+* Security: The client's `authToken` is sent only to the server of the base URL, and a sign-in no longer logs the JWT. Delete such entries from logs you keep (`angel3_client` 10.1.1)
+* Security: A RethinkDB connection given `ssl` is encrypted. A server with a self-signed certificate needs its CA certificate (`angel3_rethinkdb` 10.1.1)
 * Security: JWTs expire after a day by default and expired ones are no longer revived (`angel3_auth`)
+* Security: Mutual TLS, with client certificates and certificate-bound OAuth2 tokens (RFC 8705)
+* Security: Added CSRF protection (`CsrfFilter`) to `angel3_security`
 * Security: Added PKCE verifier to OAuth2 login
 * Security: Fixed SQL injection in `like` (`angel3_orm`) and `$sort` (`angel3_orm_service`)
+* Security: In production, the text of unexpected errors is not sent to the client, and the fields that `validate` removes no longer reach a service (`angel3_framework` 10.5.0)
 * Templates: Markdown values are HTML-escaped, and views outside the views directory are not read (`angel3_jinja`, `angel3_markdown`, `angel3_mustache`)
-* Renamed `angel3_auth_oauth2` to `angel3_auth_client`
-* Renamed `angel3_oauth2` to `angel3_auth_server`
-* Removed the use of `dart:mirrors`, so apps can be compiled with `dart compile exe`. `MirrorsReflector` moved to the new `angel3_container_mirrors` package, and `angel3_container_generator` generates reflection data for `@injectable` classes, used through `StaticReflector`. `angel3_websocket`, `jael3` and `angel3_markdown` no longer use `dart:mirrors`
-
-### Release Notes (since 10.0.0)
-
-Releases of single packages, listed in full in each package's `CHANGELOG.md`:
-
-* New package `angel3_orm_sqlite`: SQLite support for the ORM
-* New package `angel3_openapi`: OpenAPI 3.1 documents of the routes and services, with a Swagger UI page
-* New package `angel3_prometheus`: Prometheus metrics of the requests and the process, with a port for each instance of `angel3_production`
-* New package `angel3_auth_saml2`: SAML 2.0 single sign-on, as a service provider
-* Mutual TLS, with client certificates and certificate-bound OAuth2 tokens (RFC 8705)
-* Performance improvements for `angel3_framework:10.3.0` and `angel3_route:10.2.0`
-* ORM: Requires PostgreSQL 16 or later
-* ORM: UUID primary keys, JSON columns of `@serializable` classes, SQLite migrations, and a database for each tenant
-* Roles and permissions in `angel3_auth` 10.3.0, as with `requireRole`, `@RequireRole` and `restrictToOwner`
-* Framework 10.5.0: mounted apps start and close with the app they are mounted on, and annotations of your own can add a middleware to a controller. It has breaking changes: read its [change log](packages/framework/CHANGELOG.md) before upgrading
-* Security: in production, the text of unexpected errors is not sent to the client, and the fields that `validate` removes no longer reach a service (`angel3_framework` 10.5.0)
-* WebSocket: sockets are signed in with the JWT of their upgrade request, and closed once it expires. `angel3_websocket` 10.2.0 has breaking changes: read its [change log](packages/websocket/CHANGELOG.md) before upgrading
-
-### Coming in the next release
-
-These changes are in this repository, but not on pub.dev yet. `angel3_auth` 10.4.0, `angel3_container` 10.3.0 and `angel3_framework` 10.6.0 have breaking changes: read the change logs of [auth](packages/security/auth/CHANGELOG.md), of the [container](packages/container/container/CHANGELOG.md) and of the [framework](packages/framework/CHANGELOG.md) before upgrading.
-
-* `angel3_auth` 10.4.0: `OPTIONS` requests no longer pass the login and role checks, except that CORS preflights are answered, and `logout` leaves the request without a user
-* `angel3_container` 10.3.0: the singletons and factories of a container can be replaced
-* `angel3_framework` 10.6.0: a multipart body with a part that is not `form-data`, or has no `name`, is a 400. `angel3_auth` 10.4.0 requires it
-* `angel3_migration_runner` 10.3.1: a `ColumnType.dateTime` column is a `timestamp` on PostgreSQL
-* `angel3_orm_generator` 10.2.2: `cascadeOnDelete` works, for tables created from now on
-* `angel3_rethinkdb` 10.1.1: a connection given `ssl` is encrypted. A server with a self-signed certificate needs its CA certificate
-* `angel3_route` 10.4.1: `makeUri`, `navigate` and redirects fill in typed parameters, such as `int:id`
-* `angel3_shelf` 10.1.2: the JWT of a login that a callback refuses is not sent, and `AngelShelf` sends cookies and streams, and runs the response finalizers. With it, `req.ip` is the address of the client, so users with a JWT of `enforceIp` must sign in again
-* `angel3_websocket` 10.2.1: a socket is closed when the JWT it is signed in with now expires, and can sign in again after a logout
+* WebSocket: sockets are signed in with the JWT of their upgrade request, and closed once it expires (`angel3_websocket` 10.2.0)
+* WebSocket: without `allowedOrigins`, the `token` cookie no longer signs a socket in, as another site could open one as your user. A socket is closed when the JWT it is signed in with now expires, and can sign in again after a logout (`angel3_websocket` 10.2.1)
+* Dependencies: `angel3_jinja` 10.2.0 requires `jinja` 0.8.0, which removes `package:jinja/reflection.dart`, and `angel3_auth_saml2` 10.0.2 requires `xml` 7.4.0
 
 ### What is in the pipeline?
 
@@ -287,7 +281,7 @@ If you are interested in contributing to Angel3 framework please check out the [
    dart run build_runner build --delete-conflicting-outputs
    ```
 
-7. Run `dart format`, `dart analyze` and `dart test` in each package you changed, from its directory. The tests of some packages need a running server, which their test setup describes: PostgreSQL (`orm_postgres`), MySQL or MariaDB (`orm_mysql`), MongoDB (`mongo`), RethinkDB (`rethinkdb`) and Redis (`redis`). Run the ORM tests with `dart test -j1`, as their test files share tables
+7. Run `dart format`, `dart analyze` and `dart test` in each package you changed, from its directory. The tests of some packages need a running server, which their test setup describes: PostgreSQL (`orm_postgres`, `orm_service`), MySQL or MariaDB (`orm_mysql`), MongoDB (`mongo`), RethinkDB (`rethinkdb`) and Redis (`redis`). `migration_runner` skips its tests of a database it cannot reach. [Podman Compose files](doc/deployment/podman/README.md) for these servers are in `doc/deployment/podman`. Run the ORM tests with `dart test -j1`, as their test files share tables
 
 8. Add an entry for each user-facing change to the `CHANGELOG.md` of its package, under `### Breaking changes in X.Y.Z`, `### New in X.Y.Z` or `### Fixes in X.Y.Z`, and use [Conventional Commits](https://www.conventionalcommits.org/) for commit messages
 
