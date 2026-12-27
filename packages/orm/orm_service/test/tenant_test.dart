@@ -96,6 +96,9 @@ final _backends = [
       userName: env['MYSQL_USERNAME'] ?? 'test',
       password: env['MYSQL_PASSWORD'] ?? 'Test123',
       secure: env['MYSQL_SECURE'] != 'false',
+      // A local server, such as one in Docker, has a self-signed certificate,
+      // which `mysql_dart` 4 rejects by default.
+      verifyServerCertificate: env['MYSQL_VERIFY_CERTIFICATE'] == 'true',
     );
     await conn.connect(timeoutMs: 10000);
     await conn.execute('DROP TABLE IF EXISTS pokemons');
