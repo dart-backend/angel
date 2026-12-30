@@ -17,6 +17,8 @@ void main() {
     Uri baseUrl, {
     bool recoverFromDead = true,
     Duration? timeout,
+    bool recoverFrom404 = true,
+    HttpClient? webSocketClient,
   }) async {
     closed = Completer<void>();
     var app = Angel();
@@ -24,6 +26,8 @@ void main() {
       baseUrl,
       recoverFromDead: recoverFromDead,
       timeout: timeout,
+      recoverFrom404: recoverFrom404,
+      webSocketClient: webSocketClient,
     );
     addTearDown(proxy.close);
     app.fallback((req, res) {
@@ -191,6 +195,92 @@ void main() {
       expect(await firstByte.future, isSecure ? 0x16 : 0x47);
     });
   }
+
+  group('a remote that refuses', () {
+    /// The status of a WebSocket request, which the remote answers with
+    /// [status].
+    Future<int> statusFor(
+      int status, {
+      bool recoverFromDead = true,
+      bool recoverFrom404 = true,
+    }) async {
+      var server = await HttpServer.bind('127.0.0.1', 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((rq) {
+        rq.response.statusCode = status;
+        rq.response.close();
+      });
+      await startProxy(
+        Uri.parse('http://127.0.0.1:${server.port}'),
+        recoverFromDead: recoverFromDead,
+        recoverFrom404: recoverFrom404,
+      );
+      try {
+        await WebSocket.connect('${wsUri()}');
+        fail('It connected.');
+      } on WebSocketException catch (e) {
+        return e.httpStatusCode!;
+      }
+    }
+
+    test('gives its status', () async {
+      expect(await statusFor(401), 401);
+    });
+    test('gives its status without recoverFromDead', () async {
+      expect(await statusFor(403, recoverFromDead: false), 403);
+    });
+    test('runs the next handlers for a 404', () async {
+      expect(await statusFor(404), 200);
+    });
+    test('gives a 404 without recoverFrom404', () async {
+      expect(await statusFor(404, recoverFrom404: false), 404);
+    });
+    test('runs the next handlers for a page', () async {
+      expect(await statusFor(200), 200);
+    });
+  });
+
+  test('connects with the webSocketClient', () async {
+    var context = SecurityContext()
+      ..useCertificateChain('../framework/dev.pem')
+      ..usePrivateKey('../framework/dev.key', password: 'dartdart');
+    var server = await HttpServer.bindSecure('127.0.0.1', 0, context);
+    addTearDown(() => server.close(force: true));
+    late List<String>? userAgent;
+    server.listen((rq) async {
+      userAgent = rq.headers['user-agent'];
+      var socket = await WebSocketTransformer.upgrade(rq);
+      socket.add('secure');
+      await socket.close();
+    });
+    await startProxy(
+      Uri.parse('https://127.0.0.1:${server.port}'),
+      webSocketClient: HttpClient()
+        ..userAgent = 'mine'
+        ..badCertificateCallback = (_, _, _) => true,
+    );
+    var socket = await WebSocket.connect('${wsUri()}');
+    expect(await socket.first, 'secure');
+    expect(userAgent, ['mine']);
+  });
+
+  test('sends the user of baseUrl, unless the client sends one', () async {
+    var server = await HttpServer.bind('127.0.0.1', 0);
+    addTearDown(() => server.close(force: true));
+    server.listen((rq) async {
+      var socket = await WebSocketTransformer.upgrade(rq);
+      socket.add('${rq.headers['authorization']}');
+      await socket.close();
+    });
+    await startProxy(Uri.parse('http://u:p%40ss@127.0.0.1:${server.port}'));
+    var socket = await WebSocket.connect('${wsUri()}');
+    expect(await socket.first, '[Basic dTpwQHNz]');
+    socket = await WebSocket.connect(
+      '${wsUri()}',
+      headers: {'authorization': 'Bearer x'},
+    );
+    expect(await socket.first, '[Bearer x]');
+  });
 
   test('closes a remote that connects after the timeout', () async {
     var closedLate = Completer<void>();

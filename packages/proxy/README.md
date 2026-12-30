@@ -52,6 +52,8 @@ If the remote server cannot be reached, or does not answer within `timeout`, if 
 Proxy(baseUrl, recoverFromDead: false, timeout: Duration(seconds: 30));
 ```
 
+While the body of a request is sent, the `timeout` starts again with each part of it, so a long upload does not end it.
+
 A `404` of the remote server runs the next handlers too, unless you pass `recoverFrom404: false`.
 
 ### Requests
@@ -86,10 +88,34 @@ If your app is only reached through another proxy that sets these headers, such 
 Proxy(baseUrl, trustForwardedHeaders: true);
 ```
 
+Headers and cookies that are not ASCII are left out, in both directions, with a warning in the log, as `dart:io` cannot send them. Only the name of a download is encoded, as `filename*`.
+
 ### Responses
 
-Redirects are sent to the client, not followed. A `Location` under `baseUrl` is changed to the path that the proxy serves it at. Responses without a length, such as server-sent events, are sent as they come, unless the response is buffered with `res.useBuffer()`.
+Redirects are sent to the client, not followed. A `Location` under `baseUrl` is changed to the path that the proxy serves it at. Once the client has left, the rest of a response is not read; over HTTP/1, this is noticed when the remote server next sends something. Responses without a length, such as server-sent events, are sent as they come, unless the response is buffered with `res.useBuffer()`.
 
 ### WebSockets
 
-The query, headers and subprotocols of the client are sent on, and close codes and reasons are passed on, both ways.
+The query, headers and subprotocols of the client are sent on, and close codes and reasons are passed on, both ways. If the remote server refuses a WebSocket, as with a `401`, the client gets that status.
+
+### HTTP clients
+
+`httpClient` sends the HTTP requests, and `webSocketClient` connects the WebSockets. Pass both to trust a private certificate:
+
+```dart
+import 'dart:io';
+import 'package:http/io_client.dart';
+
+HttpClient client() => HttpClient(
+  context: SecurityContext(withTrustedRoots: true)
+    ..setTrustedCertificates('ca.pem'),
+);
+
+var proxy = Proxy(
+  'https://internal.example',
+  httpClient: IOClient(client()),
+  webSocketClient: client()..userAgent = null,
+);
+```
+
+An `httpClient` of your own must decode gzip, as those of `package:http` do. They also join the cookies of a response, so one with a value like `a=1,b=2` is taken for two. With `userAgent = null`, the remote server gets that of the client.

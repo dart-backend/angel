@@ -30,6 +30,10 @@ class RequestBody {
   String? contentType;
 
   List<int>? _bytes;
+
+  /// Called for each part of the body that is read, and at its end.
+  void Function()? onProgress;
+
   final BytesBuilder _kept = BytesBuilder(copy: false);
   bool _isRead = false, _isDone = false, _isAbandoned = false;
   AngelHttpException? _failure;
@@ -139,6 +143,7 @@ class RequestBody {
         total += chunk.length;
         if (limit != null && total > limit) throw _tooLarge(limit);
         if (keep) _kept.add(chunk);
+        onProgress?.call();
         yield chunk;
       }
     } on AngelHttpException catch (e) {
@@ -154,6 +159,7 @@ class RequestBody {
       rethrow;
     }
     _isDone = true;
+    onProgress?.call();
   }
 
   /// Throws the error of reading the body, if it failed.

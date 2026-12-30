@@ -8,21 +8,30 @@
 * **Breaking:** An empty response of the other server is sent to the client as it is, where the next handlers ran with `recoverFromDead`
 * **Breaking:** `X-Forwarded-Host`, `X-Forwarded-Port` and `X-Forwarded-Proto` of a client are replaced, and `Forwarded`, `X-Real-IP` and other `X-Forwarded-*` headers but `X-Forwarded-For` left out, as anyone can send them. Behind another proxy that sets them, as to end TLS, pass `trustForwardedHeaders: true`
 * **Breaking:** A request body over `maxBodySize`, 10 MB by default, is a `413`. Raise `req.maxBodySize` before the proxy runs to forward larger ones, such as uploads
-* **Breaking:** Requires `angel3_framework` 10.1.0 and `http` 1.5.0, or later
+* **Breaking:** A server that refuses a WebSocket, as with a `401`, is answered with its status, where the next handlers ran or it was a `502`. They still run for a `404`, with `recoverFrom404`
+* **Breaking:** Requires `angel3_framework` 10.7.0 and `http` 1.5.0, or later
 
 ### New in 10.2.0
 
 * `Proxy.trustForwardedHeaders` sends the `X-Forwarded-*`, `Forwarded` and `X-Real-IP` headers of a request on. The default is `false`
 * A request body is sent as it is read, not once it is complete. A body that a handler has already parsed is forwarded too, if it is JSON or a URL-encoded form
+* `Proxy.webSocketClient` connects the WebSockets, as to trust a private certificate. `httpClient` is only used for HTTP requests
 
 ### Fixes in 10.2.0
 
+* **URLs:** A `publicPath` with a space or another character that must be encoded works
+* **URLs:** The user and password of `baseUrl` are decoded, so that a password may have a character such as `@`, written `%40`
 * **URLs:** The query and a trailing slash are kept, and the query also for WebSockets
 * **URLs:** A path such as `/http://example.com/x` or `/../x` stays under the path of `baseUrl`
 * **Request headers:** The proxy adds the client's address to `X-Forwarded-For`, and sends the port and scheme that the client used, not `0` and the scheme of `baseUrl`
 * **Request headers:** `Host` has the port of the other server, and `Cookie` is sent as it came: values with a space were cut off
 * **Headers:** Those of one connection, such as `Connection` and `Proxy-Authorization`, are not sent on, in either direction
 * **Request bodies:** The next handlers can parse the body if the other server cannot be reached or answers with a `404`, and another proxy among them sends it as it came. If only part of it was read, the client gets a `502` or `504`
+* **Request bodies:** `timeout` is for the other server, and no longer ends an upload that takes longer
+* **Responses:** A `Content-Type` that is malformed, as `text/html;`, no longer runs the next handlers, or is a `504`: what is valid of it is sent. Without one, none is sent, where it was `application/octet-stream`
+* **Headers:** One that is not ASCII no longer fails the request or the response. The name of a download is sent encoded, as `filename*`; other headers and cookies are left out, with a warning, as `dart:io` cannot send them
+* **Responses:** Range requests work for a file that the other server stores compressed
+* **Responses:** The other server need not send the rest of a response once the client has left. Over HTTP/1, this is noticed when it next sends something
 * **Responses:** Each cookie has a `Set-Cookie` header of its own, where several were joined in one
 * **Responses:** `Content-Encoding` is kept for any encoding but gzip, which is decoded. Brotli responses were unreadable
 * **Responses:** A `204` or `304` without a `Content-Length` is sent without a body. It had an empty chunk, which broke the next request on the connection

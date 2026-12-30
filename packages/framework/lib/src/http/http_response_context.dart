@@ -138,12 +138,17 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
             rawResponse.contentLength;
       }
 
-      rawResponse.headers.contentType = ContentType(
-        contentType.type,
-        contentType.subtype,
-        charset: contentType.parameters['charset'],
-        parameters: contentType.parameters,
-      );
+      if (headers.containsKey('content-type')) {
+        rawResponse.headers.contentType = ContentType(
+          contentType.type,
+          contentType.subtype,
+          charset: contentType.parameters['charset'],
+          parameters: contentType.parameters,
+        );
+      } else {
+        // Else the default of the server would be sent.
+        rawResponse.headers.removeAll('content-type');
+      }
 
       return _streamInitialized = true;
     }

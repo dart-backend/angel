@@ -140,6 +140,10 @@ class Http2RequestContext extends RequestContext<ServerTransportStream?> {
           if (headers.value('host') == null) headers.set('host', value);
           break;
         case 'cookie':
+          // One value, as HTTP/1 has: a client may split it into several
+          // headers (RFC 9113, section 8.2.3).
+          var previous = headers.value('cookie');
+          headers.set('cookie', previous == null ? value : '$previous; $value');
           var cookieStrings = value.split(';').map((s) => s.trim());
 
           for (var cookieString in cookieStrings) {

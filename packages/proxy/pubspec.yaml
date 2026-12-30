@@ -10,7 +10,7 @@ environment:
   sdk: '>=3.14.0 <4.0.0'
 dependencies:
   angel3_container: ^10.0.0
-  angel3_framework: ^10.1.0
+  angel3_framework: ^10.7.0
   http: ^1.5.0
   http_parser: ^4.0.0
 dev_dependencies:

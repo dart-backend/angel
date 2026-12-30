@@ -1,7 +1,9 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:angel3_framework/angel3_framework.dart';
 import 'package:angel3_framework/http.dart';
+import 'package:http_parser/http_parser.dart';
 
 /// Headers of one connection, not of the message, which a proxy does not
 /// send on (RFC 9110, section 7.6.1).
@@ -40,11 +42,20 @@ Map<String, String> forwardedHeaders(
     headers[name] = values.join(name == 'cookie' ? '; ' : ',');
   });
 
-  // The context of an HTTP/2 request only has them parsed.
-  if (req is! HttpRequestContext && req.cookies.isNotEmpty) {
+  // The HTTP client refuses the whole request for one of these.
+  headers.removeWhere((name, value) {
+    if (ResponseContext.isValidHeaderValue(value)) return false;
+    req.app?.logger.warning(
+      'The header "$name" is not ASCII, so it is not forwarded as it came',
+    );
+    return name != 'cookie';
+  });
+  if (headers['cookie'] case var cookies?) {
     headers['cookie'] = [
-      for (var cookie in req.cookies) '${cookie.name}=${cookie.value}',
-    ].join('; ');
+      for (var cookie in cookies.split(';'))
+        if (ResponseContext.isValidHeaderValue(cookie)) cookie,
+    ].join(';').trim();
+    if (headers['cookie']!.isEmpty) headers.remove('cookie');
   }
 
   var host = headers['host'];
@@ -94,6 +105,67 @@ Map<String, String> forwardedHeaders(
   return headers;
 }
 
+final RegExp _notAscii = RegExp(r'[^\x20-\x7e]');
+final RegExp _filename = RegExp(
+  r'filename\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^;\s]+))',
+  caseSensitive: false,
+);
+
+/// The `Content-Disposition` [value], whose file name is not ASCII, with the
+/// name encoded as RFC 6266 has it: dart:io sends no other.
+String encodeContentDisposition(String value) {
+  // Each character is a byte, of UTF-8 as a rule.
+  String text;
+  try {
+    text = utf8.decode(latin1.encode(value));
+  } on FormatException {
+    text = value;
+  } on ArgumentError {
+    text = value;
+  }
+
+  var match = _filename.firstMatch(text);
+  var encoded = '';
+  if (match != null && !text.toLowerCase().contains('filename*')) {
+    var name =
+        match[1]?.replaceAllMapped(RegExp(r'\\(.)'), (m) => m[1]!) ?? match[2]!;
+    // `encodeComponent` leaves these, which the RFC does not allow.
+    var component = Uri.encodeComponent(name).replaceAllMapped(
+      RegExp("['()*]"),
+      (m) => '%${m[0]!.codeUnitAt(0).toRadixString(16).toUpperCase()}',
+    );
+    encoded = "; filename*=UTF-8''$component";
+  }
+  return text.replaceAll(_notAscii, '_') + encoded;
+}
+
+/// The type of the `Content-Type` header [value], or `null` if it has none.
+/// What cannot be parsed or sent is left out, such as the empty parameter of
+/// `text/html;`.
+MediaType? parseContentType(String value) {
+  MediaType? parse(String value) {
+    if (!ResponseContext.isValidHeaderValue(value)) return null;
+    try {
+      return MediaType.parse(value);
+    } on FormatException {
+      return null;
+    }
+  }
+
+  if (parse(value) case var type?) return type;
+
+  // The first, if there are several headers.
+  var parts = value.split(',').first.split(';');
+  var type = parse(parts.first.trim());
+  if (type == null) return null;
+  return type.change(
+    parameters: {
+      for (var part in parts.skip(1))
+        ...?parse('${type.mimeType};${part.trim()}')?.parameters,
+    },
+  );
+}
+
 /// The scheme that [req] was sent with, or `null` if it is not known.
 String? _schemeOf(RequestContext req) {
   // HTTP/2 is only served over TLS.
@@ -102,8 +174,13 @@ String? _schemeOf(RequestContext req) {
   // dart:io takes the scheme from this header if the client sends it, and has
   // no other way to tell that of the connection.
   if (raw == null || raw.headers['x-forwarded-proto'] != null) return null;
-  var scheme = raw.requestedUri.scheme;
-  return scheme.isEmpty ? null : scheme;
+  try {
+    var scheme = raw.requestedUri.scheme;
+    return scheme.isEmpty ? null : scheme;
+  } on FormatException {
+    // It has the host too, which the client can send malformed.
+    return null;
+  }
 }
 
 /// The port of the `Host` header [host], or else of the scheme [proto].

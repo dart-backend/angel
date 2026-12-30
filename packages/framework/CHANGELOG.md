@@ -1,5 +1,16 @@
 # Change Log
 
+## 10.7.0
+
+### New in 10.7.0
+
+* **HTTP/2:** `req.headers` has the `cookie` header as the client sent it, as over HTTP/1, with any cookie that `req.cookies` leaves out because it cannot be parsed
+* **Custom drivers:** `Driver.removeHeader` leaves out a default header of a response
+
+### Fixes in 10.7.0
+
+* **`Content-Type`:** Removing the header from `res.headers` sends a response without it, over HTTP/1 as over HTTP/2. It was sent as `text/plain`
+
 ## 10.6.0
 
 ### Breaking changes in 10.6.0

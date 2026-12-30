@@ -376,6 +376,10 @@ class AngelHttp
       response.headers.set(key, value);
 
   @override
+  void removeHeader(HttpResponse response, String key) =>
+      response.headers.removeAll(key);
+
+  @override
   void setStatusCode(HttpResponse response, int value) =>
       response.statusCode = value;
 

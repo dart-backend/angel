@@ -381,7 +381,7 @@ abstract class ResponseContext<RawResponse>
   /// Gets or sets the content type to send back to a client.
   ///
   /// It is the `content-type` header, parsed; `text/plain` if there is none,
-  /// or it does not parse.
+  /// or it does not parse. Remove the header to send none.
   MediaType get contentType {
     var header = headers['content-type'];
     if (header == null) return _textPlain;

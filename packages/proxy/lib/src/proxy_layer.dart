@@ -1,12 +1,14 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io' hide BytesBuilder;
 
 import 'package:angel3_framework/angel3_framework.dart';
 import 'package:angel3_framework/http.dart';
+import 'package:angel3_framework/http2.dart';
 import 'package:http/http.dart' as http;
-import 'package:http_parser/http_parser.dart';
 
 import 'forwarded_request.dart';
+import 'forwarding_client.dart';
 import 'headers.dart';
 import 'raw_cookie.dart';
 import 'request_body.dart';
@@ -14,7 +16,7 @@ import 'request_body.dart';
 final RegExp _leadingSlashes = RegExp('^/+');
 final RegExp _trailingSlashes = RegExp(r'/+$');
 final RegExp _straySlashes = RegExp(r'(^/+)|(/+$)');
-final MediaType _fallbackMediaType = MediaType('application', 'octet-stream');
+final RegExp _notAscii = RegExp(r'[^\x00-\x7f]');
 
 /// A middleware class that forwards requests (reverse proxies) to an upstream server.
 ///
@@ -25,15 +27,25 @@ final MediaType _fallbackMediaType = MediaType('application', 'octet-stream');
 class Proxy {
   final String _prefix;
 
-  HttpClient? _webSocketClient;
-
   /// The underlying `Client` to use.
   ///
-  /// It must decode gzip responses, as the default one does.
+  /// One that you pass must decode gzip responses, as those of `package:http`
+  /// do. As such a client joins the `Set-Cookie` headers of a response, a
+  /// cookie with a value like `a=1,b=2` is taken for two; with the default
+  /// one, it is not.
+  ///
+  /// It is not used for WebSockets: see [webSocketClient].
   final http.Client httpClient;
 
+  /// The client that connects WebSockets to the other server, as to trust a
+  /// certificate of its own.
+  ///
+  /// Its [HttpClient.userAgent] is sent instead of that of the request, unless
+  /// it is `null`, as that of the default one is.
+  final HttpClient webSocketClient;
+
   /// Whether the handlers after the proxy run if the other server cannot be
-  /// reached, or does not answer within [timeout]. The default is `true`;
+  /// reached, does not answer within [timeout], or accepts no WebSockets. The default is `true`;
   /// otherwise, the client gets a `502` or a `504`.
   ///
   /// The client gets one too if part of the request's body was already sent,
@@ -62,6 +74,9 @@ class Proxy {
   /// request before that is sent on.
   final String publicPath;
 
+  /// How long to wait for the other server to connect and answer. While the
+  /// body of the request is sent, it starts again with each part of it.
+  ///
   /// If `null` then no timeout is added for requests
   final Duration? timeout;
 
@@ -69,14 +84,17 @@ class Proxy {
   Proxy(
     Object baseUrl, {
     http.Client? httpClient,
+    HttpClient? webSocketClient,
     this.publicPath = '/',
     this.recoverFromDead = true,
     this.recoverFrom404 = true,
     this.trustForwardedHeaders = false,
     this.timeout,
   }) : baseUrl = baseUrl is Uri ? baseUrl : Uri.parse(baseUrl.toString()),
-       httpClient = httpClient ?? http.Client(),
-       _prefix = publicPath.replaceAll(_straySlashes, '') {
+       httpClient = httpClient ?? ForwardingClient(),
+       webSocketClient = webSocketClient ?? (HttpClient()..userAgent = null),
+       // Encoded, as the path of a request is.
+       _prefix = _resolveDots(publicPath).replaceFirst(_trailingSlashes, '') {
     if (!this.baseUrl.hasScheme || !this.baseUrl.hasAuthority) {
       throw ArgumentError(
         'Invalid `baseUrl`. URI must have both a scheme and authority.',
@@ -84,11 +102,10 @@ class Proxy {
     }
   }
 
-  /// Closes the [httpClient].
+  /// Closes the [httpClient] and the [webSocketClient].
   void close() {
     httpClient.close();
-    _webSocketClient?.close();
-    _webSocketClient = null;
+    webSocketClient.close();
   }
 
   /// A handler that serves the file at the given path, unless the user has requested that path.
@@ -100,10 +117,10 @@ class Proxy {
   /// the view will be served.
   RequestHandler pushState(String path, {Iterable? accepts}) {
     var filePath = path.replaceAll(_straySlashes, '');
-    var publicFilePath = _prefix.isEmpty ? filePath : '$_prefix/$filePath';
+    var publicFilePath = _resolveDots('$_prefix/$filePath');
 
     return (RequestContext req, ResponseContext res) {
-      var requested = req.path.replaceAll(_straySlashes, '');
+      var requested = _resolveDots(req.path).replaceFirst(_trailingSlashes, '');
       if (requested == publicFilePath) return Future<bool>.value(true);
 
       if (accepts?.isNotEmpty == true) {
@@ -160,7 +177,6 @@ class Proxy {
         'wss' => 'https',
         var scheme => scheme,
       },
-      userInfo: baseUrl.userInfo,
       host: baseUrl.host,
       port: baseUrl.hasPort ? baseUrl.port : null,
       path: targetPath.isEmpty ? '/' : targetPath,
@@ -168,13 +184,43 @@ class Proxy {
     );
   }
 
+  /// The `Authorization` for the user of [baseUrl], if it has one.
+  late final String? _authorization = () {
+    var userInfo = baseUrl.userInfo;
+    if (userInfo.isEmpty) return null;
+    try {
+      userInfo = Uri.decodeComponent(userInfo);
+    } catch (_) {
+      // Not of UTF-8: sent as it is.
+    }
+    return 'Basic ${base64.encode(utf8.encode(userInfo))}';
+  }();
+
+  /// The headers of [req] to send to the other server.
+  Map<String, String> _headersOf(RequestContext req) {
+    var headers = forwardedHeaders(req, trustForwarded: trustForwardedHeaders);
+    if (_authorization case var authorization?) {
+      headers.putIfAbsent(HttpHeaders.authorizationHeader, () => authorization);
+    }
+    return headers;
+  }
+
   /// The [location] of a redirect of the server at [target], as this proxy
   /// serves it. It is not changed if it is not under [baseUrl].
+  ///
+  /// A relative one is changed too, as the client may have asked for another
+  /// path than that of [target].
   String _publicLocationOf(String location, Uri target) {
+    // Each is a byte of a header that is not encoded, as it must be.
+    location = location.replaceAllMapped(
+      _notAscii,
+      (match) => switch (match[0]!.codeUnitAt(0)) {
+        < 256 && var byte => '%${byte.toRadixString(16).toUpperCase()}',
+        _ => match[0]!,
+      },
+    );
     var uri = Uri.tryParse(location);
-    if (uri == null || (!uri.hasAuthority && !location.startsWith('/'))) {
-      return location;
-    }
+    if (uri == null) return location;
 
     var absolute = target.resolveUri(uri);
     if (absolute.scheme != target.scheme ||
@@ -189,7 +235,10 @@ class Proxy {
     var path = absolute.path;
     if (!isUnder(path, _basePath)) return location;
     // A server that knows of the prefix has added it itself.
-    if (!uri.hasAuthority && _prefix.isNotEmpty && isUnder(path, '/$_prefix')) {
+    if (!uri.hasAuthority &&
+        location.startsWith('/') &&
+        _prefix.isNotEmpty &&
+        isUnder(path, '/$_prefix')) {
       return location;
     }
 
@@ -224,8 +273,7 @@ class Proxy {
     return _serveHttp(uri, req, res);
   }
 
-  /// [uri] for an error message, which the client may see: without a password
-  /// of [baseUrl], or the query.
+  /// [uri] for an error message, which the client may see: without the query.
   static String _describe(Uri uri) => Uri(
     scheme: uri.scheme,
     host: uri.host,
@@ -247,7 +295,15 @@ class Proxy {
     ResponseContext res,
   ) async {
     var body = RequestBody(req, keep: recoverFromDead || recoverFrom404);
-    var headers = forwardedHeaders(req, trustForwarded: trustForwardedHeaders);
+    var headers = _headersOf(req);
+    // Of a part of a gzip body, no one could decode a part.
+    if (headers.containsKey(HttpHeaders.rangeHeader)) {
+      if (httpClient is ForwardingClient) {
+        headers.putIfAbsent(HttpHeaders.acceptEncodingHeader, () => 'identity');
+      } else {
+        headers[HttpHeaders.acceptEncodingHeader] = 'identity';
+      }
+    }
     if (body.contentType case var type?) headers['content-type'] = type;
 
     /// Runs the next handlers, or fails with [failure] if they cannot.
@@ -274,7 +330,7 @@ class Proxy {
     http.StreamedResponse rs;
     var sending = send();
     try {
-      rs = await (timeout == null ? sending : sending.timeout(timeout!));
+      rs = await _withTimeout(sending, body);
     } on TimeoutException catch (_, st) {
       abort.complete();
       // A client that cannot abort may still answer.
@@ -305,23 +361,6 @@ class Proxy {
         key.toLowerCase(): value,
     };
 
-    var mediaType = _fallbackMediaType;
-    if (rsHeaders[HttpHeaders.contentTypeHeader] case var value?) {
-      try {
-        mediaType = MediaType.parse(value);
-      } on FormatException catch (_, st) {
-        _discard(rs.stream);
-        return recover(
-          AngelHttpException(
-            stackTrace: st,
-            statusCode: 504,
-            message:
-                'Host "${_describe(uri)}" returned a malformed content-type',
-          ),
-        );
-      }
-    }
-
     removeHopByHopHeaders(rsHeaders);
 
     // Neither status has a body, not even an empty one that is chunked.
@@ -331,7 +370,9 @@ class Proxy {
 
     // dart:io decodes gzip only, by this exact name. Any other encoding is
     // still that of the body.
-    var isDecoded = rsHeaders[HttpHeaders.contentEncodingHeader] == 'gzip';
+    var isDecoded = rs is ForwardedResponse
+        ? rs.isDecoded
+        : rsHeaders[HttpHeaders.contentEncodingHeader] == 'gzip';
     if (isDecoded) rsHeaders.remove(HttpHeaders.contentEncodingHeader);
 
     // The length is left out if it is not known ('-1' is not a valid value;
@@ -346,17 +387,44 @@ class Proxy {
       rsHeaders[HttpHeaders.locationHeader] = _publicLocationOf(location, uri);
     }
 
-    if (rsHeaders.remove(HttpHeaders.setCookieHeader) case var cookies?) {
-      _addCookies(cookies, req, res);
+    var joinedCookies = rsHeaders.remove(HttpHeaders.setCookieHeader);
+    _addCookies(
+      rs is ForwardedResponse
+          ? rs.setCookies
+          : joinedCookies == null
+          ? const []
+          : _splitCookies(joinedCookies),
+      req,
+      res,
+    );
+
+    // Left out if the server gave none, as the browser then finds it out.
+    var mediaType = switch (rsHeaders.remove(HttpHeaders.contentTypeHeader)) {
+      var value? => parseContentType(value),
+      null => null,
+    };
+    if (mediaType == null) {
+      res.headers.remove(HttpHeaders.contentTypeHeader);
+    } else {
+      res.contentType = mediaType;
     }
 
-    res
-      ..contentType = mediaType
-      ..statusCode = rs.statusCode
-      ..headers.addAll(rsHeaders);
+    res.statusCode = rs.statusCode;
+    rsHeaders.forEach((name, value) {
+      // Neither dart:io nor the framework sends a value that is not ASCII.
+      if (ResponseContext.isValidHeaderValue(value)) {
+        res.headers[name] = value;
+      } else if (name == 'content-disposition') {
+        res.headers[name] = encodeContentDisposition(value);
+      } else {
+        req.app?.logger.warning(
+          'Left out the proxied header "$name", which is not ASCII',
+        );
+      }
+    });
 
     // Events are sent as they come, which compression would hold back.
-    if (mediaType.mimeType == 'text/event-stream') res.encoders.clear();
+    if (mediaType?.mimeType == 'text/event-stream') res.encoders.clear();
     if (length == null &&
         hasBody &&
         res is HttpResponseContext &&
@@ -365,7 +433,7 @@ class Proxy {
     }
 
     if (hasBody) {
-      await rs.stream.pipe(res);
+      await _untilGone(rs.stream, req, res).pipe(res);
     } else {
       _discard(rs.stream);
       await res.close();
@@ -374,29 +442,109 @@ class Proxy {
     return false;
   }
 
-  /// Adds the cookies of [setCookie], the `Set-Cookie` headers of a response
-  /// that its client joined, to [res].
-  static void _addCookies(
-    String setCookie,
+  /// [sending], or a [TimeoutException] once neither [body] nor the server
+  /// has made progress for [timeout].
+  Future<http.StreamedResponse> _withTimeout(
+    Future<http.StreamedResponse> sending,
+    RequestBody body,
+  ) {
+    var timeout = this.timeout;
+    if (timeout == null) return sending;
+
+    var result = Completer<http.StreamedResponse>();
+    Timer? timer;
+    void restart() {
+      timer?.cancel();
+      if (result.isCompleted) return;
+      timer = Timer(
+        timeout,
+        () => result.completeError(
+          TimeoutException(null, timeout),
+          StackTrace.current,
+        ),
+      );
+    }
+
+    body.onProgress = restart;
+    restart();
+    sending.then(
+      (rs) {
+        timer?.cancel();
+        if (!result.isCompleted) result.complete(rs);
+      },
+      onError: (Object e, StackTrace st) {
+        timer?.cancel();
+        if (!result.isCompleted) result.completeError(e, st);
+      },
+    );
+    return result.future;
+  }
+
+  /// [body] for [res], which ends once the client has left, so that the other
+  /// server need not send the rest.
+  ///
+  /// Over HTTP/1, `dart:io` only tells after it failed to send something.
+  static Stream<List<int>> _untilGone(
+    Stream<List<int>> body,
     RequestContext req,
     ResponseContext res,
   ) {
-    var values = http.Response(
-      '',
-      200,
-      headers: {HttpHeaders.setCookieHeader: setCookie},
-    ).headersSplitValues[HttpHeaders.setCookieHeader]!;
+    if (req is HttpRequestContext) {
+      var raw = req.rawRequest;
+      return raw == null
+          ? body
+          : body.takeWhile((_) => raw.connectionInfo != null);
+    }
+    if (res is! Http2ResponseContext) return body;
 
+    late StreamSubscription<List<int>> sub;
+    late StreamController<List<int>> controller;
+    controller = StreamController(
+      sync: true,
+      onListen: () => sub = body.listen(
+        controller.add,
+        onError: controller.addError,
+        onDone: controller.close,
+      ),
+      onPause: () => sub.pause(),
+      onResume: () => sub.resume(),
+      onCancel: () => sub.cancel(),
+    );
+    res.stream.onTerminated = (_) {
+      if (controller.isClosed) return;
+      if (controller.hasListener) {
+        sub.cancel().ignore();
+      } else {
+        _discard(body);
+      }
+      controller.close();
+    };
+    return controller.stream;
+  }
+
+  /// The values of several `Set-Cookie` headers that a client has joined.
+  static List<String> _splitCookies(String joined) => http.Response(
+    '',
+    200,
+    headers: {HttpHeaders.setCookieHeader: joined},
+  ).headersSplitValues[HttpHeaders.setCookieHeader]!;
+
+  /// Adds the cookies of the `Set-Cookie` headers [values] to [res].
+  static void _addCookies(
+    List<String> values,
+    RequestContext req,
+    ResponseContext res,
+  ) {
     for (var value in values) {
       // As it is: a parsed `Cookie` rejects some values that browsers accept,
       // and loses the attributes that dart:io does not know.
-      if (res is HttpResponseContext) {
-        res.rawResponse.headers.add(HttpHeaders.setCookieHeader, value);
-      } else if (value.codeUnits.every((unit) => unit >= 32 && unit < 127)) {
-        res.cookies.add(RawCookie(value));
-      } else {
+      if (!ResponseContext.isValidHeaderValue(value)) {
         // The whole response would fail.
         req.app?.logger.warning('Left out a proxied cookie that is not ASCII');
+      } else if (res is HttpResponseContext) {
+        res.rawResponse.headers.add(HttpHeaders.setCookieHeader, value);
+      } else {
+        res.cookies.add(RawCookie(value));
       }
     }
   }
@@ -427,7 +575,7 @@ class Proxy {
     ResponseContext res,
   ) async {
     var rawRequest = req.rawRequest!;
-    var headers = forwardedHeaders(req, trustForwarded: trustForwardedHeaders)
+    var headers = _headersOf(req)
       // Of this connection, not of the client's messages.
       ..removeWhere((name, _) => name.startsWith('sec-websocket-'))
       // dart:io adds its own.
@@ -440,13 +588,12 @@ class Proxy {
           if (protocol.trim().isNotEmpty) protocol.trim(),
     ];
 
-    uri = uri.replace(
-      scheme: uri.scheme == 'https' ? 'wss' : 'ws',
-      // Else there would be two values, as dart:io adds that of the URL.
-      userInfo: headers.containsKey(HttpHeaders.authorizationHeader)
-          ? ''
-          : null,
-    );
+    // Else there would be two values.
+    if (webSocketClient.userAgent != null) {
+      headers.remove(HttpHeaders.userAgentHeader);
+    }
+
+    uri = uri.replace(scheme: uri.scheme == 'https' ? 'wss' : 'ws');
 
     // The remote socket is connected before the response is detached, so
     // that a failure is answered as any other of the proxy is.
@@ -454,7 +601,7 @@ class Proxy {
       uri.toString(),
       protocols: protocols.isEmpty ? null : protocols,
       headers: headers,
-      customClient: _webSocketClient ??= HttpClient()..userAgent = null,
+      customClient: webSocketClient,
     );
     WebSocket remote;
     try {
@@ -474,12 +621,20 @@ class Proxy {
       if (recoverFromDead) return true;
       throw _timedOut(uri, st);
     } catch (e, st) {
-      if (recoverFromDead) return true;
+      // A server that refuses the request is not dead. One that answers it as
+      // a request for a page accepts no WebSockets.
+      var refused = e is WebSocketException ? e.httpStatusCode ?? 0 : 0;
+      if (refused < 400) refused = 0;
+      if (refused == 404 ? recoverFrom404 : refused == 0 && recoverFromDead) {
+        return true;
+      }
       throw AngelHttpException(
         error: e,
         stackTrace: st,
-        statusCode: 502,
-        message: 'Could not connect WebSocket',
+        statusCode: refused == 0 ? 502 : refused,
+        message: refused == 0
+            ? 'Could not connect WebSocket'
+            : 'The remote host refused the WebSocket',
       );
     }
 

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -10,12 +11,25 @@ import 'package:test/test.dart';
 void main() {
   late AngelHttp2 server;
   late HttpServer upstream;
+  late Completer<void> upstreamLeft;
 
   setUp(() async {
+    upstreamLeft = Completer<void>();
     upstream = await HttpServer.bind('127.0.0.1', 0);
     upstream.listen((rq) async {
       var body = await utf8.decoder.bind(rq).join();
-      if (rq.uri.path == '/none') {
+      if (rq.uri.path == '/endless') {
+        rq.response.bufferOutput = false;
+        try {
+          while (rq.connectionInfo != null) {
+            rq.response.write('x');
+            await rq.response.flush();
+            await Future<void>.delayed(const Duration(milliseconds: 50));
+          }
+        } catch (_) {}
+        upstreamLeft.complete();
+        return;
+      } else if (rq.uri.path == '/none') {
         rq.response.statusCode = 204;
       } else {
         rq.response.headers
@@ -98,11 +112,11 @@ void main() {
     var (status, _, body) = await send(
       'POST',
       '/a/?q=1',
-      headers: {'cookie': 'x=1; y=2'},
+      headers: {'cookie': 'x=1; y=a b; z={"k":1,"l":2}'},
       body: 'hello',
     );
     expect(status, '200');
-    expect(body, 'POST /a/?q=1 [x=1; y=2] [https] hello');
+    expect(body, 'POST /a/?q=1 [x=1; y=a b; z={"k":1,"l":2}] [https] hello');
   });
 
   test('sends the cookies of the upstream as they are', () async {
@@ -111,6 +125,25 @@ void main() {
       'q="a b"; Path=/',
       'a=1; Secure; SameSite=None; Partitioned',
     ]);
+  });
+
+  test('lets go of the upstream once the client has left', () async {
+    var socket = await SecureSocket.connect(
+      '127.0.0.1',
+      server.uri.port,
+      onBadCertificate: (_) => true,
+      supportedProtocols: ['h2'],
+    );
+    var stream = ClientTransportConnection.viaSocket(socket).makeRequest([
+      Header.ascii(':method', 'GET'),
+      Header.ascii(':path', '/endless'),
+      Header.ascii(':scheme', 'https'),
+      Header.ascii(':authority', 'app.example'),
+    ], endStream: true);
+    await stream.incomingMessages.first;
+    stream.terminate();
+    await upstreamLeft.future.timeout(const Duration(seconds: 5));
+    socket.destroy();
   });
 
   test('sends a 204', () async {

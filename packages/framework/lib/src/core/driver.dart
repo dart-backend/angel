@@ -370,6 +370,10 @@ abstract class Driver<
   /// Sets the header [key] of [response] to [value].
   void setHeader(Response response, String key, String value);
 
+  /// Leaves out a header that [response] has by default, for a response
+  /// without it. Does nothing by default.
+  void removeHeader(Response response, String key) {}
+
   /// Sets the content length of [response], in bytes.
   void setContentLength(Response response, int length);
 
@@ -903,6 +907,9 @@ abstract class Driver<
       for (var key in res.headers.keys) {
         app.logger.fine("Response header key: $key");
         setHeader(response, key, res.headers[key] ?? '');
+      }
+      if (!res.headers.containsKey('content-type')) {
+        removeHeader(response, 'content-type');
       }
 
       setContentLength(response, res.buffer?.length ?? 0);

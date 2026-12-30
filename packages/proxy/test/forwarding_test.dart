@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:angel3_framework/angel3_framework.dart';
 import 'package:angel3_framework/http.dart';
 import 'package:angel3_proxy/angel3_proxy.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart';
 import 'package:logging/logging.dart';
 import 'package:test/test.dart';
 
@@ -121,6 +123,56 @@ void main() {
             rs.write('upstream 404');
           case '/bad-type':
             rs.headers.set('content-type', 'nonsense');
+          case '/type':
+            var type = rq.uri.queryParameters['type'];
+            rs.headers.removeAll('content-type');
+            if (type != null) rs.headers.set('content-type', type);
+            rs.write('typed');
+          case '/not-ascii':
+            // dart:io does not send these, but many servers do.
+            var socket = await rs.detachSocket(writeHeaders: false);
+            socket.add(
+              utf8.encode(
+                'HTTP/1.1 200 OK\r\nConnection: close\r\n'
+                'Content-Disposition: attachment; filename="é (1).txt"\r\n'
+                'Location: /é\r\nX-Name: é\r\nX-Kept: 1\r\n'
+                'Set-Cookie: a=é\r\nSet-Cookie: b=2\r\n'
+                'Content-Length: 4\r\n\r\nfile',
+              ),
+            );
+            await socket.flush();
+            await socket.close();
+            return;
+          case '/range':
+            rs.headers.set(
+              'x-accepts',
+              rq.headers.value('accept-encoding') ?? 'none',
+            );
+            rs.statusCode = 206;
+            // One stored compressed is, whatever the client accepts.
+            if (rq.uri.hasQuery) rs.headers.set('content-encoding', 'gzip');
+            rs.headers
+              ..set('content-range', 'bytes 5-9/40')
+              ..contentLength = 5;
+            rs.add(utf8.encode('slice'));
+          case '/comma-cookie':
+            rs.headers
+              ..add('set-cookie', 'prefs=a=1,b=2; Path=/')
+              ..add('set-cookie', 'c=3');
+          case '/endless':
+            rs.bufferOutput = false;
+            try {
+              // Random, as an encoder keeps what it can compress.
+              var random = Random(1);
+              while (rq.connectionInfo != null) {
+                rs.add([for (var i = 0; i < 50000; i++) random.nextInt(256)]);
+                await rs.flush();
+                await Future<void>.delayed(const Duration(milliseconds: 50));
+              }
+            } finally {
+              events.complete();
+            }
+            return;
           case '/slow':
             await rq.drain<void>();
             await Future<void>.delayed(const Duration(seconds: 1));
@@ -265,6 +317,23 @@ void main() {
       });
     }
 
+    test('has a publicPath that must be encoded', () async {
+      for (var publicPath in ['/my päth', '/my%20p%C3%A4th/']) {
+        var proxy = Proxy(upstreamUri, publicPath: publicPath);
+        expect(await forwarded(proxy, '/my%20p%c3%a4th/a%20b'), '/a%20b');
+      }
+      var proxy = Proxy(upstreamUri, publicPath: '/my app');
+      var uri = await serve(proxy, handler: proxy.pushState('my file.html'));
+      expect(
+        echoOf(await raw(uri, request('/my%20app/x')))['uri'],
+        '/my%20file.html',
+      );
+      expect(
+        await raw(uri, request('/my%20app/my%20file.html')),
+        contains('fallback'),
+      );
+    });
+
     test('is not forwarded once it leaves publicPath', () async {
       var uri = await serve(Proxy(upstreamUri, publicPath: '/app'));
       for (var target in ['/app/../x', '/application']) {
@@ -371,6 +440,53 @@ void main() {
       }
       expect(headers, containsPair('x-kept', '1'));
     });
+
+    test('leave out what is not ASCII', () async {
+      var uri = await serve(Proxy(upstreamUri, recoverFromDead: false));
+      var response = await raw(
+        uri,
+        request(
+          '/',
+          headers: ['X-Name: é', 'X-Kept: 1', 'Cookie: a=1; b=é; c=3'],
+        ),
+      );
+      expect(statusOf(response), 200);
+      var headers = headersOf(response);
+      expect(headers, isNot(contains('x-name')));
+      expect(headers['x-kept'], '1');
+      expect(headers['cookie'], 'a=1; c=3');
+    });
+
+    test('are sent if a forged one is malformed', () async {
+      var uri = await serve(Proxy(upstreamUri));
+      var response = await raw(
+        uri,
+        request('/', headers: ['X-Forwarded-Host: a[b']),
+      );
+      expect(statusOf(response), 200);
+      expect(headersOf(response)['x-forwarded-host'], 'app.example:8080');
+    });
+
+    for (var isDefault in [true, false]) {
+      test('have the user of baseUrl, with '
+          '${isDefault ? 'the default' : 'a custom'} client', () async {
+        var uri = await serve(
+          Proxy(
+            upstreamUri.replace(userInfo: 'user:p%40ss'),
+            httpClient: isDefault ? null : IOClient(),
+          ),
+        );
+        var headers = headersOf(await raw(uri, request('/')));
+        expect(
+          headers['authorization'],
+          'Basic ${base64.encode(utf8.encode('user:p@ss'))}',
+        );
+        headers = headersOf(
+          await raw(uri, request('/', headers: ['Authorization: Bearer x'])),
+        );
+        expect(headers['authorization'], 'Bearer x');
+      });
+    }
 
     test('keep the cookies as they are', () async {
       var uri = await serve(Proxy(upstreamUri));
@@ -596,6 +712,23 @@ void main() {
       });
     });
 
+    test('may take longer than the timeout to come', () async {
+      var uri = await serve(
+        Proxy(upstreamUri, timeout: const Duration(milliseconds: 500)),
+      );
+      var socket = await Socket.connect('127.0.0.1', uri.port);
+      addTearDown(socket.destroy);
+      socket.write(
+        'POST / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n'
+        'Content-Length: 5\r\n\r\n',
+      );
+      for (var i = 0; i < 5; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+        socket.write('$i');
+      }
+      expect(echoOf(await latin1.decoder.bind(socket).join())['body'], '01234');
+    });
+
     test('is a 504 if it was only read in part', () async {
       var uri = await serve(
         Proxy(upstreamUri, timeout: const Duration(milliseconds: 200)),
@@ -625,7 +758,10 @@ void main() {
         '/final?a=1%23b': '/app/final?a=1%23b',
         '$upstreamUri/final': '/app/final',
         '/app/final': '/app/final',
-        'final': 'final',
+        // Relative to `/redirect` of the upstream.
+        'final': '/app/final',
+        '../../final?b': '/app/final?b',
+        'mailto:a@b.example': 'mailto:a@b.example',
         'http://other.example/x': 'http://other.example/x',
         '$upstreamUri//evil.example': '/app//evil.example',
       }.entries) {
@@ -648,6 +784,135 @@ void main() {
       );
       expect(response, contains('set-cookie: b=2; Path=/\r\n'));
     });
+
+    test('has a relative Location of the upstream path', () async {
+      // `/app` is the root of the upstream, whose links are not the client's.
+      var server = await HttpServer.bind('127.0.0.1', 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((rq) {
+        rq.response
+          ..statusCode = 302
+          ..headers.set('location', 'login')
+          ..close();
+      });
+      var uri = await serve(
+        Proxy('http://127.0.0.1:${server.port}', publicPath: '/app'),
+      );
+      expect(
+        await raw(uri, request('/app')),
+        contains('location: /app/login\r\n'),
+      );
+    });
+
+    for (var isDefault in [true, false]) {
+      var client = isDefault ? 'the default' : 'a custom';
+
+      test(
+        'is a part of a gzip body as it came, with $client client',
+        () async {
+          var uri = await serve(
+            Proxy(upstreamUri, httpClient: isDefault ? null : http.Client()),
+          );
+          var response = await raw(
+            uri,
+            request(
+              isDefault ? '/range?stored' : '/range',
+              headers: ['Range: bytes=5-9'],
+            ),
+          );
+          expect(response, contains('x-accepts: identity\r\n'));
+          if (isDefault) {
+            expect(response, contains('content-encoding: gzip\r\n'));
+            expect(response, contains('content-length: 5\r\n'));
+            expect(response, endsWith('slice'));
+          }
+        },
+      );
+    }
+
+    test('has a cookie with a comma and an equals sign', () async {
+      var response = await raw(
+        await serve(Proxy(upstreamUri)),
+        request('/comma-cookie'),
+      );
+      expect(response, contains('set-cookie: prefs=a=1,b=2; Path=/\r\n'));
+      expect(response, contains('set-cookie: c=3\r\n'));
+    });
+
+    for (var isBuffered in [false, true]) {
+      var how = isBuffered ? ', if it is buffered' : '';
+      Future<Uri> serveAll() => serve(
+        Proxy(upstreamUri, recoverFromDead: false),
+        before: (app) => app.fallback((req, res) {
+          if (isBuffered) res.useBuffer();
+          return true;
+        }),
+      );
+
+      test('has a usable Content-Type, or none$how', () async {
+        var uri = await serveAll();
+        for (var MapEntry(key: type, value: sent) in {
+          'text/html': 'text/html',
+          'text/html;': 'text/html',
+          'text/html; charset=': 'text/html',
+          'text/html; charset=utf-8;': 'text/html; charset=utf-8',
+          'text/html; x=; charset=utf-8': 'text/html; charset=utf-8',
+          'nonsense': null,
+          null: null,
+        }.entries) {
+          var response = await raw(
+            uri,
+            request(
+              type == null
+                  ? '/type'
+                  : '/type?type=${Uri.encodeQueryComponent(type)}',
+            ),
+          );
+          expect(statusOf(response), 200, reason: type);
+          expect(response, contains('typed'), reason: type);
+          expect(
+            RegExp('content-type: (.*)\r\n').firstMatch(response)?[1],
+            sent,
+            reason: type,
+          );
+        }
+      });
+
+      test('has headers that are not ASCII$how', () async {
+        var response = await raw(await serveAll(), request('/not-ascii'));
+        expect(statusOf(response), 200);
+        expect(
+          response,
+          contains(
+            'content-disposition: attachment; filename="_ (1).txt"; '
+            "filename*=UTF-8''%C3%A9%20%281%29.txt\r\n",
+          ),
+        );
+        expect(response, contains('location: /%C3%A9\r\n'));
+        expect(response, contains('x-kept: 1\r\n'));
+        expect(response, isNot(contains('x-name')));
+        expect(response, contains('set-cookie: b=2\r\n'));
+        expect(response, isNot(contains('set-cookie: a=')));
+        expect(response, contains('file'));
+      });
+    }
+
+    for (var zipped in [false, true]) {
+      test('ends once the client has left'
+          '${zipped ? ', with encoders' : ''}', () async {
+        var uri = await serve(
+          Proxy(upstreamUri),
+          before: (app) {
+            if (zipped) app.encoders['gzip'] = gzip.encoder;
+          },
+        );
+        var socket = await Socket.connect('127.0.0.1', uri.port);
+        socket.write(request('/endless', headers: ['Accept-Encoding: gzip']));
+        await socket.first;
+        socket.destroy();
+        await events.future.timeout(const Duration(seconds: 5));
+      });
+    }
 
     test('is sent if it is empty', () async {
       var response = await raw(
@@ -783,8 +1048,9 @@ void main() {
       expect(response, contains('upstream 404'));
     });
 
-    for (var path in ['/missing', '/bad-type']) {
-      test('is let go if it is not used, of $path', () async {
+    {
+      const path = '/missing';
+      test('is let go if it is not used', () async {
         var client = _WatchingClient();
         var uri = await serve(Proxy(upstreamUri, httpClient: client));
         expect(await raw(uri, request(path)), contains('fallback'));
