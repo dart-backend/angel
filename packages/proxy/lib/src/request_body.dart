@@ -1,0 +1,212 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io' hide BytesBuilder;
+import 'dart:typed_data';
+
+import 'package:angel3_container/angel3_container.dart';
+import 'package:angel3_framework/angel3_framework.dart';
+import 'package:angel3_framework/http.dart';
+import 'package:http_parser/http_parser.dart';
+
+/// The body of a request, as a proxy sends it to another server.
+///
+/// It is read as it is sent, no further than [RequestContext.maxBodySize]
+/// allows.
+class RequestBody {
+  final RequestContext _req;
+
+  /// Whether what is read is kept, for [restore].
+  final bool keep;
+
+  /// The length in bytes, or `null` if it is not known.
+  int? get length => _bytes?.length ?? _length;
+  int? _length;
+
+  /// The new `Content-Type`, if it is not that of the request.
+  String? contentType;
+
+  List<int>? _bytes;
+  final BytesBuilder _kept = BytesBuilder(copy: false);
+  bool _isRead = false, _isDone = false, _isAbandoned = false;
+  AngelHttpException? _failure;
+
+  /// The body of [_req]. Throws a `413` if its `Content-Length` is too large.
+  RequestBody(this._req, {required this.keep}) {
+    var headers = _req.headers;
+    _length = int.tryParse(headers?.value('content-length') ?? '');
+    // Of HTTP/1, a request without either header has no body.
+    if (_req is HttpRequestContext &&
+        headers?.value('transfer-encoding') == null) {
+      _length ??= 0;
+    }
+
+    if (_req.hasParsedBody) {
+      _bytes = _length == 0 ? const [] : _encodeParsed();
+    } else if (_length == 0) {
+      _bytes = const [];
+    } else if (_req.maxBodySize case var limit? when (_length ?? 0) > limit) {
+      throw _tooLarge(limit);
+    }
+  }
+
+  static AngelHttpException _tooLarge(int limit) => AngelHttpException(
+    statusCode: HttpStatus.requestEntityTooLarge,
+    message: 'Request body exceeds the limit of $limit bytes.',
+  );
+
+  /// The bytes of a body that a handler has already parsed, which can no
+  /// longer be read.
+  List<int> _encodeParsed() {
+    var type = _req.contentType;
+    String encoded;
+    if (type.mimeType == 'application/json') {
+      encoded = json.encode(_req.bodyAsObject);
+    } else if (type.mimeType == 'application/x-www-form-urlencoded') {
+      var all = _req.bodyFieldsAll;
+      encoded = [
+        for (var MapEntry(:key, :value) in _req.bodyAsMap.entries)
+          // Every value of a field, unless a handler has changed it.
+          for (var item
+              in all[key]?.lastOrNull == value ? all[key]! : ['$value'])
+            '${Uri.encodeQueryComponent(key)}=${Uri.encodeQueryComponent(item)}',
+      ].join('&');
+    } else if (_length == null &&
+        (_req.method == 'GET' || _req.method == 'HEAD')) {
+      return const [];
+    } else {
+      throw StateError(
+        'The request body has already been parsed, and one of type '
+        '"${type.mimeType}" cannot be encoded again, to forward it. Run the '
+        'proxy before the handler that parses it.',
+      );
+    }
+
+    if (type.parameters.containsKey('charset')) {
+      contentType = type.change(parameters: {'charset': 'utf-8'}).toString();
+    }
+    return utf8.encode(encoded);
+  }
+
+  /// Reads the body of a `GET` or `HEAD` request of unknown length, which has
+  /// mostly none: an HTTP client cannot send one without its length.
+  Future<void> prepare() async {
+    if (length != null || (_req.method != 'GET' && _req.method != 'HEAD')) {
+      return;
+    }
+    var bytes = BytesBuilder(copy: false);
+    await open().forEach(bytes.add);
+    _bytes = bytes.takeBytes();
+  }
+
+  /// The body, to send it.
+  Stream<List<int>> open() async* {
+    if (_bytes case var bytes?) {
+      if (bytes.isNotEmpty) yield bytes;
+      return;
+    }
+    if (_isAbandoned) throw StateError('The request is no longer forwarded.');
+
+    _isRead = true;
+    var limit = _req.maxBodySize;
+    var total = 0;
+    try {
+      await for (var chunk in _req.body ?? const Stream<List<int>>.empty()) {
+        total += chunk.length;
+        if (limit != null && total > limit) throw _tooLarge(limit);
+        if (keep) _kept.add(chunk);
+        yield chunk;
+      }
+    } on AngelHttpException catch (e) {
+      _failure = e;
+      rethrow;
+    } catch (e, st) {
+      _failure = AngelHttpException(
+        error: e,
+        stackTrace: st,
+        statusCode: HttpStatus.badRequest,
+        message: 'Could not read the request body.',
+      );
+      rethrow;
+    }
+    _isDone = true;
+  }
+
+  /// Throws the error of reading the body, if it failed.
+  void throwIfFailed() {
+    if (_failure case var failure?) throw failure;
+  }
+
+  /// Keeps a client that is late from reading the body, which is now that of
+  /// other handlers.
+  void abandon() => _isAbandoned = true;
+
+  /// Whether other handlers can have the whole body.
+  bool get canRestore => !_isRead || (_isDone && keep);
+
+  /// Gives the body to other handlers: parsed, if it was read, as it can only
+  /// be read once.
+  Future<void> restore() async {
+    if (!_isRead) return;
+    var bytes = _kept.takeBytes();
+    if (bytes.isEmpty) {
+      _req.bodyAsObject = null;
+      return;
+    }
+
+    var parser = _BodyParser(_req, bytes);
+    await parser.parseBody();
+    var fields = parser.bodyAsMap;
+    _req.bodyAsObject = parser.bodyAsObject ?? (fields.isEmpty ? null : fields);
+    _req.uploadedFiles?.addAll(parser.uploadedFiles ?? const []);
+  }
+}
+
+/// Parses bytes as the body of another request.
+class _BodyParser extends RequestContext<Object?> {
+  final RequestContext _req;
+  final List<int> _bytes;
+
+  _BodyParser(this._req, this._bytes) {
+    app = _req.app;
+    maxBodySize = _req.maxBodySize;
+  }
+
+  @override
+  Stream<List<int>> get body => Stream.value(_bytes);
+
+  @override
+  MediaType get contentType => _req.contentType;
+
+  @override
+  Container? get container => _req.container;
+
+  @override
+  List<Cookie> get cookies => _req.cookies;
+
+  @override
+  HttpHeaders? get headers => _req.headers;
+
+  @override
+  String get hostname => _req.hostname;
+
+  @override
+  String get method => _req.method;
+
+  @override
+  String get originalMethod => _req.originalMethod;
+
+  @override
+  String get path => _req.path;
+
+  @override
+  Object? get rawRequest => _req.rawRequest;
+
+  @override
+  InternetAddress get remoteAddress => _req.remoteAddress;
+
+  @override
+  HttpSession? get session => _req.session;
+
+  @override
+  Uri? get uri => _req.uri;
+}

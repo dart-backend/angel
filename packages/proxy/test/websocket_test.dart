@@ -13,10 +13,19 @@ void main() {
 
   // Starts an app that proxies /ws to [baseUrl], and completes [closed] once
   // the request's shutdown hooks run.
-  Future<void> startProxy(Uri baseUrl, {bool recoverFromDead = true}) async {
+  Future<void> startProxy(
+    Uri baseUrl, {
+    bool recoverFromDead = true,
+    Duration? timeout,
+  }) async {
     closed = Completer<void>();
     var app = Angel();
-    var proxy = Proxy(baseUrl, recoverFromDead: recoverFromDead);
+    var proxy = Proxy(
+      baseUrl,
+      recoverFromDead: recoverFromDead,
+      timeout: timeout,
+    );
+    addTearDown(proxy.close);
     app.fallback((req, res) {
       req.shutdownHooks.add(() {
         if (!closed.isCompleted) closed.complete();
@@ -68,6 +77,115 @@ void main() {
     socket.add('bye');
     await socket.drain<void>().timeout(const Duration(seconds: 5));
     await closed.future.timeout(const Duration(seconds: 5));
+  });
+
+  group('forwards', () {
+    late HttpServer server;
+    late HttpRequest received;
+    late WebSocket accepted;
+
+    /// Starts a remote that accepts with [protocol], and a proxy of it.
+    Future<void> start({String? protocol}) async {
+      server = await HttpServer.bind('127.0.0.1', 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((rq) async {
+        received = rq;
+        accepted = await WebSocketTransformer.upgrade(
+          rq,
+          protocolSelector: protocol == null ? null : (_) => protocol,
+        );
+        accepted.add('ready');
+      });
+      await startProxy(Uri.parse('http://127.0.0.1:${server.port}'));
+    }
+
+    test('the query, headers and protocols', () async {
+      await start(protocol: 'p2');
+      var socket = await WebSocket.connect(
+        '${wsUri()}?token=1',
+        protocols: ['p1', 'p2'],
+        headers: {
+          'cookie': 'session=a b',
+          'authorization': 'Bearer x',
+          'origin': 'http://app.example',
+          'x-forwarded-for': '6.6.6.6',
+        },
+      );
+      expect(await socket.first, 'ready');
+
+      expect(received.uri.query, 'token=1');
+      expect(received.headers['cookie'], ['session=a b']);
+      expect(received.headers['authorization'], ['Bearer x']);
+      expect(received.headers['origin'], ['http://app.example']);
+      expect(received.headers['user-agent'], hasLength(1));
+      expect(received.headers['x-forwarded-for'], ['6.6.6.6, 127.0.0.1']);
+      expect(socket.protocol, 'p2');
+    });
+
+    test('no protocol if the remote chooses none', () async {
+      await start();
+      var socket = await WebSocket.connect('${wsUri()}', protocols: ['p1']);
+      expect(await socket.first, 'ready');
+      expect(socket.protocol, anyOf(isNull, isEmpty));
+    });
+
+    test('the close code and reason of the remote', () async {
+      await start();
+      var socket = await WebSocket.connect('${wsUri()}');
+      var messages = StreamIterator(socket);
+      await messages.moveNext();
+      await accepted.close(4001, 'expired');
+      expect(await messages.moveNext(), isFalse);
+      expect(socket.closeCode, 4001);
+      expect(socket.closeReason, 'expired');
+    });
+
+    test('the close code and reason of the client', () async {
+      await start();
+      var socket = await WebSocket.connect('${wsUri()}');
+      var messages = StreamIterator(socket);
+      await messages.moveNext();
+      var done = accepted.drain<void>();
+      await socket.close(4002, 'bye');
+      await done.timeout(const Duration(seconds: 5));
+      expect(accepted.closeCode, 4002);
+      expect(accepted.closeReason, 'bye');
+    });
+
+    test('a close without a code', () async {
+      await start();
+      var socket = await WebSocket.connect('${wsUri()}');
+      var messages = StreamIterator(socket);
+      await messages.moveNext();
+      await accepted.close();
+      expect(
+        await messages.moveNext().timeout(const Duration(seconds: 5)),
+        isFalse,
+      );
+      expect(socket.closeCode, WebSocketStatus.noStatusReceived);
+      await closed.future.timeout(const Duration(seconds: 5));
+    });
+  });
+
+  test('closes a remote that connects after the timeout', () async {
+    var closedLate = Completer<void>();
+    var server = await HttpServer.bind('127.0.0.1', 0);
+    addTearDown(() => server.close(force: true));
+    server.listen((rq) async {
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      var socket = await WebSocketTransformer.upgrade(rq);
+      await socket.drain<void>();
+      closedLate.complete();
+    });
+    await startProxy(
+      Uri.parse('http://127.0.0.1:${server.port}'),
+      timeout: const Duration(milliseconds: 100),
+    );
+    await expectLater(
+      WebSocket.connect('${wsUri()}'),
+      throwsA(isA<WebSocketException>()),
+    );
+    await closedLate.future.timeout(const Duration(seconds: 5));
   });
 
   group('a dead remote', () {

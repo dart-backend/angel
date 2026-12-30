@@ -1,34 +1,53 @@
 import 'dart:async';
 import 'dart:io' hide BytesBuilder;
-import 'dart:typed_data';
-import 'dart:convert';
 
 import 'package:angel3_framework/angel3_framework.dart';
 import 'package:angel3_framework/http.dart';
-import 'package:http_parser/http_parser.dart';
 import 'package:http/http.dart' as http;
-import 'package:path/path.dart';
+import 'package:http_parser/http_parser.dart';
 
+import 'forwarded_request.dart';
+import 'headers.dart';
+import 'request_body.dart';
+
+final RegExp _leadingSlashes = RegExp('^/+');
+final RegExp _trailingSlashes = RegExp(r'/+$');
 final RegExp _straySlashes = RegExp(r'(^/+)|(/+$)');
 final MediaType _fallbackMediaType = MediaType('application', 'octet-stream');
 
 /// A middleware class that forwards requests (reverse proxies) to an upstream server.
 ///
 /// Supports WebSockets, in addition to regular HTTP requests.
+///
+/// Redirects of the server are sent to the client, not followed. A `Location`
+/// under [baseUrl] is changed to the path that this proxy serves it at.
 class Proxy {
-  String? _prefix;
+  final String _prefix;
 
-  final Context _p = Context(style: Style.url);
+  HttpClient? _webSocketClient;
 
   /// The underlying `Client` to use.
   final http.Client httpClient;
 
-  /// If `true` (default), then the plug-in will ignore failures to connect to the proxy, and allow other handlers to run.
+  /// Whether the handlers after the proxy run if the other server cannot be
+  /// reached, or does not answer within [timeout]. The default is `true`;
+  /// otherwise, the client gets a `502` or a `504`.
+  ///
+  /// The client gets one too if part of the request's body was already sent,
+  /// as the next handlers could not read all of it.
   final bool recoverFromDead;
 
   /// Whether a `404` of the other server is ignored, so that the handlers after
   /// the proxy run. The default is `true`.
   final bool recoverFrom404;
+
+  /// Whether the `X-Forwarded-Host`, `X-Forwarded-Port` and
+  /// `X-Forwarded-Proto` of a request are sent on as they are. The default is
+  /// `false`, which replaces them, as any client can send them.
+  ///
+  /// Only use `true` if every request comes through another proxy that sets
+  /// them, such as one that ends TLS.
+  final bool trustForwardedHeaders;
 
   /// The URL of the server to forward requests to.
   final Uri baseUrl;
@@ -47,41 +66,39 @@ class Proxy {
     this.publicPath = '/',
     this.recoverFromDead = true,
     this.recoverFrom404 = true,
+    this.trustForwardedHeaders = false,
     this.timeout,
   }) : baseUrl = baseUrl is Uri ? baseUrl : Uri.parse(baseUrl.toString()),
-       httpClient = httpClient ?? http.Client() {
+       httpClient = httpClient ?? http.Client(),
+       _prefix = publicPath.replaceAll(_straySlashes, '') {
     if (!this.baseUrl.hasScheme || !this.baseUrl.hasAuthority) {
       throw ArgumentError(
         'Invalid `baseUrl`. URI must have both a scheme and authority.',
       );
     }
-    /*
-    if (recoverFromDead == null) {
-      throw ArgumentError.notNull('recoverFromDead');
-    }
-    if (recoverFrom404 == null) {
-      throw ArgumentError.notNull('recoverFrom404');
-    }
-    */
-
-    _prefix = publicPath.replaceAll(_straySlashes, '');
   }
 
   /// Closes the [httpClient].
-  void close() => httpClient.close();
+  void close() {
+    httpClient.close();
+    _webSocketClient?.close();
+    _webSocketClient = null;
+  }
 
   /// A handler that serves the file at the given path, unless the user has requested that path.
+  ///
+  /// [path] is one of the other server, without the [publicPath].
   ///
   /// You can also limit this functionality to specific values of the `Accept` header, ex. `text/html`.
   /// If [accepts] is `null`, OR at least one of the content types in [accepts] is present,
   /// the view will be served.
   RequestHandler pushState(String path, {Iterable? accepts}) {
-    var vPath = path.replaceAll(_straySlashes, '');
-    if (_prefix?.isNotEmpty == true) vPath = '$_prefix/$vPath';
+    var filePath = path.replaceAll(_straySlashes, '');
+    var publicFilePath = _prefix.isEmpty ? filePath : '$_prefix/$filePath';
 
     return (RequestContext req, ResponseContext res) {
-      var path = req.path.replaceAll(_straySlashes, '');
-      if (path == vPath) return Future<bool>.value(true);
+      var requested = req.path.replaceAll(_straySlashes, '');
+      if (requested == publicFilePath) return Future<bool>.value(true);
 
       if (accepts?.isNotEmpty == true) {
         if (!accepts!.any((x) => req.accepts(x, strict: true))) {
@@ -89,23 +106,369 @@ class Proxy {
         }
       }
 
-      return servePath(vPath, req, res);
+      return servePath(filePath, req, res);
     };
   }
 
   /// Handles an incoming HTTP request.
   Future<bool> handleRequest(RequestContext req, ResponseContext res) {
-    var path = req.path.replaceAll(_straySlashes, '');
+    // Not `req.path`, which has lost its trailing slash.
+    var path = _resolveDots(req.uri?.path ?? req.path);
 
-    if (_prefix?.isNotEmpty == true) {
-      if (!_p.isWithin(_prefix!, path) && !_p.equals(_prefix!, path)) {
+    if (_prefix.isNotEmpty) {
+      if (path != _prefix && !path.startsWith('$_prefix/')) {
         return Future<bool>.value(true);
       }
-
-      path = _p.relative(path, from: _prefix);
+      path = path.substring(_prefix.length);
     }
 
     return servePath(path, req, res);
+  }
+
+  /// [path] without its leading slashes, and with its `.` and `..` resolved,
+  /// so that it cannot leave the path that it is added to.
+  static String _resolveDots(String path) => Uri(
+    scheme: 'http',
+    host: 'localhost',
+    path: '/${path.replaceFirst(_leadingSlashes, '')}',
+  ).path.replaceFirst(_leadingSlashes, '');
+
+  /// The path of [baseUrl], without a trailing slash.
+  String get _basePath => baseUrl.path.replaceFirst(_trailingSlashes, '');
+
+  /// The URL of [path] on the other server, with the [query] of the request.
+  Uri _targetOf(String path, String? query) {
+    // Joined as text: `path.join` drops the base for a path like `http://x`.
+    var relative = _resolveDots(path);
+    var targetPath = relative.isEmpty && !path.startsWith('/')
+        ? baseUrl.path
+        : '$_basePath/$relative';
+    var queries = [
+      baseUrl.query,
+      ?query,
+    ].where((query) => query.isNotEmpty).join('&');
+
+    return Uri(
+      scheme: baseUrl.scheme,
+      userInfo: baseUrl.userInfo,
+      host: baseUrl.host,
+      port: baseUrl.hasPort ? baseUrl.port : null,
+      path: targetPath.isEmpty ? '/' : targetPath,
+      query: queries.isEmpty ? null : queries,
+    );
+  }
+
+  /// The [location] of a redirect of the server at [target], as this proxy
+  /// serves it. It is not changed if it is not under [baseUrl].
+  String _publicLocationOf(String location, Uri target) {
+    var uri = Uri.tryParse(location);
+    if (uri == null || (!uri.hasAuthority && !location.startsWith('/'))) {
+      return location;
+    }
+
+    var absolute = target.resolveUri(uri);
+    if (absolute.scheme != baseUrl.scheme ||
+        absolute.host != baseUrl.host ||
+        absolute.port != baseUrl.port) {
+      return location;
+    }
+
+    bool isUnder(String path, String parent) =>
+        path == parent || path.startsWith('$parent/');
+
+    var path = absolute.path;
+    if (!isUnder(path, _basePath)) return location;
+    // A server that knows of the prefix has added it itself.
+    if (!uri.hasAuthority && _prefix.isNotEmpty && isUnder(path, '/$_prefix')) {
+      return location;
+    }
+
+    var publicPath = path.substring(_basePath.length);
+    if (_prefix.isNotEmpty) publicPath = '/$_prefix$publicPath';
+    if (publicPath.isEmpty) publicPath = '/';
+    // It would name another host.
+    if (publicPath.startsWith('//')) return location;
+
+    return Uri(
+      path: publicPath,
+      query: absolute.hasQuery ? absolute.query : null,
+      fragment: absolute.hasFragment ? absolute.fragment : null,
+    ).toString();
+  }
+
+  /// Proxies a request to the given path on the remote server, with the query
+  /// of the request.
+  Future<bool> servePath(
+    String path,
+    RequestContext req,
+    ResponseContext res,
+  ) async {
+    // Of a request without a prefix, `/` is the root of the server.
+    if (_prefix.isEmpty && path == '/') path = '';
+    var uri = _targetOf(path, req.uri?.query);
+
+    if (req is HttpRequestContext &&
+        WebSocketTransformer.isUpgradeRequest(req.rawRequest!)) {
+      return _serveWebSocket(uri, req, res);
+    }
+    return _serveHttp(uri, req, res);
+  }
+
+  /// [uri] for an error message, which the client may see: without a password
+  /// of [baseUrl], or the query.
+  static String _describe(Uri uri) => Uri(
+    scheme: uri.scheme,
+    host: uri.host,
+    port: uri.hasPort ? uri.port : null,
+    path: uri.path,
+  ).toString();
+
+  AngelHttpException _timedOut(Uri uri, StackTrace st) => AngelHttpException(
+    stackTrace: st,
+    statusCode: 504,
+    message:
+        'Connection to remote host "${_describe(uri)}" timed out'
+        '${timeout == null ? '' : ' after ${timeout!.inMilliseconds}ms'}.',
+  );
+
+  Future<bool> _serveHttp(
+    Uri uri,
+    RequestContext req,
+    ResponseContext res,
+  ) async {
+    var body = RequestBody(req, keep: recoverFromDead || recoverFrom404);
+    var headers = forwardedHeaders(req, trustForwarded: trustForwardedHeaders);
+    if (body.contentType case var type?) headers['content-type'] = type;
+
+    /// Runs the next handlers, or fails with [failure] if they cannot.
+    Future<bool> recover(AngelHttpException failure) async {
+      body.abandon();
+      if (!recoverFromDead || !body.canRestore) throw failure;
+      await body.restore();
+      return true;
+    }
+
+    var abort = Completer<void>();
+    Future<http.StreamedResponse> send() async {
+      await body.prepare();
+      return await httpClient.send(
+        ForwardedRequest(
+          req.method,
+          uri,
+          body: body,
+          abortTrigger: abort.future,
+        )..headers.addAll(headers),
+      );
+    }
+
+    http.StreamedResponse rs;
+    var sending = send();
+    try {
+      rs = await (timeout == null ? sending : sending.timeout(timeout!));
+    } on TimeoutException catch (_, st) {
+      abort.complete();
+      // A client that cannot abort may still answer.
+      unawaited(sending.then((rs) => _discard(rs.stream), onError: (_) {}));
+      return recover(_timedOut(uri, st));
+    } catch (e, st) {
+      // Of the client, not of the server, which may well be alive.
+      body.throwIfFailed();
+      if (e is AngelHttpException) rethrow;
+      return recover(
+        AngelHttpException(
+          error: e,
+          stackTrace: st,
+          statusCode: 502,
+          message: 'Could not connect to remote host "${_describe(uri)}"',
+        ),
+      );
+    }
+
+    if (rs.statusCode == 404 && recoverFrom404 && body.canRestore) {
+      _discard(rs.stream);
+      await body.restore();
+      return true;
+    }
+
+    var rsHeaders = {
+      for (var MapEntry(:key, :value) in rs.headers.entries)
+        key.toLowerCase(): value,
+    };
+
+    var mediaType = _fallbackMediaType;
+    if (rsHeaders[HttpHeaders.contentTypeHeader] case var value?) {
+      try {
+        mediaType = MediaType.parse(value);
+      } on FormatException catch (_, st) {
+        _discard(rs.stream);
+        return recover(
+          AngelHttpException(
+            stackTrace: st,
+            statusCode: 504,
+            message:
+                'Host "${_describe(uri)}" returned a malformed content-type',
+          ),
+        );
+      }
+    }
+
+    removeHopByHopHeaders(rsHeaders);
+
+    // dart:io decodes gzip only, and does not give a length if it does. Any
+    // other encoding is still that of the body.
+    if (rs.contentLength == null &&
+        rsHeaders[HttpHeaders.contentEncodingHeader]?.trim().toLowerCase() ==
+            'gzip') {
+      rsHeaders.remove(HttpHeaders.contentEncodingHeader);
+    }
+
+    // The length is left out if it is not known ('-1' is not a valid value;
+    // dart:io throws on it), or if there is no body.
+    rsHeaders.remove(HttpHeaders.contentLengthHeader);
+    if (rs.contentLength != null &&
+        rs.statusCode != HttpStatus.noContent &&
+        rs.statusCode != HttpStatus.notModified) {
+      rsHeaders[HttpHeaders.contentLengthHeader] = '${rs.contentLength}';
+    }
+
+    if (rsHeaders[HttpHeaders.locationHeader] case var location?) {
+      rsHeaders[HttpHeaders.locationHeader] = _publicLocationOf(location, uri);
+    }
+
+    if (rsHeaders.remove(HttpHeaders.setCookieHeader) case var cookies?) {
+      _addCookies(cookies, req, res);
+    }
+
+    res
+      ..contentType = mediaType
+      ..statusCode = rs.statusCode
+      ..headers.addAll(rsHeaders);
+
+    // Events are sent as they come, which compression would hold back.
+    if (mediaType.mimeType == 'text/event-stream') res.encoders.clear();
+    if (rs.contentLength == null &&
+        res is HttpResponseContext &&
+        !res.isBuffered) {
+      res.rawResponse.bufferOutput = false;
+    }
+
+    await rs.stream.pipe(res);
+
+    return false;
+  }
+
+  /// Adds the cookies of [setCookie], the `Set-Cookie` headers of a response
+  /// that its client joined, to [res].
+  static void _addCookies(
+    String setCookie,
+    RequestContext req,
+    ResponseContext res,
+  ) {
+    var values = http.Response(
+      '',
+      200,
+      headers: {HttpHeaders.setCookieHeader: setCookie},
+    ).headersSplitValues[HttpHeaders.setCookieHeader]!;
+
+    for (var value in values) {
+      if (res is HttpResponseContext) {
+        // As it is: a `Cookie` rejects some values that browsers accept.
+        res.rawResponse.headers.add(HttpHeaders.setCookieHeader, value);
+      } else {
+        try {
+          res.cookies.add(Cookie.fromSetCookieValue(value));
+        } catch (e, st) {
+          req.app?.logger.warning('Left out an invalid proxied cookie', e, st);
+        }
+      }
+    }
+  }
+
+  /// Frees the connection of a response that is not used: reads a short
+  /// [body], so that the connection can be used again, or else cancels it.
+  static void _discard(Stream<List<int>> body) {
+    var length = 0;
+    late StreamSubscription<List<int>> sub;
+    var timer = Timer(const Duration(seconds: 5), () => sub.cancel().ignore());
+    sub = body.listen(
+      (chunk) {
+        length += chunk.length;
+        if (length > 65536) {
+          timer.cancel();
+          sub.cancel().ignore();
+        }
+      },
+      onDone: timer.cancel,
+      onError: (_) => timer.cancel(),
+      cancelOnError: true,
+    );
+  }
+
+  Future<bool> _serveWebSocket(
+    Uri uri,
+    HttpRequestContext req,
+    ResponseContext res,
+  ) async {
+    var rawRequest = req.rawRequest!;
+    var headers = forwardedHeaders(req, trustForwarded: trustForwardedHeaders)
+      // Of this connection, not of the client's messages.
+      ..removeWhere((name, _) => name.startsWith('sec-websocket-'))
+      // dart:io adds its own.
+      ..remove(HttpHeaders.acceptEncodingHeader)
+      ..remove(HttpHeaders.cacheControlHeader);
+    var protocols = <String>[
+      for (var value
+          in rawRequest.headers['sec-websocket-protocol'] ?? <String>[])
+        for (var protocol in value.split(','))
+          if (protocol.trim().isNotEmpty) protocol.trim(),
+    ];
+
+    uri = uri.replace(
+      scheme: uri.scheme == 'https' ? 'wss' : 'ws',
+      // Else there would be two values, as dart:io adds that of the URL.
+      userInfo: headers.containsKey(HttpHeaders.authorizationHeader)
+          ? ''
+          : null,
+    );
+
+    // The remote socket is connected before the response is detached, so
+    // that a failure is answered as any other of the proxy is.
+    var connecting = WebSocket.connect(
+      uri.toString(),
+      protocols: protocols.isEmpty ? null : protocols,
+      headers: headers,
+      customClient: _webSocketClient ??= HttpClient()..userAgent = null,
+    );
+    WebSocket remote;
+    try {
+      remote = await (timeout == null
+          ? connecting
+          : connecting.timeout(timeout!));
+    } on TimeoutException catch (_, st) {
+      // It may still connect.
+      unawaited(
+        connecting
+            .then<void>((late) async {
+              late.listen(null, onError: (_) {});
+              await late.close(WebSocketStatus.goingAway);
+            })
+            .catchError((_) {}),
+      );
+      if (recoverFromDead) return true;
+      throw _timedOut(uri, st);
+    } catch (e, st) {
+      if (recoverFromDead) return true;
+      throw AngelHttpException(
+        error: e,
+        stackTrace: st,
+        statusCode: 502,
+        message: 'Could not connect WebSocket',
+      );
+    }
+
+    await res.detach();
+    await _pipeWebSockets(rawRequest, remote, req);
+    return false;
   }
 
   /// Upgrades [rawRequest] to a WebSocket, and pipes it and [remote] into
@@ -119,7 +482,13 @@ class Proxy {
   ) async {
     WebSocket local;
     try {
-      local = await WebSocketTransformer.upgrade(rawRequest);
+      var protocol = remote.protocol;
+      local = await WebSocketTransformer.upgrade(
+        rawRequest,
+        protocolSelector: protocol == null || protocol.isEmpty
+            ? null
+            : (_) => protocol,
+      );
     } catch (e, st) {
       req.app?.logger.warning('Could not upgrade a proxied WebSocket', e, st);
       await remote.close(WebSocketStatus.goingAway);
@@ -130,7 +499,10 @@ class Proxy {
     unawaited(
       // Eager, so that a socket that fails closes the other, whose pipe
       // would otherwise wait for it.
-      Future.wait([local.pipe(remote), remote.pipe(local)], eagerError: true)
+      Future.wait([
+            _pipeWebSocket(local, remote),
+            _pipeWebSocket(remote, local),
+          ], eagerError: true)
           .then<void>((_) {})
           .catchError((Object e, StackTrace st) {
             req.app?.logger.warning('A proxied WebSocket failed', e, st);
@@ -140,157 +512,24 @@ class Proxy {
     );
   }
 
-  /// Proxies a request to the given path on the remote server.
-  Future<bool> servePath(
-    String path,
-    RequestContext req,
-    ResponseContext res,
-  ) async {
-    http.StreamedResponse rs;
-
-    var uri = baseUrl.replace(path: _p.join(baseUrl.path, path));
-
-    try {
-      if (req is HttpRequestContext &&
-          WebSocketTransformer.isUpgradeRequest(req.rawRequest!)) {
-        var rawRequest = req.rawRequest!;
-        uri = uri.replace(scheme: uri.scheme == 'https' ? 'wss' : 'ws');
-
-        // The remote socket is connected before the response is detached, so
-        // that a failure is answered as any other of the proxy is.
-        WebSocket remote;
-        try {
-          var connecting = WebSocket.connect(uri.toString());
-          if (timeout != null) connecting = connecting.timeout(timeout!);
-          remote = await connecting;
-        } on TimeoutException catch (e, st) {
-          if (recoverFromDead) return true;
-          throw AngelHttpException(
-            stackTrace: st,
-            statusCode: 504,
-            message:
-                'Connection to remote host "$uri" timed out after ${timeout!.inMilliseconds}ms.',
-          );
-        } catch (e, st) {
-          if (recoverFromDead) return true;
-          throw AngelHttpException(
-            error: e,
-            stackTrace: st,
-            statusCode: 502,
-            message: 'Could not connect WebSocket',
-          );
-        }
-
-        await res.detach();
-        await _pipeWebSockets(rawRequest, remote, req);
-        return false;
-      }
-
-      Future<http.StreamedResponse> accessRemote() async {
-        var headers = <String, String>{
-          'host': uri.authority,
-          'x-forwarded-for': req.remoteAddress.address,
-          'x-forwarded-port': req.uri?.port.toString() ?? '',
-          'x-forwarded-host':
-              req.headers?.host ?? req.headers?.value('host') ?? 'none',
-          'x-forwarded-proto': uri.scheme,
-        };
-
-        req.headers?.forEach((name, values) {
-          headers[name] = values.join(',');
-        });
-
-        headers[HttpHeaders.cookieHeader] = req.cookies
-            .map<String>((c) => '${c.name}=${c.value}')
-            .join('; ');
-
-        List<int>? body;
-
-        if (!req.hasParsedBody) {
-          body = await req.body
-              ?.fold<BytesBuilder>(BytesBuilder(), (bb, buf) => bb..add(buf))
-              .then((bb) => bb.takeBytes());
-        }
-
-        var rq = http.Request(req.method, uri);
-        rq.headers.addAll(headers);
-        rq.headers['host'] = rq.url.host;
-        rq.encoding = Utf8Codec(allowMalformed: true);
-
-        if (body != null) {
-          rq.bodyBytes = body;
-        }
-
-        return httpClient.send(rq);
-      }
-
-      var future = accessRemote();
-      if (timeout != null) {
-        future = future.timeout(timeout!);
-      }
-      rs = await future;
-    } on TimeoutException catch (e, st) {
-      if (recoverFromDead) return true;
-
-      throw AngelHttpException(
-        stackTrace: st,
-        statusCode: 504,
-        message:
-            'Connection to remote host "$uri" timed out after ${timeout!.inMilliseconds}ms.',
-      );
-    } catch (e) {
-      if (recoverFromDead && e is! AngelHttpException) return true;
-      rethrow;
-    }
-
-    if (rs.statusCode == 404 && recoverFrom404) return true;
-    if (rs.contentLength == 0 && recoverFromDead) return true;
-
-    MediaType mediaType;
-    if (rs.headers.containsKey(HttpHeaders.contentTypeHeader)) {
-      try {
-        mediaType = MediaType.parse(rs.headers[HttpHeaders.contentTypeHeader]!);
-      } on FormatException catch (e, st) {
-        if (recoverFromDead) return true;
-
-        throw AngelHttpException(
-          stackTrace: st,
-          statusCode: 504,
-          message: 'Host "$uri" returned a malformed content-type',
-        );
-      }
+  /// Sends the messages of [from] to [to], and closes that as [from] was.
+  static Future<void> _pipeWebSocket(WebSocket from, WebSocket to) async {
+    await to.addStream(from);
+    var code = from.closeCode;
+    if (code != null && _canSendCloseCode(code)) {
+      await to.close(code, from.closeReason);
     } else {
-      mediaType = _fallbackMediaType;
+      await to.close();
     }
-
-    /// if [http.Client] does not provide us with a content length
-    /// OR [http.Client] is about to decode the response (bytecount returned by [http.Response].stream != known length)
-    /// then we can not provide a value downstream => send no content-length
-    /// ('-1' is not a valid value; dart:io throws on it)
-    var isContentLengthUnknown =
-        rs.contentLength == null ||
-        rs.headers[HttpHeaders.contentEncodingHeader]?.isNotEmpty == true ||
-        rs.headers[HttpHeaders.transferEncodingHeader]?.isNotEmpty == true;
-
-    var proxiedHeaders = Map<String, String>.from(rs.headers)
-      ..remove(
-        HttpHeaders.contentEncodingHeader,
-      ) // drop, http.Client has decoded
-      ..remove(
-        HttpHeaders.transferEncodingHeader,
-      ) // drop, http.Client has decoded
-      ..remove(HttpHeaders.contentLengthHeader);
-    if (!isContentLengthUnknown) {
-      proxiedHeaders[HttpHeaders.contentLengthHeader] = '${rs.contentLength}';
-    }
-
-    res
-      ..contentType = mediaType
-      ..statusCode = rs.statusCode
-      ..headers.addAll(proxiedHeaders);
-
-    await rs.stream.pipe(res);
-
-    return false;
   }
+
+  /// Whether a close frame may have [code]. Others, such as 1006 for a lost
+  /// connection, only tell an application how the socket closed.
+  static bool _canSendCloseCode(int code) =>
+      (code >= WebSocketStatus.normalClosure &&
+          code <= WebSocketStatus.internalServerError &&
+          code != WebSocketStatus.reserved1004 &&
+          code != WebSocketStatus.noStatusReceived &&
+          code != WebSocketStatus.abnormalClosure) ||
+      (code >= 3000 && code <= 4999);
 }
