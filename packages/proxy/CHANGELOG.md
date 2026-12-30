@@ -22,7 +22,7 @@
 * **URLs:** A `publicPath` with a space or another character that must be encoded works
 * **URLs:** The user and password of `baseUrl` are decoded, so that a password may have a character such as `@`, written `%40`
 * **URLs:** The query and a trailing slash are kept, and the query also for WebSockets
-* **URLs:** A path such as `/http://example.com/x` or `/../x` stays under the path of `baseUrl`
+* **URLs:** A path such as `/http://example.com/x` or `/../x` stays under the path of `baseUrl`. One that may leave it by an encoded slash, as `/..%2Fx`, is a `400`
 * **Request headers:** The proxy adds the client's address to `X-Forwarded-For`, and sends the port and scheme that the client used, not `0` and the scheme of `baseUrl`
 * **Request headers:** `Host` has the port of the other server, and `Cookie` is sent as it came: values with a space were cut off
 * **Headers:** Those of one connection, such as `Connection` and `Proxy-Authorization`, are not sent on, in either direction

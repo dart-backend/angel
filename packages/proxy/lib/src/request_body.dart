@@ -36,6 +36,10 @@ class RequestBody {
 
   final BytesBuilder _kept = BytesBuilder(copy: false);
   bool _isRead = false, _isDone = false, _isAbandoned = false;
+
+  /// Whether [prepare] is still reading, whether it left the first part of the
+  /// body in [_source], and whether the body was then sent.
+  bool _isPreparing = false, _hasFirst = false, _isSent = false;
   AngelHttpException? _failure;
 
   /// The body of [_req]. Throws a `413` if its `Content-Length` is too large.
@@ -100,7 +104,10 @@ class RequestBody {
             '${Uri.encodeQueryComponent(key)}=${Uri.encodeQueryComponent(item)}',
       ].join('&');
     } else if (_length == null &&
-        (_req.method == 'GET' || _req.method == 'HEAD')) {
+        (_req.method == 'GET' ||
+            _req.method == 'HEAD' ||
+            _req.headers?.value('content-type') == null)) {
+      // Taken to have none: one that has a body tells its length or type.
       return const [];
     } else {
       throw StateError(
@@ -116,15 +123,26 @@ class RequestBody {
     return utf8.encode(encoded);
   }
 
-  /// Reads the body of a `GET` or `HEAD` request of unknown length, which has
-  /// mostly none: an HTTP client cannot send one without its length.
+  /// Finds out whether a body of unknown length is empty, as that of most
+  /// HTTP/2 requests is: some servers refuse a chunked one, even if empty.
+  ///
+  /// Reads all of the body of a `GET` or `HEAD` request, which an HTTP client
+  /// cannot send without its length.
   Future<void> prepare() async {
-    if (length != null || (_req.method != 'GET' && _req.method != 'HEAD')) {
-      return;
-    }
+    if (length != null) return;
+
+    _isPreparing = true;
     var bytes = BytesBuilder(copy: false);
-    await open().forEach(bytes.add);
-    _bytes = bytes.takeBytes();
+    while (await _source.moveNext()) {
+      if (_source.current.isEmpty) continue;
+      if (_req.method != 'GET' && _req.method != 'HEAD') {
+        _hasFirst = true;
+        break;
+      }
+      bytes.add(_source.current);
+    }
+    if (!_hasFirst) _bytes = bytes.takeBytes();
+    _isPreparing = false;
   }
 
   /// The body, to send it.
@@ -135,6 +153,21 @@ class RequestBody {
     }
     if (_isAbandoned) throw StateError('The request is no longer forwarded.');
 
+    _isSent = true;
+    try {
+      if (_hasFirst) yield _source.current;
+      while (await _source.moveNext()) {
+        yield _source.current;
+      }
+    } finally {
+      if (!_isDone) unawaited(_source.cancel());
+    }
+  }
+
+  late final StreamIterator<List<int>> _source = StreamIterator(_read());
+
+  /// The body of the request, which is kept if [keep] is set.
+  Stream<List<int>> _read() async* {
     _isRead = true;
     var limit = _req.maxBodySize;
     var total = 0;
@@ -172,12 +205,22 @@ class RequestBody {
   void abandon() => _isAbandoned = true;
 
   /// Whether other handlers can have the whole body.
-  bool get canRestore => !_isRead || (_isDone && keep);
+  bool get canRestore =>
+      !_isRead || (keep && (_isDone || (!_isSent && !_isPreparing)));
 
   /// Gives the body to other handlers: parsed, if it was read, as it can only
   /// be read once.
   Future<void> restore() async {
     if (!_isRead) return;
+    if (!_isDone) {
+      // Only its first part was, to find out whether there is any.
+      try {
+        while (await _source.moveNext()) {}
+      } catch (_) {
+        throwIfFailed();
+        rethrow;
+      }
+    }
     var bytes = _kept.takeBytes();
     if (bytes.isEmpty) {
       _req.bodyAsObject = null;

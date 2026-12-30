@@ -37,6 +37,7 @@ void main() {
           ..add('set-cookie', 'a=1; Secure; SameSite=None; Partitioned');
         rq.response.write(
           '${rq.method} ${rq.uri} ${rq.headers['cookie']} '
+          '${rq.headers['transfer-encoding']} '
           '${rq.headers['x-forwarded-proto']} $body',
         );
       }
@@ -45,6 +46,10 @@ void main() {
 
     var app = Angel();
     var proxy = Proxy('http://127.0.0.1:${upstream.port}');
+    app.fallback((req, res) async {
+      if (req.path.startsWith('parsed')) await req.parseBody();
+      return true;
+    });
     app.fallback(proxy.handleRequest);
     // The certificate that the framework's own tests use.
     var context = SecurityContext()
@@ -116,8 +121,21 @@ void main() {
       body: 'hello',
     );
     expect(status, '200');
-    expect(body, 'POST /a/?q=1 [x=1; y=a b; z={"k":1,"l":2}] [https] hello');
+    expect(
+      body,
+      'POST /a/?q=1 [x=1; y=a b; z={"k":1,"l":2}] [chunked] [https] hello',
+    );
   });
+
+  for (var method in ['GET', 'DELETE', 'OPTIONS', 'POST']) {
+    test('forwards a $method without a body as such', () async {
+      for (var path in ['/plain', '/parsed']) {
+        var (status, _, body) = await send(method, path);
+        expect(status, '200', reason: path);
+        expect(body, '$method $path null null [https] ');
+      }
+    });
+  }
 
   test('sends the cookies of the upstream as they are', () async {
     var (_, cookies, _) = await send('GET', '/');

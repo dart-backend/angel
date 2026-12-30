@@ -16,6 +16,7 @@ import 'request_body.dart';
 final RegExp _leadingSlashes = RegExp('^/+');
 final RegExp _trailingSlashes = RegExp(r'/+$');
 final RegExp _straySlashes = RegExp(r'(^/+)|(/+$)');
+final RegExp _encodedSlash = RegExp('%2f|%5c', caseSensitive: false);
 final RegExp _notAscii = RegExp(r'[^\x00-\x7f]');
 
 /// A middleware class that forwards requests (reverse proxies) to an upstream server.
@@ -163,6 +164,11 @@ class Proxy {
   Uri _targetOf(String path, String? query) {
     // Joined as text: `path.join` drops the base for a path like `http://x`.
     var relative = _resolveDots(path);
+    // `Uri` does not take an encoded slash for one, but the server may.
+    if (_basePath.isNotEmpty &&
+        relative.replaceAll(_encodedSlash, '/').split('/').contains('..')) {
+      throw AngelHttpException.badRequest(message: 'Invalid path.');
+    }
     var targetPath = relative.isEmpty && !path.startsWith('/')
         ? baseUrl.path
         : '$_basePath/$relative';
@@ -234,10 +240,12 @@ class Proxy {
 
     var path = absolute.path;
     if (!isUnder(path, _basePath)) return location;
-    // A server that knows of the prefix has added it itself.
+    // A server that knows of the prefix has added it itself. That cannot be
+    // told if its own path has the prefix.
     if (!uri.hasAuthority &&
         location.startsWith('/') &&
         _prefix.isNotEmpty &&
+        !isUnder(_basePath, '/$_prefix') &&
         isUnder(path, '/$_prefix')) {
       return location;
     }

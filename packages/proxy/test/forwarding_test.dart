@@ -334,6 +334,29 @@ void main() {
       );
     });
 
+    test('is a 400 if it leaves that of baseUrl by encoded slashes', () async {
+      var uri = await serve(
+        Proxy(upstreamUri.replace(path: '/base/v1'), publicPath: '/app'),
+      );
+      for (var target in [
+        '/app/..%2f..%2Fsecret',
+        '/app/a%2F..%2f..%2fsecret',
+        '/app/..%5csecret',
+        '/app/%2e%2e%2fsecret',
+        '/app/a%2f..',
+      ]) {
+        expect(statusOf(await raw(uri, request(target))), 400, reason: target);
+      }
+      expect(received, 0);
+
+      for (var path in ['/a%2Fb', '/a..%2F..b']) {
+        expect(
+          echoOf(await raw(uri, request('/app$path')))['uri'],
+          '/base/v1$path',
+        );
+      }
+    });
+
     test('is not forwarded once it leaves publicPath', () async {
       var uri = await serve(Proxy(upstreamUri, publicPath: '/app'));
       for (var target in ['/app/../x', '/application']) {
@@ -712,6 +735,48 @@ void main() {
       });
     });
 
+    group('of an empty chunked request', () {
+      const empty =
+          'POST / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n'
+          'Transfer-Encoding: chunked\r\n\r\n0\r\n\r\n';
+
+      test('is forwarded with its length', () async {
+        var headers = headersOf(
+          await raw(await serve(Proxy(upstreamUri)), empty),
+        );
+        expect(headers, isNot(contains('transfer-encoding')));
+        expect(headers['content-length'], '0');
+      });
+
+      test('is forwarded if it was parsed', () async {
+        var uri = await serve(
+          Proxy(upstreamUri),
+          before: (app) => app.fallback((req, res) async {
+            await req.parseBody();
+            return true;
+          }),
+        );
+        expect(echoOf(await raw(uri, empty))['body'], '');
+      });
+    });
+
+    test('of unknown length is left whole of a dead upstream', () async {
+      var uri = await serve(Proxy(await deadUri()));
+      var socket = await Socket.connect('127.0.0.1', uri.port);
+      addTearDown(socket.destroy);
+      socket.write(
+        'POST / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n'
+        'Content-Type: application/x-www-form-urlencoded\r\n'
+        'Transfer-Encoding: chunked\r\n\r\n4\r\na=1&\r\n',
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      socket.write('3\r\nb=2\r\n0\r\n\r\n');
+      expect(
+        await latin1.decoder.bind(socket).join(),
+        contains('fallback {"a":"1","b":"2"}'),
+      );
+    });
+
     test('may take longer than the timeout to come', () async {
       var uri = await serve(
         Proxy(upstreamUri, timeout: const Duration(milliseconds: 500)),
@@ -783,6 +848,32 @@ void main() {
         contains('set-cookie: a=1; Expires=Sun, 06 Nov 2094 08:49:37 GMT\r\n'),
       );
       expect(response, contains('set-cookie: b=2; Path=/\r\n'));
+    });
+
+    test('has the Location for a baseUrl under publicPath', () async {
+      for (var (path, to, location) in [
+        ('/api/v1', '/api/v1/home', '/api/home'),
+        ('/api/v1', 'home', '/api/home'),
+        ('/api/v1', '/api/v2', '/api/v2'),
+        ('/api', '/api/home', '/api/home'),
+      ]) {
+        var server = await HttpServer.bind('127.0.0.1', 0);
+        addTearDown(() => server.close(force: true));
+        server.listen((rq) {
+          rq.response
+            ..statusCode = 302
+            ..headers.set('location', to)
+            ..close();
+        });
+        var uri = await serve(
+          Proxy('http://127.0.0.1:${server.port}$path', publicPath: '/api'),
+        );
+        expect(
+          await raw(uri, request('/api/login')),
+          contains('location: $location\r\n'),
+          reason: '$path $to',
+        );
+      }
     });
 
     test('has a relative Location of the upstream path', () async {

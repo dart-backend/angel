@@ -75,7 +75,8 @@ app.fallback(proxy.pushState('index.html', accepts: ['text/html']));
   ```
 
 * **Memory:** a body is kept in memory while it is sent, for the next handlers. Pass both `recoverFromDead: false` and `recoverFrom404: false` to only stream it.
-* **Parsed bodies:** run the proxy before any handler that parses the body. If one was parsed, JSON and URL-encoded forms are encoded again, and any other type, such as `multipart/form-data`, is an error.
+* **Paths:** if `baseUrl` has a path, a request that may leave it by an encoded slash, such as `/..%2Fsecret`, is a `400`.
+* **Parsed bodies:** run the proxy before any handler that parses the body. If one was parsed, JSON and URL-encoded forms are encoded again, and any other type, such as `multipart/form-data`, is an error. A parsed body that came without a length or a `Content-Type` is taken to be empty.
 * **Next handlers:** if they run after the body was sent, as for a `404`, it is already parsed: use `req.bodyAsMap`, `req.bodyAsObject` or `req.uploadedFiles`. The stream `req.body` cannot be read again, and `req.bodyFieldsAll` is empty. A body that cannot be parsed is a `400` then. Another proxy among them sends the body as it came, or with the changes that a handler made to parsed JSON or a URL-encoded form.
 
 ### Forwarded headers
