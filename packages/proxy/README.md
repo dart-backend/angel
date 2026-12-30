@@ -74,11 +74,11 @@ app.fallback(proxy.pushState('index.html', accepts: ['text/html']));
 
 * **Memory:** a body is kept in memory while it is sent, for the next handlers. Pass both `recoverFromDead: false` and `recoverFrom404: false` to only stream it.
 * **Parsed bodies:** run the proxy before any handler that parses the body. If one was parsed, JSON and URL-encoded forms are encoded again, and any other type, such as `multipart/form-data`, is an error.
-* **Next handlers:** if they run after the body was sent, as for a `404`, it is already parsed: use `req.bodyAsMap`, `req.bodyAsObject` or `req.uploadedFiles`. The stream `req.body` cannot be read again, and `req.bodyFieldsAll` is empty. A body that cannot be parsed is a `400` then.
+* **Next handlers:** if they run after the body was sent, as for a `404`, it is already parsed: use `req.bodyAsMap`, `req.bodyAsObject` or `req.uploadedFiles`. The stream `req.body` cannot be read again, and `req.bodyFieldsAll` is empty. A body that cannot be parsed is a `400` then. Another proxy among them sends the body as it came, or with the changes that a handler made to parsed JSON or a URL-encoded form.
 
 ### Forwarded headers
 
-The remote server gets the address of the client in `X-Forwarded-For`, after any that the client sent, and the host, port and scheme it used in `X-Forwarded-Host`, `X-Forwarded-Port` and `X-Forwarded-Proto`. A client's own values of those three are not sent on. If the client sends an `X-Forwarded-Proto`, the scheme is left out, as it cannot be told.
+The remote server gets the address of the client in `X-Forwarded-For`, after any that the client sent, and the host, port and scheme it used in `X-Forwarded-Host`, `X-Forwarded-Port` and `X-Forwarded-Proto`. A client's own values of those three are not sent on, nor are `Forwarded`, `X-Real-IP` and other `X-Forwarded-*` headers. If the client sends an `X-Forwarded-Proto`, the scheme is left out, as it cannot be told.
 
 If your app is only reached through another proxy that sets these headers, such as one that ends TLS, keep them:
 

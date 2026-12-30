@@ -13,6 +13,10 @@ import 'package:http_parser/http_parser.dart';
 /// It is read as it is sent, no further than [RequestContext.maxBodySize]
 /// allows.
 class RequestBody {
+  /// The bodies that were read and then given to other handlers, for another
+  /// proxy among those.
+  static final Expando<_RestoredBody> _restored = Expando('restored bodies');
+
   final RequestContext _req;
 
   /// Whether what is read is kept, for [restore].
@@ -41,7 +45,7 @@ class RequestBody {
     }
 
     if (_req.hasParsedBody) {
-      _bytes = _length == 0 ? const [] : _encodeParsed();
+      _bytes = _length == 0 ? const [] : _bytesOfParsed();
     } else if (_length == 0) {
       _bytes = const [];
     } else if (_req.maxBodySize case var limit? when (_length ?? 0) > limit) {
@@ -54,15 +58,36 @@ class RequestBody {
     message: 'Request body exceeds the limit of $limit bytes.',
   );
 
-  /// The bytes of a body that a handler has already parsed, which can no
-  /// longer be read.
-  List<int> _encodeParsed() {
+  /// The bytes of a body that is already parsed, and can no longer be read:
+  /// as they came if another proxy read them, and no handler has changed the
+  /// parsed body since.
+  List<int> _bytesOfParsed() {
+    var restored = _restored[_req];
+    if (restored != null && restored.parsed == _describeParsed(_req)) {
+      return restored.bytes;
+    }
+    return _encodeParsed(restored?.fieldsAll ?? _req.bodyFieldsAll);
+  }
+
+  /// The parsed body of [req] as text, to tell whether it was changed, or
+  /// `null` if it is of a type that cannot be encoded again.
+  static String? _describeParsed(RequestContext req) =>
+      switch (req.contentType.mimeType) {
+        'application/json' ||
+        'application/x-www-form-urlencoded' => json.encode([
+          req.bodyAsObject,
+          req.bodyAsMap,
+        ], toEncodable: (value) => '$value'),
+        _ => null,
+      };
+
+  /// Encodes the parsed body, of a form with every value of [all].
+  List<int> _encodeParsed(Map<String, List<String>> all) {
     var type = _req.contentType;
     String encoded;
     if (type.mimeType == 'application/json') {
       encoded = json.encode(_req.bodyAsObject);
     } else if (type.mimeType == 'application/x-www-form-urlencoded') {
-      var all = _req.bodyFieldsAll;
       encoded = [
         for (var MapEntry(:key, :value) in _req.bodyAsMap.entries)
           // Every value of a field, unless a handler has changed it.
@@ -150,6 +175,7 @@ class RequestBody {
     var bytes = _kept.takeBytes();
     if (bytes.isEmpty) {
       _req.bodyAsObject = null;
+      _restored[_req] = _RestoredBody(bytes, _describeParsed(_req), const {});
       return;
     }
 
@@ -158,7 +184,21 @@ class RequestBody {
     var fields = parser.bodyAsMap;
     _req.bodyAsObject = parser.bodyAsObject ?? (fields.isEmpty ? null : fields);
     _req.uploadedFiles?.addAll(parser.uploadedFiles ?? const []);
+    _restored[_req] = _RestoredBody(
+      bytes,
+      _describeParsed(_req),
+      parser.bodyFieldsAll,
+    );
   }
+}
+
+/// A body that a proxy read, and gave to other handlers as [parsed].
+class _RestoredBody {
+  final List<int> bytes;
+  final String? parsed;
+  final Map<String, List<String>> fieldsAll;
+
+  _RestoredBody(this.bytes, this.parsed, this.fieldsAll);
 }
 
 /// Parses bytes as the body of another request.

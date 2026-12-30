@@ -167,6 +167,31 @@ void main() {
     });
   });
 
+  for (var MapEntry(key: scheme, value: isSecure) in {
+    'ws': false,
+    'wss': true,
+    'https': true,
+  }.entries) {
+    test('uses ${isSecure ? '' : 'no '}TLS for a $scheme baseUrl', () async {
+      var firstByte = Completer<int>();
+      var server = await ServerSocket.bind('127.0.0.1', 0);
+      addTearDown(server.close);
+      server.listen((socket) {
+        socket.listen((bytes) {
+          if (!firstByte.isCompleted) firstByte.complete(bytes.first);
+          socket.destroy();
+        }, onError: (_) {});
+      });
+      await startProxy(Uri.parse('$scheme://127.0.0.1:${server.port}'));
+      await expectLater(
+        WebSocket.connect('${wsUri()}'),
+        throwsA(isA<WebSocketException>()),
+      );
+      // Of a TLS handshake, or of `GET`.
+      expect(await firstByte.future, isSecure ? 0x16 : 0x47);
+    });
+  }
+
   test('closes a remote that connects after the timeout', () async {
     var closedLate = Completer<void>();
     var server = await HttpServer.bind('127.0.0.1', 0);

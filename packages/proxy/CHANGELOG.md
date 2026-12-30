@@ -6,13 +6,13 @@
 
 * **Breaking:** A redirect of the other server is sent to the client, and no longer followed. Its `Location` is changed to the path that the proxy serves it at, if it is under `baseUrl`
 * **Breaking:** An empty response of the other server is sent to the client as it is, where the next handlers ran with `recoverFromDead`
-* **Breaking:** `X-Forwarded-Host`, `X-Forwarded-Port` and `X-Forwarded-Proto` of a client are replaced, as anyone can send them. Behind another proxy that sets them, as to end TLS, pass `trustForwardedHeaders: true`
+* **Breaking:** `X-Forwarded-Host`, `X-Forwarded-Port` and `X-Forwarded-Proto` of a client are replaced, and `Forwarded`, `X-Real-IP` and other `X-Forwarded-*` headers but `X-Forwarded-For` left out, as anyone can send them. Behind another proxy that sets them, as to end TLS, pass `trustForwardedHeaders: true`
 * **Breaking:** A request body over `maxBodySize`, 10 MB by default, is a `413`. Raise `req.maxBodySize` before the proxy runs to forward larger ones, such as uploads
 * **Breaking:** Requires `angel3_framework` 10.1.0 and `http` 1.5.0, or later
 
 ### New in 10.2.0
 
-* `Proxy.trustForwardedHeaders` sends the `X-Forwarded-*` headers of a request on. The default is `false`
+* `Proxy.trustForwardedHeaders` sends the `X-Forwarded-*`, `Forwarded` and `X-Real-IP` headers of a request on. The default is `false`
 * A request body is sent as it is read, not once it is complete. A body that a handler has already parsed is forwarded too, if it is JSON or a URL-encoded form
 
 ### Fixes in 10.2.0
@@ -22,14 +22,16 @@
 * **Request headers:** The proxy adds the client's address to `X-Forwarded-For`, and sends the port and scheme that the client used, not `0` and the scheme of `baseUrl`
 * **Request headers:** `Host` has the port of the other server, and `Cookie` is sent as it came: values with a space were cut off
 * **Headers:** Those of one connection, such as `Connection` and `Proxy-Authorization`, are not sent on, in either direction
-* **Request bodies:** The next handlers can parse the body if the other server cannot be reached or answers with a `404`. If only part of it was read, the client gets a `502` or `504`
+* **Request bodies:** The next handlers can parse the body if the other server cannot be reached or answers with a `404`, and another proxy among them sends it as it came. If only part of it was read, the client gets a `502` or `504`
 * **Responses:** Each cookie has a `Set-Cookie` header of its own, where several were joined in one
 * **Responses:** `Content-Encoding` is kept for any encoding but gzip, which is decoded. Brotli responses were unreadable
+* **Responses:** A `204` or `304` without a `Content-Length` is sent without a body. It had an empty chunk, which broke the next request on the connection
 * **Responses:** A response without a length, such as server-sent events, is sent as it comes, not once it is complete
 * **Responses:** One that is not used, such as an ignored `404`, no longer holds its connection. A request that times out is cancelled
 * **`recoverFromDead`:** With `false`, a server that cannot be reached is a `502`, not a `500`
 * **`pushState`:** Serves the right file if `publicPath` is set
 * **WebSockets:** The headers of the client, such as `Cookie`, `Authorization` and `Origin`, and its subprotocols are sent on, and the client gets the subprotocol that the other server chooses
+* **WebSockets:** A `wss` `baseUrl` connects with TLS, which it did not, and works for HTTP requests too, as does a `ws` one
 * **WebSockets:** Close codes and reasons are passed on, both ways
 * **WebSockets:** A connection to the other server that is made after `timeout` is closed
 

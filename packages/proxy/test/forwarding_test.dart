@@ -73,6 +73,23 @@ void main() {
               ..set('content-encoding', 'gzip')
               ..set('x-accepts', '${rq.headers['accept-encoding']}');
             rs.add(gzip.encode(utf8.encode('zipped')));
+          case '/gzip-length':
+            var bytes = gzip.encode(utf8.encode('zipped' * 100));
+            rs.headers
+              ..set('content-encoding', 'gzip')
+              ..contentLength = bytes.length;
+            rs.add(bytes);
+          case '/no-content':
+            rs.statusCode = 204;
+          case '/no-length':
+            // As some servers answer, with neither header for a length.
+            var socket = await rs.detachSocket(writeHeaders: false);
+            socket.write(
+              'HTTP/1.1 304 Not Modified\r\nConnection: close\r\n\r\n',
+            );
+            await socket.flush();
+            await socket.close();
+            return;
           case '/redirect':
             rs.statusCode = 302;
             rs.headers.set('location', rq.uri.queryParameters['to']!);
@@ -287,6 +304,30 @@ void main() {
       expect(headers, isNot(contains('x-forwarded-port')));
     });
 
+    test('leave out other ones that tell the client, unless trusted', () async {
+      var forged = request(
+        '/',
+        headers: [
+          'Forwarded: for=127.0.0.1;host=evil.example',
+          'X-Real-IP: 127.0.0.1',
+          'X-Forwarded-Prefix: /evil',
+        ],
+      );
+      var names = ['forwarded', 'x-real-ip', 'x-forwarded-prefix'];
+
+      var uri = await serve(Proxy(upstreamUri));
+      var headers = headersOf(await raw(uri, forged));
+      for (var name in names) {
+        expect(headers, isNot(contains(name)));
+      }
+
+      uri = await serve(Proxy(upstreamUri, trustForwardedHeaders: true));
+      headers = headersOf(await raw(uri, forged));
+      for (var name in names) {
+        expect(headers, contains(name));
+      }
+    });
+
     test('keep those of a trusted proxy', () async {
       var uri = await serve(Proxy(upstreamUri, trustForwardedHeaders: true));
       var headers = headersOf(
@@ -494,6 +535,67 @@ void main() {
       });
     });
 
+    group('is sent by a second proxy', () {
+      /// Sends [body] through a proxy whose upstream has no such path, then
+      /// [between], then another proxy.
+      Future<String> send(
+        String type,
+        String body, {
+        RequestHandler? between,
+      }) async {
+        var first = Proxy(upstreamUri.replace(path: '/missing'));
+        var second = Proxy(upstreamUri);
+        addTearDown(second.close);
+        var uri = await serve(
+          first,
+          before: (app) {
+            app.fallback(first.handleRequest);
+            if (between != null) app.fallback(between);
+          },
+          handler: second.handleRequest,
+        );
+        // The path of the first is `/missing` itself.
+        var response = await raw(
+          uri,
+          request(
+            '/',
+            method: 'POST',
+            headers: ['Content-Type: $type'],
+            body: body,
+          ),
+        );
+        expect(received, 2);
+        return echoOf(response)['body'] as String;
+      }
+
+      for (var MapEntry(key: type, value: body) in {
+        'application/x-www-form-urlencoded': 'a=1&a=2&b=%7e',
+        'application/json': '{ "a": 1 }',
+        'text/plain': 'hi',
+        'multipart/form-data; boundary=B':
+            '--B\r\nContent-Disposition: form-data; name="f"; '
+            'filename="f.txt"\r\n\r\nfile\r\n--B--\r\n',
+      }.entries) {
+        test('as it came, of $type', () async {
+          expect(await send(type, body), body);
+        });
+      }
+
+      test('with the changes of a handler', () async {
+        expect(
+          await send(
+            'application/x-www-form-urlencoded',
+            'a=1&a=2&secret=x',
+            between: (req, res) {
+              req.bodyAsMap.remove('secret');
+              return true;
+            },
+          ),
+          'a=1&a=2',
+        );
+      });
+    });
+
     test('is a 504 if it was only read in part', () async {
       var uri = await serve(
         Proxy(upstreamUri, timeout: const Duration(milliseconds: 200)),
@@ -590,6 +692,33 @@ void main() {
       expect(response, isNot(contains('content-encoding')));
       expect(response, contains('zipped'));
     });
+
+    test('is decoded if it is gzip with a length', () async {
+      var uri = await serve(Proxy(upstreamUri));
+      var response = await raw(uri, request('/gzip-length'));
+      expect(statusOf(response), 200);
+      expect(response, isNot(contains('content-encoding')));
+      expect(response, contains('zipped' * 100));
+
+      response = await raw(uri, request('/gzip-length', method: 'HEAD'));
+      expect(statusOf(response), 200);
+      expect(response, endsWith('\r\n\r\n'));
+    });
+
+    for (var path in ['/not-modified', '/no-content', '/no-length']) {
+      test('leaves the connection usable, of $path', () async {
+        var uri = await serve(Proxy(upstreamUri));
+        var response = await raw(
+          uri,
+          'GET $path HTTP/1.1\r\nHost: x\r\n\r\n${request('/next')}',
+        );
+        // The next response comes right after the headers.
+        var next = response.split('\r\n\r\n')[1];
+        expect(next, startsWith('HTTP/1.1 200'));
+        expect(response, isNot(contains('chunked\r\n\r\n0')));
+        expect(echoOf(response)['uri'], '/next');
+      });
+    }
 
     test('leaves out the headers of the connection', () async {
       var response = await raw(

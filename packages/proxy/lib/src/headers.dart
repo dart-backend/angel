@@ -60,6 +60,14 @@ Map<String, String> forwardedHeaders(
   if (trustForwarded) {
     host = headers['x-forwarded-host'] ?? host;
     proto = headers['x-forwarded-proto'] ?? proto;
+  } else {
+    // Any client can send these, which tell the same as those set below.
+    headers.removeWhere(
+      (name, _) =>
+          name == 'forwarded' ||
+          name == 'x-real-ip' ||
+          (name.startsWith('x-forwarded-') && name != 'x-forwarded-for'),
+    );
   }
   var port = trustForwarded ? headers['x-forwarded-port'] : null;
   port ??= _portOf(host, proto);

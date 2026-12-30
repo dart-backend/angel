@@ -1,0 +1,121 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:angel3_framework/angel3_framework.dart' hide Header;
+import 'package:angel3_framework/http2.dart';
+import 'package:angel3_proxy/angel3_proxy.dart';
+import 'package:http2/transport.dart';
+import 'package:test/test.dart';
+
+void main() {
+  late AngelHttp2 server;
+  late HttpServer upstream;
+
+  setUp(() async {
+    upstream = await HttpServer.bind('127.0.0.1', 0);
+    upstream.listen((rq) async {
+      var body = await utf8.decoder.bind(rq).join();
+      if (rq.uri.path == '/none') {
+        rq.response.statusCode = 204;
+      } else {
+        rq.response.headers
+          ..add('set-cookie', 'q="a b"; Path=/')
+          ..add('set-cookie', 'a=1; Secure; SameSite=None; Partitioned');
+        rq.response.write(
+          '${rq.method} ${rq.uri} ${rq.headers['cookie']} '
+          '${rq.headers['x-forwarded-proto']} $body',
+        );
+      }
+      await rq.response.close();
+    });
+
+    var app = Angel();
+    var proxy = Proxy('http://127.0.0.1:${upstream.port}');
+    app.fallback(proxy.handleRequest);
+    // The certificate that the framework's own tests use.
+    var context = SecurityContext()
+      ..useCertificateChain('../framework/dev.pem')
+      ..usePrivateKey('../framework/dev.key', password: 'dartdart')
+      ..setAlpnProtocols(['h2'], true);
+    server = AngelHttp2(app, context);
+    await server.startServer('127.0.0.1', 0);
+    addTearDown(() async {
+      proxy.close();
+      await server.close();
+      await upstream.close(force: true);
+    });
+  });
+
+  Future<(String status, List<String> cookies, String body)> send(
+    String method,
+    String path, {
+    Map<String, String> headers = const {},
+    String body = '',
+  }) async {
+    var socket = await SecureSocket.connect(
+      '127.0.0.1',
+      server.uri.port,
+      onBadCertificate: (_) => true,
+      supportedProtocols: ['h2'],
+    );
+    var connection = ClientTransportConnection.viaSocket(socket);
+    try {
+      var stream = connection.makeRequest([
+        Header.ascii(':method', method),
+        Header.ascii(':path', path),
+        Header.ascii(':scheme', 'https'),
+        Header.ascii(':authority', 'app.example'),
+        for (var MapEntry(:key, :value) in headers.entries)
+          Header.ascii(key, value),
+      ], endStream: body.isEmpty);
+      if (body.isNotEmpty) stream.sendData(utf8.encode(body), endStream: true);
+
+      var status = '';
+      var cookies = <String>[];
+      var bytes = <int>[];
+      await for (var message in stream.incomingMessages) {
+        if (message is DataStreamMessage) {
+          bytes.addAll(message.bytes);
+        } else if (message is HeadersStreamMessage) {
+          for (var header in message.headers) {
+            var value = ascii.decode(header.value);
+            switch (ascii.decode(header.name)) {
+              case ':status':
+                status = value;
+              case 'set-cookie':
+                cookies.add(value);
+            }
+          }
+        }
+      }
+      return (status, cookies, utf8.decode(bytes));
+    } finally {
+      await connection.terminate();
+    }
+  }
+
+  test('forwards a request with its cookies and body', () async {
+    var (status, _, body) = await send(
+      'POST',
+      '/a/?q=1',
+      headers: {'cookie': 'x=1; y=2'},
+      body: 'hello',
+    );
+    expect(status, '200');
+    expect(body, 'POST /a/?q=1 [x=1; y=2] [https] hello');
+  });
+
+  test('sends the cookies of the upstream as they are', () async {
+    var (_, cookies, _) = await send('GET', '/');
+    expect(cookies, [
+      'q="a b"; Path=/',
+      'a=1; Secure; SameSite=None; Partitioned',
+    ]);
+  });
+
+  test('sends a 204', () async {
+    var (status, _, body) = await send('GET', '/none');
+    expect(status, '204');
+    expect(body, isEmpty);
+  });
+}

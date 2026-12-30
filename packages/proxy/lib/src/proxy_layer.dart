@@ -8,6 +8,7 @@ import 'package:http_parser/http_parser.dart';
 
 import 'forwarded_request.dart';
 import 'headers.dart';
+import 'raw_cookie.dart';
 import 'request_body.dart';
 
 final RegExp _leadingSlashes = RegExp('^/+');
@@ -27,6 +28,8 @@ class Proxy {
   HttpClient? _webSocketClient;
 
   /// The underlying `Client` to use.
+  ///
+  /// It must decode gzip responses, as the default one does.
   final http.Client httpClient;
 
   /// Whether the handlers after the proxy run if the other server cannot be
@@ -43,13 +46,16 @@ class Proxy {
 
   /// Whether the `X-Forwarded-Host`, `X-Forwarded-Port` and
   /// `X-Forwarded-Proto` of a request are sent on as they are. The default is
-  /// `false`, which replaces them, as any client can send them.
+  /// `false`, which replaces them, as any client can send them, and leaves out
+  /// `Forwarded`, `X-Real-IP` and any other `X-Forwarded-*` header but
+  /// `X-Forwarded-For`.
   ///
   /// Only use `true` if every request comes through another proxy that sets
   /// them, such as one that ends TLS.
   final bool trustForwardedHeaders;
 
-  /// The URL of the server to forward requests to.
+  /// The URL of the server to forward requests to. A `ws` or `wss` one is the
+  /// same as the `http` or `https` one.
   final Uri baseUrl;
 
   /// The path of the app that is forwarded. It is removed from the path of a
@@ -149,7 +155,11 @@ class Proxy {
     ].where((query) => query.isNotEmpty).join('&');
 
     return Uri(
-      scheme: baseUrl.scheme,
+      scheme: switch (baseUrl.scheme) {
+        'ws' => 'http',
+        'wss' => 'https',
+        var scheme => scheme,
+      },
       userInfo: baseUrl.userInfo,
       host: baseUrl.host,
       port: baseUrl.hasPort ? baseUrl.port : null,
@@ -167,9 +177,9 @@ class Proxy {
     }
 
     var absolute = target.resolveUri(uri);
-    if (absolute.scheme != baseUrl.scheme ||
-        absolute.host != baseUrl.host ||
-        absolute.port != baseUrl.port) {
+    if (absolute.scheme != target.scheme ||
+        absolute.host != target.host ||
+        absolute.port != target.port) {
       return location;
     }
 
@@ -314,21 +324,22 @@ class Proxy {
 
     removeHopByHopHeaders(rsHeaders);
 
-    // dart:io decodes gzip only, and does not give a length if it does. Any
-    // other encoding is still that of the body.
-    if (rs.contentLength == null &&
-        rsHeaders[HttpHeaders.contentEncodingHeader]?.trim().toLowerCase() ==
-            'gzip') {
-      rsHeaders.remove(HttpHeaders.contentEncodingHeader);
-    }
+    // Neither status has a body, not even an empty one that is chunked.
+    var hasBody =
+        rs.statusCode != HttpStatus.noContent &&
+        rs.statusCode != HttpStatus.notModified;
+
+    // dart:io decodes gzip only, by this exact name. Any other encoding is
+    // still that of the body.
+    var isDecoded = rsHeaders[HttpHeaders.contentEncodingHeader] == 'gzip';
+    if (isDecoded) rsHeaders.remove(HttpHeaders.contentEncodingHeader);
 
     // The length is left out if it is not known ('-1' is not a valid value;
-    // dart:io throws on it), or if there is no body.
+    // dart:io throws on it), or is that of the body before it was decoded.
+    var length = isDecoded || !hasBody ? null : rs.contentLength;
     rsHeaders.remove(HttpHeaders.contentLengthHeader);
-    if (rs.contentLength != null &&
-        rs.statusCode != HttpStatus.noContent &&
-        rs.statusCode != HttpStatus.notModified) {
-      rsHeaders[HttpHeaders.contentLengthHeader] = '${rs.contentLength}';
+    if (length != null) {
+      rsHeaders[HttpHeaders.contentLengthHeader] = '$length';
     }
 
     if (rsHeaders[HttpHeaders.locationHeader] case var location?) {
@@ -346,13 +357,19 @@ class Proxy {
 
     // Events are sent as they come, which compression would hold back.
     if (mediaType.mimeType == 'text/event-stream') res.encoders.clear();
-    if (rs.contentLength == null &&
+    if (length == null &&
+        hasBody &&
         res is HttpResponseContext &&
         !res.isBuffered) {
       res.rawResponse.bufferOutput = false;
     }
 
-    await rs.stream.pipe(res);
+    if (hasBody) {
+      await rs.stream.pipe(res);
+    } else {
+      _discard(rs.stream);
+      await res.close();
+    }
 
     return false;
   }
@@ -371,15 +388,15 @@ class Proxy {
     ).headersSplitValues[HttpHeaders.setCookieHeader]!;
 
     for (var value in values) {
+      // As it is: a parsed `Cookie` rejects some values that browsers accept,
+      // and loses the attributes that dart:io does not know.
       if (res is HttpResponseContext) {
-        // As it is: a `Cookie` rejects some values that browsers accept.
         res.rawResponse.headers.add(HttpHeaders.setCookieHeader, value);
+      } else if (value.codeUnits.every((unit) => unit >= 32 && unit < 127)) {
+        res.cookies.add(RawCookie(value));
       } else {
-        try {
-          res.cookies.add(Cookie.fromSetCookieValue(value));
-        } catch (e, st) {
-          req.app?.logger.warning('Left out an invalid proxied cookie', e, st);
-        }
+        // The whole response would fail.
+        req.app?.logger.warning('Left out a proxied cookie that is not ASCII');
       }
     }
   }
