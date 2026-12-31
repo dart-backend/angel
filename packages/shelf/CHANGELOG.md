@@ -12,6 +12,7 @@
 * **Streams:** `await res.addStream(...)` and `res.streamFile` work with `AngelShelf`. The status, headers and cookies cannot change after that. If the handler or stream fails, the connection fails
 * **Live streams:** `embedShelf` follows `shelf.io.buffer_output`, for server-sent events. With `AngelShelf`, set it in `res.properties['shelf_context']`
 * **Response finalizers:** `AngelShelf` runs the app's `responseFinalizers`. They do not see the body: `res.buffer` is `null`
+* **App settings:** `AngelShelf` uses the `serializer` and `encoders` of the app. They were ignored
 * **Compression:** Responses that `res.encoders` compress can be read by clients of an `AngelShelf`
 * **`embedShelf`:** Requests with a query string, over HTTP/2 or for an absolute URL work, as do `Stream<Uint8List>` and chunked responses. A malformed query is a `400`
 * **URLs:** `handlerPath` works, and `requestedUri` has the right scheme (it follows `X-Forwarded-Proto` over HTTP/1) and the path that an `AngelShelf` is mounted under

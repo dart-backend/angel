@@ -131,6 +131,8 @@ class VirtualDirectory {
       if (path == vPath) return Future<bool>.value(true);
 
       if (accepts?.isNotEmpty == true) {
+        // Also of what a later handler answers other clients with.
+        _varyByAccept(res);
         if (!accepts!.any((x) => req.accepts(x, strict: true))) {
           return Future<bool>.value(true);
         }
@@ -185,13 +187,18 @@ class VirtualDirectory {
       return true;
     }
 
-    // Update to the correct file separator based on file system
-    if (absolute.contains('\\') && fileSystem.path.separator == '/') {
+    // Update to the correct file separator based on file system. Elsewhere than
+    // on Windows, a backslash is not one, but a character of a name, which the
+    // client may have sent as `%5C`: it is not to become one after the check.
+    if (p.separator == '\\' &&
+        absolute.contains('\\') &&
+        fileSystem.path.separator == '/') {
       absolute = absolute.replaceAll('\\', '/');
       _log.warning(
         'Incompatible file system type is used. Changed file separator from "\\" to "/".',
       );
     } else if (absolute.contains('/') && fileSystem.path.separator == '\\') {
+      if (absolute.contains('\\')) return true;
       absolute = absolute.replaceAll('/', '\\');
       _log.warning(
         'Incompatible file system type. Changed file separator from "/" to "\\".',

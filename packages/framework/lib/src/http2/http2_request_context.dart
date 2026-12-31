@@ -141,6 +141,7 @@ class Http2RequestContext extends RequestContext<ServerTransportStream?> {
       if (inUri.hasPort) uri = uri.replace(port: inUri.port);
     }
 
+    var hasAuthority = false;
     void handleHeader(Header header) {
       // Header bytes come straight from the client: decode them without
       // throwing (Latin-1 accepts every byte, matching dart:io), and do not
@@ -169,8 +170,10 @@ class Http2RequestContext extends RequestContext<ServerTransportStream?> {
           break;
         case ':authority':
           // HTTP/2 clients send :authority instead of Host.
+          if (value.isEmpty) break;
+          hasAuthority = true;
           parseHost(value);
-          if (headers.value('host') == null) headers.set('host', value);
+          headers.set('host', value);
           break;
         case 'cookie':
           // One value, as HTTP/1 has: a client may split it into several
@@ -188,6 +191,9 @@ class Http2RequestContext extends RequestContext<ServerTransportStream?> {
           }
           break;
         case 'host':
+          // Not the target of the request then (RFC 9113, section 8.3.1), which
+          // a proxy in front of the app may have checked.
+          if (hasAuthority) break;
           parseHost(value);
           headers.set('host', value);
           break;

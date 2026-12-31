@@ -149,11 +149,13 @@ class AngelHttp2
   }) {
     return AngelHttp2._(
       app,
-      (address, port) {
+      (address, port) async {
         var addr = address is InternetAddress
             ? address
-            : InternetAddress(address.toString());
-        return Future.sync(() => serverGenerator(addr, port, ctx));
+            : InternetAddress.tryParse('$address') ??
+                  // As `HttpServer.bind` does with a name, such as `localhost`.
+                  (await InternetAddress.lookup('$address')).first;
+        return serverGenerator(addr, port, ctx);
       },
       useZone,
       allowHttp1,

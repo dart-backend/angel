@@ -50,11 +50,15 @@ class AngelHttp
 
   final bool _secure;
 
+  /// The default headers that [AngelHttp.custom] was given.
+  final Map<String, String> _headers;
+
   AngelHttp._(
     super.app,
     super.serverGenerator,
     bool useZone, [
     this._secure = false,
+    this._headers = const {},
   ]) : super(useZone: useZone);
 
   /// Serves [app] over HTTP/1.1.
@@ -63,13 +67,27 @@ class AngelHttp
   }
 
   /// An instance mounted on a server started by the [serverGenerator].
+  ///
+  /// The [headers] are default headers of the server's responses, in place of
+  /// those of the same names. A header that a handler sets replaces one of the
+  /// same name. One that cannot be sent throws an [ArgumentError].
   factory AngelHttp.custom(
     Angel app,
     ServerGeneratorType serverGenerator, {
     bool useZone = true,
     Map<String, String> headers = const {},
   }) {
-    return AngelHttp._(app, serverGenerator, useZone);
+    checkHeaders(headers);
+    return AngelHttp._(app, serverGenerator, useZone, false, {...headers});
+  }
+
+  @override
+  Future<HttpServer> generateServer(Object? address, int port) async {
+    var server = await super.generateServer(address, port);
+    if (_headers.isNotEmpty) {
+      _headers.forEach(server.defaultResponseHeaders.set);
+    }
+    return server;
   }
 
   /// An HTTPS server of [context].

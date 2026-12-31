@@ -157,6 +157,13 @@ class Angel extends Routable {
 
   final Map<dynamic, InjectionRequest> _preContained = {};
 
+  /// The functions whose entry in [_preContained] is of [runReflected], the
+  /// oldest first. There are at most [_maxReflected]: a function that a handler
+  /// makes is another one for each request.
+  final Set<Function> _reflected = {};
+
+  static const int _maxReflected = 1024;
+
   /// A [MimeTypeResolver] that can be used to specify the MIME types of files not known by `package:mime`.
   final MimeTypeResolver mimeTypeResolver = MimeTypeResolver();
 
@@ -166,6 +173,7 @@ class Angel extends Routable {
   /// A [Map] of dependency data obtained via reflection.
   ///
   /// You may modify this [Map] yourself if you intend to avoid reflection entirely.
+  /// What the app adds to it itself is kept of its last 1024 functions.
   Map<dynamic, InjectionRequest> get preContained => _preContained;
 
   /// Returns the [flatten]ed version of this router in production.
@@ -682,6 +690,11 @@ class Angel extends Routable {
   /// Called by [ResponseContext]@`render`.
   ViewGenerator? viewGenerator = _noViewEngineConfigured;
 
+  /// Whether a [viewGenerator] is set.
+  @internal
+  bool get hasViewGenerator =>
+      viewGenerator != null && viewGenerator != _noViewEngineConfigured;
+
   /// The handler currently configured to run on [AngelHttpException]s.
   AngelErrorHandler errorHandler = _defaultErrorHandler;
 
@@ -993,6 +1006,7 @@ class Angel extends Routable {
     super.close();
     viewGenerator = _noViewEngineConfigured;
     _preContained.clear();
+    _reflected.clear();
     handlerCache.clear();
     encoders.clear();
     //_parent = null;
@@ -1171,11 +1185,15 @@ class Angel extends Routable {
     if (container.reflector is EmptyReflector) {
       throw ArgumentError("No `reflector` passed");
     }
-    var h = handleContained(
-      handler,
-      _preContained[handler] = preInject(handler, container.reflector),
-      container,
-    );
+    var injection = preInject(handler, container.reflector);
+    if (!_preContained.containsKey(handler)) _reflected.add(handler);
+    _preContained[handler] = injection;
+    if (_reflected.length > _maxReflected) {
+      var oldest = _reflected.first;
+      _reflected.remove(oldest);
+      _preContained.remove(oldest);
+    }
+    var h = handleContained(handler, injection, container);
     return Future.sync(() => h(req, res));
     // return   closureMirror.apply(args).reflectee;
   }

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:angel3_container/angel3_container.dart';
 import 'package:angel3_http_exception/angel3_http_exception.dart';
@@ -213,7 +214,50 @@ class HostnameRouter {
     (await starting).value;
   }
 
+  /// Has [res] use the views, routes, serializer and encoders of [app], and
+  /// where it has none, those that it used. The function returned ends that,
+  /// but for the encoders if the request is answered, as a buffered response is
+  /// only encoded later.
+  static void Function({required bool isAnswered}) _enter(
+    Angel app,
+    ResponseContext res,
+  ) {
+    var hostedApps = res.hostedApps;
+    res.hostedApps = [app, ...hostedApps];
+
+    var previous = res.serializer;
+    var serializer = app.serializer;
+    // An app that is given none has this one.
+    if (serializer == json.encode) serializer = null;
+    if (serializer != null) res.serializer = serializer;
+
+    var encoders = {...app.encoders};
+    var replaced = {for (var name in encoders.keys) name: res.encoders[name]};
+    res.encoders.addAll(encoders);
+
+    return ({required isAnswered}) {
+      res.hostedApps = hostedApps;
+      // Unless a handler has set another since.
+      if (serializer != null && res.serializer == serializer) {
+        res.serializer = previous;
+      }
+      if (isAnswered) return;
+      for (var MapEntry(key: name, value: encoder) in encoders.entries) {
+        if (!identical(res.encoders[name], encoder)) continue;
+        if (replaced[name] case var other?) {
+          res.encoders[name] = other;
+        } else {
+          res.encoders.remove(name);
+        }
+      }
+    };
+  }
+
   /// Attempts to handle a request, according to its hostname.
+  ///
+  /// The handlers of its app use the views, named routes, controllers,
+  /// serializer and encoders of that app, or, where it has none, those of the app
+  /// that uses this router.
   ///
   /// If none is matched, then `true` is returned.
   /// Also returns `true` if all of the sub-app's handlers returned
@@ -246,17 +290,24 @@ class HostnameRouter {
         // the request stays the one that serves this router, whose reflectors
         // may not describe them.
         hostFor(req, reflectors);
-        for (var handler in handlers) {
-          // print(handler);
-          // Avoid stack overflow.
-          if (handler == handleRequest) {
-            continue;
-          } else if (!await app.executeHandler(handler, req, res)) {
-            // print('$handler TERMINATED');
-            return false;
-          } else {
-            // print('$handler CONTINUED');
+        var leave = _enter(app, res);
+        var isAnswered = false;
+        try {
+          for (var handler in handlers) {
+            // print(handler);
+            // Avoid stack overflow.
+            if (handler == handleRequest) {
+              continue;
+            } else if (!await app.executeHandler(handler, req, res)) {
+              // print('$handler TERMINATED');
+              isAnswered = true;
+              return false;
+            } else {
+              // print('$handler CONTINUED');
+            }
           }
+        } finally {
+          leave(isAnswered: isAnswered);
         }
       }
     }

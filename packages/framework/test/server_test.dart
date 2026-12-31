@@ -122,6 +122,32 @@ void main() {
     expect(http.serverGenerator, HttpServer.bind);
   });
 
+  test('custom server generator with headers', () async {
+    var app = Angel()
+      ..get('/', (req, res) => 'hi')
+      ..get('/own', (req, res) => res.headers['x-custom'] = 'own');
+    var http = AngelHttp.custom(
+      app,
+      HttpServer.bind,
+      headers: {'x-custom': '1', 'X-Frame-Options': 'DENY'},
+    );
+    await http.startServer();
+    addTearDown(http.close);
+    var client = HttpClient();
+    addTearDown(() => client.close(force: true));
+    for (var (path, custom) in [('/', '1'), ('/own', 'own'), ('/no', '1')]) {
+      var rs = await (await client.getUrl(http.uri.resolve(path))).close();
+      await rs.drain<void>();
+      expect(rs.headers['x-custom'], [custom], reason: path);
+      // In place of the default of dart:io.
+      expect(rs.headers['x-frame-options'], ['DENY'], reason: path);
+    }
+    expect(
+      () => AngelHttp.custom(app, HttpServer.bind, headers: {'a': 'b\r\nc: d'}),
+      throwsArgumentError,
+    );
+  });
+
   test('default error handler', () async {
     var app = Angel();
     var http = AngelHttp(app);

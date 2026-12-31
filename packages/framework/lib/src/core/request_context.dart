@@ -614,10 +614,27 @@ abstract class RequestContext<RawRequest> {
       params.clear();
       // Most requests have no hooks, and need no Future.forEach.
       if (shutdownHooks.isNotEmpty) {
-        return Future.forEach(shutdownHooks, (dynamic hook) => hook());
+        return _runShutdownHooks();
       }
     }
     return completed();
+  }
+
+  /// Runs all [shutdownHooks], also those after one that fails, which may
+  /// release something else. Fails then with the first error.
+  Future<void> _runShutdownHooks() async {
+    (Object, StackTrace)? failure;
+    // One may add another.
+    for (var i = 0; i < shutdownHooks.length; i++) {
+      try {
+        await shutdownHooks[i]();
+      } catch (e, st) {
+        failure ??= (e, st);
+      }
+    }
+    if (failure case (var error, var stackTrace)) {
+      Error.throwWithStackTrace(error, stackTrace);
+    }
   }
 }
 

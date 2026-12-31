@@ -556,7 +556,7 @@ void main() {
       );
       expect(
         response.headers['set-cookie'],
-        'DARTSESSID=${response.headers['x-session']}; Secure; HttpOnly',
+        'DARTSESSID=${response.headers['x-session']}; Path=/; Secure; HttpOnly',
       );
     });
 
@@ -566,7 +566,7 @@ void main() {
       );
       expect(
         response.headers['set-cookie'],
-        'DARTSESSID=${response.body}; Secure; HttpOnly',
+        'DARTSESSID=${response.body}; Path=/; Secure; HttpOnly',
       );
     });
   });

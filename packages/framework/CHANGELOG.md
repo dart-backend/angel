@@ -22,6 +22,12 @@
 * **Security:** With `autoIdAndDateFields: false`, `MapService` ignores the `id` of the data in `modify` and `update`, and keeps the one of the URL. A client could give a record the id of another
 * **Security:** Over HTTP/2, `req.session.destroy()` ends the session. It did nothing, so a user who had logged out stayed logged in. `isNew` and `onTimeout` of a session work too
 * **Security:** Over HTTP/2, a stream sent as a response, such as a file, is read as fast as the client takes it, and cancelled if the client leaves. It was read into memory, so slow clients could use up the server's memory
+* **Security:** Over HTTP/2, `req.hostname` and `req.uri` are of the `:authority`, also if the request has another `Host`. With both, a client could reach another app of a `HostnameRouter` than the one a proxy had checked
+* **Security:** If a response finalizer fails after a handler with `useBuffer` returned a value, the client gets the error. It got the value, with a `200`
+* **Security:** All `shutdownHooks` of a request run, also if one fails. Those after it did not, so what they release, such as database connections, stayed in use
+* **Security:** `AngelHttp.custom` sends its `headers`, in place of the server's defaults of the same names. They were ignored
+* **Sessions:** Over HTTP/2, the session cookie is for all paths. One set at `/auth/login` was only sent to pages under `/auth`, so users looked logged out elsewhere
+* **Response finalizers:** They can rewrite `res.buffer` also after a handler returned a value or closed the response. That failed, and an empty body was sent
 * **Error pages:** If the handler of a buffered response fails, what it wrote is dropped. It was sent before the error page
 * **Redirects:** `redirectTo` and `redirectToAction` send a path that starts with `/`. Without it, they led to the wrong page from any path with more than one segment
 * **Redirects:** `redirectToAction` without `params` leads to the action, not to the root of its controller. Parameters in the controller's own path are filled in too. If one is missing, it throws an `ArgumentError`
@@ -36,6 +42,9 @@
 * **HTTP/2 requests:** `req.body` ends, after its error, if the client cancels an upload. Handlers that waited for the end hung
 * **HTTP/2 push:** A file pushed while answering a `HEAD` request is sent with its body
 * **HTTP/2 push:** `push` accepts a path with a query. The `?` was encoded as part of the path
+* **`HostnameRouter`:** The handlers of an app use its own views, serializer, encoders, controllers and named routes, or, where it has none, those of the main app. They always used the main app's
+* **HTTP/2:** `AngelHttp2` starts on a hostname, such as `localhost`. Only IP addresses worked
+* **Injection:** Handlers that return a new function with injected parameters for each request no longer use more and more memory
 * **`HostnameRouter`:** If creating an app fails, every request that waits for it is answered. Only the first was
 * **Security:** `req.ip` and `req.remoteAddress` keep the client's address once it has disconnected. Over HTTP/1, they became `127.0.0.1`, which passed checks for local clients; over HTTP/2, they threw. If the client had left before its request was handled, they are `0.0.0.0`
 * **Compression:** A request with several `Accept-Encoding` headers, which HTTP allows, is answered as one with all their values. It was a `500`

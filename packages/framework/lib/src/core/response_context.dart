@@ -145,10 +145,29 @@ abstract class ResponseContext<RawResponse>
       return;
     }
     _finalizersStarted = true;
-    for (var finalizer in List.of(finalizers)) {
-      await finalizer(req, this);
+    // Locked by a handler that closed this, as by returning a value.
+    var locked = switch (buffer) {
+      _LockableBytesBuilderImpl builder when builder._closed => builder,
+      _ => null,
+    };
+    locked?._closed = false;
+    try {
+      for (var finalizer in List.of(finalizers)) {
+        await finalizer(req, this);
+      }
+    } catch (_) {
+      // Nothing is sent yet, so the client gets the error instead.
+      if (isBuffered) reopenBuffer();
+      rethrow;
+    } finally {
+      locked?._closed = true;
     }
   }
+
+  /// Opens a buffered response again that is closed, but not sent, with an empty
+  /// buffer, so that an error can be answered. Does nothing to any other.
+  @internal
+  void reopenBuffer() {}
 
   ({String name, Converter<List<int>, List<int>> encoder})? _selectedEncoder;
   bool _encoderSelected = false;
@@ -230,6 +249,14 @@ abstract class ResponseContext<RawResponse>
   /// Whether this answers a `HEAD` request, so that it has the headers of the
   /// answer to a `GET` one, but no body.
   bool get isHead => correspondingRequest?.method == 'HEAD';
+
+  /// The apps whose handlers run for this response within those of [app], as of
+  /// a `HostnameRouter`, the innermost first. Their views, routes and
+  /// controllers come before those of [app].
+  @internal
+  List<Angel> hostedApps = const [];
+
+  List<Angel> get _apps => [...hostedApps, app!];
 
   /// The path that the whole app is served under, such as `/app`, if it is one
   /// of several on a server, or else empty. [redirectTo] and [redirectToAction]
@@ -548,11 +575,14 @@ abstract class ResponseContext<RawResponse>
     if (!isOpen) throw closed();
     contentType = MediaType('text', 'html', {'charset': 'utf-8'});
     return Future<String>.sync(
-      () => app!.viewGenerator!(
-        view,
-        Map<String, dynamic>.from(renderParams)
-          ..addAll(data ?? <String, dynamic>{}),
-      ),
+      () =>
+          _apps
+              .firstWhere((app) => app.hasViewGenerator, orElse: () => app!)
+              .viewGenerator!(
+            view,
+            Map<String, dynamic>.from(renderParams)
+              ..addAll(data ?? <String, dynamic>{}),
+          ),
     ).then((content) {
       write(content);
       return close();
@@ -570,7 +600,7 @@ abstract class ResponseContext<RawResponse>
     if (!isOpen) throw closed();
     var location = (url is String || url is Uri)
         ? url.toString()
-        : app!.navigate(url as Iterable, absolute: absolute);
+        : _navigate(url as Iterable, absolute);
     headers
       ..['content-type'] = 'text/html'
       ..['location'] = location;
@@ -599,6 +629,17 @@ abstract class ResponseContext<RawResponse>
     </html>
     ''');
     return close();
+  }
+
+  String _navigate(Iterable params, bool absolute) {
+    for (var hosted in hostedApps) {
+      try {
+        return hosted.navigate(params, absolute: absolute);
+      } on RoutingException {
+        // It may be a route of the next app.
+      }
+    }
+    return app!.navigate(params, absolute: absolute);
   }
 
   /// Returns `true` if [url] uses a scheme that executes script when navigated to.
@@ -631,7 +672,7 @@ abstract class ResponseContext<RawResponse>
       return null;
     }
 
-    var matched = findRoute(app!);
+    var matched = _apps.map(findRoute).nonNulls.firstOrNull;
 
     if (matched != null) {
       await redirect(
@@ -684,9 +725,13 @@ abstract class ResponseContext<RawResponse>
       );
     }
 
-    var controller = app!.controllers[split[0].replaceAll(_straySlashes, '')];
+    var name = split[0].replaceAll(_straySlashes, '');
+    var owner = _apps.firstWhereOrNull(
+      (app) => app.controllers.containsKey(name),
+    );
+    var controller = owner?.controllers[name];
 
-    if (controller == null) {
+    if (owner == null || controller == null) {
       throw Exception("Could not find a controller named '${split[0]}'");
     }
 
@@ -701,7 +746,7 @@ abstract class ResponseContext<RawResponse>
     final encoded = _encodedParams(params);
     // Which may have parameters too.
     final head = Route<Object>(
-      controller.findExpose(app!.container.reflector)!.path.toString(),
+      controller.findExpose(owner.container.reflector)!.path.toString(),
       method: '*',
       handlers: const [],
     ).makeUri(encoded);

@@ -133,6 +133,13 @@ class Http2ResponseContext extends ResponseContext<ServerTransportStream> {
   // }
 
   @override
+  void reopenBuffer() {
+    if (!isBuffered || !_isClosed || _isDetached) return;
+    _isClosed = false;
+    _buffer = LockableBytesBuilder();
+  }
+
+  @override
   void useBuffer() {
     // What was written to one stays.
     _buffer ??= LockableBytesBuilder();
@@ -224,6 +231,8 @@ class Http2ResponseContext extends ResponseContext<ServerTransportStream> {
     if (session is Http2Session) session.markKnown();
     cookies.add(
       Cookie('DARTSESSID', session.id)
+        // Else it is only for the directory of this request.
+        ..path = '/'
         ..secure = true
         ..httpOnly = true,
     );

@@ -259,6 +259,45 @@ void main() {
     }
   });
 
+  test('responses use the serializer and encoders of the app', () async {
+    app
+      ..serializer = ((value) => 'custom $value')
+      ..encoders['gzip'] = gzip.encoder
+      ..get('/', (req, res) => 1);
+    var handler = AngelShelf(app).handler;
+    expect(await read(handler(get('/'))), 'custom 1');
+    var response = await handler(
+      get('/').change(headers: {'accept-encoding': 'gzip'}),
+    );
+    expect(response.headers['content-encoding'], 'gzip');
+    var bytes = await response.read().expand((data) => data).toList();
+    expect(utf8.decode(gzip.decode(bytes)), 'custom 1');
+  });
+
+  test('an onTimeout that fails is not of the next request', () async {
+    var errors = <Object?>[];
+    app.logger.onRecord.listen((record) => errors.add(record.error));
+    var timedOut = 0;
+    app
+      ..get('/fail', (req, res) {
+        req.session!.onTimeout = () => throw StateError('timeout');
+      })
+      ..get('/count', (req, res) {
+        req.session!.onTimeout = () => timedOut++;
+      })
+      ..get('/', (req, res) => '${req.session!.isNew}');
+    var driver = AngelShelf(
+      app,
+      sessionTimeout: const Duration(milliseconds: 50),
+    );
+    await driver.handler(get('/fail'));
+    await driver.handler(get('/count'));
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+    expect(await read(driver.handler(get('/'))), '"true"');
+    expect(timedOut, 1);
+    expect(errors, [isStateError]);
+  });
+
   group('session', () {
     late AngelShelf driver;
 

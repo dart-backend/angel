@@ -643,6 +643,75 @@ void main() {
       expect((await send('/page', method: method)).status, status);
     }
   });
+
+  test('an encoded backslash is not a separator', () async {
+    tmp.childFile('secret.txt').writeAsStringSync('SECRET');
+    root.childDirectory('private').createSync();
+    root.childFile('private/x.txt').writeAsStringSync('PRIVATE');
+    root.childFile(r'a\b.txt').writeAsStringSync('name');
+    for (var follow in [false, true]) {
+      app = Angel(logger: Logger.detached('serving'));
+      serve(follow: follow, listing: true);
+      for (var path in [
+        '/..%5Csecret.txt',
+        '/private/..%5C..%5Csecret.txt',
+        '/private%5Cx.txt',
+        '/private%5C',
+        '/%5C',
+      ]) {
+        expect((await send(path)).status, 404, reason: '$path $follow');
+      }
+      expect(await get('/private/x.txt'), (200, 'PRIVATE'));
+      // One of a name.
+      expect(await get('/a%5Cb.txt'), (200, 'name'));
+    }
+  }, testOn: '!windows');
+
+  test('nor is one of a Windows file system', () async {
+    var fs = MemoryFileSystem(style: FileSystemStyle.windows);
+    fs.directory(r'C:\root\private').createSync(recursive: true);
+    fs.file(r'C:\root\private\x.txt').writeAsStringSync('PRIVATE');
+    fs.file(r'C:\secret.txt').writeAsStringSync('SECRET');
+    app.fallback(
+      VirtualDirectory(
+        app,
+        fs,
+        source: fs.directory(r'C:\root'),
+        followLinksOutsideSource: true,
+      ).handleRequest,
+    );
+    for (var path in ['/..%5Csecret.txt', '/private%5Cx.txt']) {
+      expect((await send(path)).status, 404, reason: path);
+    }
+  });
+
+  test('pushState by the Accept header has a Vary', () async {
+    root.childFile('index.html').writeAsStringSync('page');
+    var directory = CachingVirtualDirectory(app, local, source: root);
+    app
+      ..fallback(directory.pushState('index.html', accepts: ['text/html']))
+      ..fallback((req, res) => 'api');
+    for (var (accept, body) in [
+      ('text/html', 'page'),
+      ('application/json', '"api"'),
+    ]) {
+      var response = await send('/items/1', headers: {'accept': accept});
+      expect(response.body, body);
+      expect(response.headers.value('vary'), 'Accept');
+    }
+
+    app = Angel(logger: Logger.detached('serving'))
+      ..fallback(
+        CachingVirtualDirectory(
+          app,
+          local,
+          source: root,
+        ).pushState('index.html'),
+      );
+    var response = await send('/items/1');
+    expect(response.body, 'page');
+    expect(response.headers.value('vary'), isNull);
+  });
 }
 
 final bool _isRoot =

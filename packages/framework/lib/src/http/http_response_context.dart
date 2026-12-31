@@ -87,6 +87,13 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
   }
 
   @override
+  void reopenBuffer() {
+    if (!isBuffered || !_isClosed || _isDetached) return;
+    _isClosed = false;
+    _buffer = LockableBytesBuilder();
+  }
+
+  @override
   void useBuffer() {
     // What was written to one stays.
     _buffer ??= LockableBytesBuilder();

@@ -17,8 +17,12 @@ class ShelfSessions {
   final Map<String, ShelfSession> _sessions = {};
   DateTime _lastPrune = DateTime.now();
 
+  /// Gets the error of an `onTimeout` that fails, which is not of the request
+  /// that the sessions are pruned for.
+  final void Function(Object error, StackTrace stackTrace) onTimeoutFailed;
+
   /// Creates a store of sessions that end once unused for [timeout].
-  ShelfSessions(this.timeout);
+  ShelfSessions(this.timeout, {required this.onTimeoutFailed});
 
   /// The session of [id], or `null` if there is none, or it has expired.
   ShelfSession? find(String id) {
@@ -62,7 +66,11 @@ class ShelfSessions {
 
   void _expire(ShelfSession session) {
     session.destroy();
-    session._onTimeout?.call();
+    try {
+      session._onTimeout?.call();
+    } catch (e, st) {
+      onTimeoutFailed(e, st);
+    }
   }
 }
 

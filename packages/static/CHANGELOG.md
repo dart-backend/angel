@@ -12,6 +12,7 @@
 * **Security:** A path with an encoded NUL (`%00`) is not found. `/upload.txt%00.html` served `upload.txt` as HTML, so a script in an uploaded text file could run
 * **Security:** A `304` runs the `callback` first, and has the headers that it sets, such as `Cache-Control: no-store`. A client that it refuses gets no `304`
 * **Security:** A path that starts with `//` is not found. `//x/a.txt` served `/a.txt`, past a proxy that blocks that path
+* **Security:** On Linux and macOS, an encoded backslash (`%5C`) is not read as a `/`. `/private%5Cx.txt` got past rules for `/private/`, and with `followLinksOutsideSource`, `/..%5Cx.txt` served a file outside `source`
 * **Security:** What a `callback` sends instead of the file, such as a redirect to a login page, does not have the caching headers of the file. A cache could keep it, and send it to other clients
 * **`callback`:** A `Content-Type` that it sets is kept. It was replaced by that of the file's extension
 * **`callback`:** If it returns `null` or `true`, the file is sent, as the README says. No file was ever sent
@@ -21,6 +22,7 @@
 * **Symbolic links:** If `source` is a link, it can be pointed at another directory while the server runs, as by a deployment. Every file was then a `404` until the server restarted
 * **Unreadable files:** A file or directory that the server has no permission to read is a `403`, and one that it cannot open for another reason, such as too many open files, is a `500`. The connection was dropped
 * **Ranges:** A file sent with a status other than `200`, such as the page of a `404`, ignores `Range`. The status became `206`
+* **`pushState`:** With `accepts`, responses have `Vary: Accept`. A cache could send the page to clients that asked for something else, such as JSON
 * **`pushState`:** Only `GET` and `HEAD` requests are answered. A `POST` to a path that does not exist got the page with a `200`
 * **Listings:** Links include the `publicPath`, and work for names with spaces, `#`, `?` or `%`
 * **`publicPath`:** One with spaces or other characters that URLs encode works, as does one with characters such as `+`

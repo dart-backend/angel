@@ -379,6 +379,59 @@ void main() {
     testOn: '!windows',
     skip: _isRoot ? 'root can read any file' : false,
   );
+
+  test('the host of an HTTP/2 request is its :authority', () async {
+    app.get('/', (req, res) {
+      return [req.hostname, req.uri!.host, req.headers!['host']];
+    });
+    var connection = await http2();
+    for (var (headers, host) in [
+      ([(':authority', 'public.test'), ('host', 'admin.test')], 'public.test'),
+      ([('host', 'admin.test'), (':authority', 'public.test')], 'public.test'),
+      ([(':authority', 'public.test')], 'public.test'),
+      // Of a proxy that converts HTTP/1 requests.
+      ([('host', 'admin.test')], 'admin.test'),
+      ([(':authority', ''), ('host', 'admin.test')], 'admin.test'),
+    ]) {
+      var stream = connection.makeRequest([
+        Header.ascii(':method', 'GET'),
+        Header.ascii(':path', '/'),
+        Header.ascii(':scheme', 'https'),
+        for (var (name, value) in headers) Header.ascii(name, value),
+      ], endStream: true);
+      var got = await read(stream.incomingMessages);
+      expect(json.decode(got.body), [
+        host,
+        host,
+        [host],
+      ], reason: '$headers');
+    }
+  });
+
+  test('a session is of every path, over HTTP/2', () async {
+    app.get('/auth/login', (req, res) => req.session!.id);
+    var connection = await http2();
+    var got = await read(request(connection, '/auth/login').incomingMessages);
+    var cookie = Cookie.fromSetCookieValue(got.headers['set-cookie']!);
+    expect(cookie.name, 'DARTSESSID');
+    expect(cookie.path, '/');
+  });
+
+  test('an HTTP/2 server starts on a hostname', () async {
+    var addresses = <InternetAddress?>[];
+    var driver = AngelHttp2.custom(app, SecurityContext(), (
+      address,
+      port,
+      ctx,
+    ) {
+      addresses.add(address);
+      return SecureServerSocket.bind(address, port, ctx);
+    });
+    addTearDown(driver.close);
+    var server = await driver.startServer('localhost', 0);
+    expect(server.address.isLoopback, isTrue);
+    expect(addresses.single!.isLoopback, isTrue);
+  });
 }
 
 final bool _isRoot =

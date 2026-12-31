@@ -83,6 +83,66 @@ void main() {
         },
       );
 
+      group('of a buffered response that its handler closed, a finalizer', () {
+        late List<Object?> seen;
+        setUp(() {
+          seen = [];
+          app
+            ..get('/value', (req, res) {
+              res.useBuffer();
+              return {'secret': 1};
+            })
+            ..get('/closed', (req, res) async {
+              res
+                ..useBuffer()
+                ..headers['content-type'] = 'application/json'
+                ..write('{"secret":1}');
+              await res.close();
+            });
+        });
+
+        test('can rewrite the body', () async {
+          app.responseFinalizers.add((req, res) async {
+            await Future<void>.delayed(Duration.zero);
+            var body = utf8.decode(res.buffer!.takeBytes());
+            res.buffer!.add(utf8.encode('$body, seen'));
+          });
+          for (var path in ['/value', '/closed']) {
+            var response = await client.get(root.resolve(path));
+            expect(response.statusCode, 200);
+            expect(response.body, '{"secret":1}, seen');
+          }
+        });
+
+        test('that fails has the error sent', () async {
+          app.responseFinalizers
+            ..add((req, res) => seen.add(utf8.decode(res.buffer!.toBytes())))
+            ..add((req, res) => throw AngelHttpException.forbidden());
+          for (var path in ['/value', '/closed']) {
+            seen.clear();
+            var response = await client.get(
+              root.resolve(path),
+              headers: {'accept': 'application/json'},
+            );
+            expect(response.statusCode, 403);
+            expect(response.body, isNot(contains('secret')));
+            expect(
+              json.decode(response.body),
+              containsPair('status_code', 403),
+            );
+            // Once, not for the error too.
+            expect(seen, ['{"secret":1}']);
+          }
+        });
+
+        test('leaves the buffer closed', () async {
+          late ResponseContext response;
+          app.responseFinalizers.add((req, res) => response = res);
+          await client.get(root.resolve('/value'));
+          expect(() => response.buffer!.add([1]), throwsStateError);
+        });
+      });
+
       group('HEAD of a buffered response', () {
         const fs = LocalFileSystem();
 

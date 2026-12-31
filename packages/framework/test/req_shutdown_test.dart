@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:angel3_framework/angel3_framework.dart';
 import 'package:angel3_framework/http.dart';
+import 'package:angel3_mock_request/angel3_mock_request.dart';
 import 'package:http/io_client.dart' as http;
 import 'package:logging/logging.dart';
 import 'package:test/test.dart';
@@ -44,5 +45,25 @@ void main() {
     await client.get(driver.uri);
     await Future.delayed(Duration(milliseconds: 100));
     expect(buf.toString(), 'Hello, world!');
+  });
+
+  test('a hook that fails does not keep the others from running', () async {
+    var ran = <int>[];
+    var req = await driver.createRequestContext(
+      MockHttpRequest('GET', Uri(path: '/')),
+      MockHttpRequest('GET', Uri(path: '/')).response,
+    );
+    req.shutdownHooks
+      ..add(() => throw StateError('first'))
+      ..add(() => ran.add(1))
+      ..add(() async => throw ArgumentError('second'))
+      ..add(() {
+        ran.add(2);
+        req.shutdownHooks.add(() => ran.add(3));
+      });
+    await expectLater(req.close(), throwsStateError);
+    expect(ran, [1, 2, 3]);
+    await req.close();
+    expect(ran, [1, 2, 3]);
   });
 }
