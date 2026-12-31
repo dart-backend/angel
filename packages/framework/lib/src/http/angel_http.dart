@@ -69,8 +69,12 @@ class AngelHttp
   /// An instance mounted on a server started by the [serverGenerator].
   ///
   /// The [headers] are default headers of the server's responses, in place of
-  /// those of the same names. A header that a handler sets replaces one of the
-  /// same name. One that cannot be sent throws an [ArgumentError].
+  /// those of the same names, `Server: Angel3` included. A header that a
+  /// handler sets replaces one of the same name. One that cannot be sent
+  /// throws an [ArgumentError].
+  ///
+  /// A `content-type` has no effect on the responses of handlers: each has
+  /// its own, [ResponseContext.contentType], of its body.
   factory AngelHttp.custom(
     Angel app,
     ServerGeneratorType serverGenerator, {
@@ -219,6 +223,8 @@ class AngelHttp
   /// Adds default headers to the server's responses, as
   /// [HttpHeadersValues.addValues] does: each value of a list, skipping a
   /// `null`. A header that a handler sets replaces one of the same name.
+  /// A `server` is sent in place of `Angel3`, and a `content-type` has no
+  /// effect on the responses of handlers, as of [AngelHttp.custom].
   ///
   /// A header that cannot be sent throws an [ArgumentError], and none of
   /// [headers] is added.

@@ -54,6 +54,8 @@ class Http2ResponseContext extends ResponseContext<ServerTransportStream> {
   }) : _raw = stream is _EndNotingStream ? stream._stream : stream,
        stream = endNoting(stream) {
     this.app = app;
+    // A default of the driver is sent unless the handler sets its own.
+    if (defaultHeaders?.contains('server') ?? false) headers.remove('server');
     _targetUri = _req?.uri;
     (this.stream as _EndNotingStream)._watch();
   }

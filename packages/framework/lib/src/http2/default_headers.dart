@@ -51,6 +51,9 @@ class DefaultResponseHeaders {
     HttpHeaders.ifModifiedSinceHeader,
   };
 
+  /// Whether there is a default of the header [name], in lowercase.
+  bool contains(String name) => _values.containsKey(name);
+
   /// Adds [headers], which [checkHeaders] must have accepted.
   void add(Map<String, Object?> headers) {
     headers.forEach((name, value) {

@@ -31,6 +31,11 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
     this._correspondingRequest,
   ]) {
     this.app = app;
+    // A default of the server, which the response has already, is sent unless
+    // the handler sets its own.
+    if (rawResponse.headers[HttpHeaders.serverHeader] != null) {
+      headers.remove(HttpHeaders.serverHeader);
+    }
   }
 
   @override

@@ -129,6 +129,14 @@ void main() {
     expect((await headers())['x-list'], ['a']);
   });
 
+  test('a server header replaces that of Angel3 until removed', () async {
+    expect((await headers())['server'], ['Angel3']);
+    http.addResponseHeader({'Server': 'custom'});
+    expect((await headers())['server'], ['custom']);
+    http.removeResponseHeader({'server': null});
+    expect((await headers())['server'], ['Angel3']);
+  });
+
   test('Add Response Header', () async {
     http.addResponseHeader({
       'X-XSRF_TOKEN':

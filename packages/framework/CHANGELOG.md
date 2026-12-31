@@ -25,7 +25,8 @@
 * **Security:** Over HTTP/2, `req.hostname` and `req.uri` are of the `:authority`, also if the request has another `Host`. With both, a client could reach another app of a `HostnameRouter` than the one a proxy had checked
 * **Security:** If a response finalizer fails after a handler with `useBuffer` returned a value, the client gets the error. It got the value, with a `200`
 * **Security:** All `shutdownHooks` of a request run, also if one fails. Those after it did not, so what they release, such as database connections, stayed in use
-* **Security:** `AngelHttp.custom` sends its `headers`, in place of the server's defaults of the same names. They were ignored
+* **Security:** `AngelHttp.custom` sends its `headers`, in place of the server's defaults of the same names, except a `content-type`, as each response has its own. They were ignored
+* **Security:** A `server` header given to `addResponseHeader` replaces `Server: Angel3`, over HTTP/1 and HTTP/2, so an app can hide its framework. It was ignored
 * **Sessions:** Over HTTP/2, the session cookie is for all paths. One set at `/auth/login` was only sent to pages under `/auth`, so users looked logged out elsewhere
 * **Response finalizers:** They can rewrite `res.buffer` also after a handler returned a value or closed the response. That failed, and an empty body was sent
 * **Error pages:** If the handler of a buffered response fails, what it wrote is dropped. It was sent before the error page
