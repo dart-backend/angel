@@ -231,6 +231,11 @@ abstract class ResponseContext<RawResponse>
   /// answer to a `GET` one, but no body.
   bool get isHead => correspondingRequest?.method == 'HEAD';
 
+  /// The path that the whole app is served under, such as `/app`, if it is one
+  /// of several on a server, or else empty. [redirectTo] and [redirectToAction]
+  /// put it before the path of a route.
+  String get mountPath => '';
+
   /// Whether [isHead] only by an `X-HTTP-Method-Override`: the client sent
   /// another method, such as `POST`, so it takes a length for that of a body
   /// that follows.
@@ -645,15 +650,25 @@ abstract class ResponseContext<RawResponse>
       key.toString(): Uri.encodeComponent('$value'),
   };
 
-  /// The path of [parts] from the root of the site, as a relative one would
-  /// depend on the path of the request. What cannot be in one is encoded.
-  static String _absolutePath(Iterable<String> parts) => Uri(
-    scheme: 'http',
-    host: 'localhost',
-    path:
-        '/${[for (var part in parts)
-          if (part.replaceAll(_straySlashes, '') case var stripped when stripped.isNotEmpty) stripped].join('/')}',
-  ).path;
+  /// The path of [parts], under the [mountPath], from the root of the site, as a
+  /// relative one would depend on the path of the request. What cannot be in
+  /// one is encoded.
+  String _absolutePath(Iterable<String> parts) {
+    var segments = [
+      for (var part in [mountPath, ...parts])
+        if (part.replaceAll(_straySlashes, '') case var stripped
+            when stripped.isNotEmpty)
+          stripped,
+    ];
+    var path = '/${segments.join('/')}';
+    // The root of an app under `/app/`, which may not answer `/app`.
+    if (path != '/' &&
+        mountPath.endsWith('/') &&
+        parts.every((part) => part.replaceAll(_straySlashes, '').isEmpty)) {
+      path += '/';
+    }
+    return Uri(scheme: 'http', host: 'localhost', path: path).path;
+  }
 
   /// Redirects to the given [Controller] action, by its path from the root of
   /// the site. Throws an [ArgumentError] if a parameter of its path is missing

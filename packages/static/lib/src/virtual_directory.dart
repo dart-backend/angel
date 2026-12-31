@@ -405,6 +405,7 @@ class VirtualDirectory {
     ResponseContext res, {
     bool ignoreRange = false,
   }) async {
+    var before = {for (var name in cachingHeaders) name: res.headers[name]};
     try {
       return await _sendFile(file, stat, req, res, ignoreRange: ignoreRange);
     } catch (e) {
@@ -412,12 +413,59 @@ class VirtualDirectory {
       if (res.isOpen && !res.headersSent) {
         var range = res.headers['content-range'];
         removeFileHeaders(res);
+        if (callback != null) _uncache(res, before);
         // Of which a 416 tells the size of the file.
         if (range != null && e is AngelHttpException && e.statusCode == 416) {
           res.headers['content-range'] = range;
         }
       }
       rethrow;
+    }
+  }
+
+  /// The headers that say how a file may be cached.
+  @internal
+  static const List<String> cachingHeaders = [
+    'cache-control',
+    'last-modified',
+    'expires',
+    'etag',
+  ];
+
+  /// Restores the [cachingHeaders] of [res] to those of [before], as what the
+  /// [callback] set was for the file, not for an error. A `Cache-Control` that
+  /// it set still forbids what it did, but allows nothing.
+  static void _uncache(ResponseContext res, Map<String, String?> before) {
+    var control = res.headers['cache-control'];
+    if (control != null && control != before['cache-control']) {
+      var directives = {
+        for (var directive in control.toLowerCase().split(','))
+          directive.split('=').first.trim(),
+      };
+      var kept = [
+        for (var name in ['no-store', 'no-cache', 'private'])
+          if (directives.contains(name)) name,
+      ];
+      if (kept.isNotEmpty) {
+        before = {...before, 'cache-control': kept.join(', ')};
+      }
+    }
+    for (var MapEntry(key: name, :value) in before.entries) {
+      setOrRemoveHeader(res, name, value);
+    }
+  }
+
+  /// Sets the header [name] of [res] to [value], or removes it for `null`.
+  @internal
+  static void setOrRemoveHeader(
+    ResponseContext res,
+    String name,
+    String? value,
+  ) {
+    if (value == null) {
+      res.headers.remove(name);
+    } else {
+      res.headers[name] = value;
     }
   }
 

@@ -253,7 +253,13 @@ class AngelShelf
     ShelfResponseContext? response,
   ) {
     var path = request.url.path.replaceAll(_straySlashes, '');
-    if (path.isEmpty) path = '/';
+    if (path.isEmpty) {
+      path = '/';
+    } else if (request.url.path.startsWith('/')) {
+      // It has the slashes after the first, so this is of `//a`, which is not
+      // `/a`: the framework gives it to no route.
+      path = '/${request.url.path}';
+    }
     var rq = ShelfRequestContext(
       app,
       app.container.createChild(),

@@ -227,11 +227,9 @@ class ShelfRequestContext extends RequestContext {
   }
 
   /// The URL that is requested, without a host. As with the other drivers, its
-  /// path starts with a slash.
+  /// path starts with a slash, and with all of those that the client sent.
   @override
-  late final Uri uri = rawRequest.url.replace(
-    path: '/${rawRequest.url.path.replaceFirst(RegExp('^/+'), '')}',
-  );
+  late final Uri uri = rawRequest.url.replace(path: '/${rawRequest.url.path}');
 }
 
 /// Checks [request]'s message framing headers, as RFC 9112 §6 asks of a

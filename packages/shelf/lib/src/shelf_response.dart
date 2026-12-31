@@ -103,6 +103,10 @@ class ShelfResponseContext extends ResponseContext<ShelfResponseContext> {
   @override
   ShelfRequestContext? get correspondingRequest => _correspondingRequest;
 
+  /// The path that the `AngelShelf` is mounted under in shelf.
+  @override
+  String get mountPath => _correspondingRequest?.rawRequest.handlerPath ?? '';
+
   set correspondingRequest(ShelfRequestContext? value) {
     if (_correspondingRequest == null) {
       _correspondingRequest = value;

@@ -6,6 +6,7 @@
 
 * **Security:** `req.ip` of an `AngelShelf` is the client's address, not `127.0.0.1`, which let `enforceIp` of `angel3_auth` accept stolen JWTs. Users must sign in again. If the shelf adapter does not give the address, it stays `127.0.0.1`, with a warning
 * **Security:** With `angel3_auth` 10.4.0, a login that is refused after its `callback` wrote the JWT no longer sends that JWT
+* **Security:** With `AngelShelf`, a path that starts with `//` is a `404`, or is passed on by `AngelShelf.middleware`. `//admin/x` was routed to `/admin/x`, past a proxy that blocks paths under `/admin`
 * **Cookies:** `AngelShelf` sends the cookies of a response, so logins and logouts work. `embedShelf` sends each cookie in its own header, and keeps those Angel set
 * **Cookies:** With `embedShelf`, a handler gets all the cookies of a request, also over HTTP/2
 * **Streams:** `await res.addStream(...)` and `res.streamFile` work with `AngelShelf`. The status, headers and cookies cannot change after that. If the handler or stream fails, the connection fails
@@ -22,7 +23,8 @@
 * **Requests:** With `AngelShelf`, `req.uri` starts with a slash, and `req.hostname` works without a `Host` header
 * **HTTP/1.0:** HTTP/1.0 clients, such as some reverse proxies, get the responses of an `AngelShelf` that are not streamed
 * **Method overrides:** With `AngelShelf`, a `POST` with `X-HTTP-Method-Override: HEAD` to a route that sends a file is answered, without a body or its length. The connection was dropped
-* **Dependencies:** Requires `angel3_framework` 10.6.0
+* **Redirects:** `redirectTo` and `redirectToAction` lead to the route from any page, also if the `AngelShelf` is mounted under a path
+* **Dependencies:** Requires `angel3_framework` 10.7.0
 
 ## 10.1.1
 

@@ -13,6 +13,15 @@ import 'package:shelf/shelf.dart' as shelf;
 import 'package:shelf/shelf_io.dart' as shelf_io;
 import 'package:test/test.dart';
 
+class _Pages extends Controller {
+  _Pages() : super(expose: const Expose('/pages', as: 'pages'));
+
+  @override
+  Future<void> configureRoutes(Router<RequestHandler> router) async {
+    routeMappings['show'] = router.get('/:id', (req, res) => 'page');
+  }
+}
+
 /// The routes, the shutdown and the connections of an [AngelShelf].
 void main() {
   late Angel app;
@@ -187,9 +196,66 @@ void main() {
       ('/a/b?q=1', '/a/b?q=1'),
       ('/a%20b/', '/a%20b/'),
       ('/', '/'),
-      ('//a', '/a'),
     ]) {
       expect(await read(driver.handler(get(path))), uri);
+    }
+  });
+
+  test('a path of several slashes at its start is not found', () async {
+    app
+      ..get('/admin/x', (req, res) => 'admin')
+      ..fallback((req, res) => 'fallback ${req.uri!.path}');
+    var driver = AngelShelf(app);
+    var middleware = driver.middleware((_) => shelf.Response.ok('inner'));
+    for (var path in ['//admin/x', '///admin/x', '//x/admin/x', '//admin/x/']) {
+      expect((await driver.handler(get(path))).statusCode, 404, reason: path);
+      expect(await read(middleware(get(path))), 'inner', reason: path);
+    }
+    expect(await read(driver.handler(get('/admin/x'))), '"admin"');
+    expect(await read(driver.handler(get('/a//b'))), '"fallback /a//b"');
+    expect((await driver.handler(get('//'))).statusCode, 200);
+
+    // Nor of what follows the path that the driver is mounted under.
+    Future<shelf.Response> mounted(String path) async =>
+        driver.handler(get(path).change(path: 'app'));
+    expect((await mounted('/app//admin/x')).statusCode, 404);
+    expect(await read(mounted('/app/admin/x')), '"admin"');
+    for (var path in ['/app', '/app/']) {
+      expect(await read(mounted(path)), '"fallback /"');
+    }
+  });
+
+  test('redirects to routes are under the path of the driver', () async {
+    await app.configure(_Pages().configureServer);
+    app
+      ..get('/', (req, res) => 'home').name = 'home'
+      ..get('/users/:id', (req, res) => 'user').name = 'user'
+      ..get('/go/home', (req, res) => res.redirectTo('home'))
+      ..get('/go/user', (req, res) => res.redirectTo('user', {'id': 'é/1'}))
+      ..get(
+        '/go/page',
+        (req, res) => res.redirectToAction('pages@show', {'id': 1}),
+      )
+      ..get('/go/login', (req, res) => res.redirect('/login'));
+    var handler = AngelShelf(app).handler;
+    for (var (mount, prefix) in [
+      (null, ''),
+      ('app', '/app'),
+      ('a/b%20c/', '/a/b%20c'),
+    ]) {
+      for (var (path, location) in [
+        ('/go/home', '$prefix/'),
+        ('/go/user', '$prefix/users/%C3%A9%2F1'),
+        ('/go/page', '$prefix/pages/1'),
+        // Any other is as it is given.
+        ('/go/login', '/login'),
+      ]) {
+        var request = get('$prefix$path');
+        if (mount != null) request = request.change(path: mount);
+        var response = await handler(request);
+        expect(response.statusCode, 302);
+        expect(response.headers['location'], location, reason: '$mount $path');
+      }
     }
   });
 

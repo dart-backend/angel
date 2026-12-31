@@ -262,7 +262,7 @@ void main() {
       }
     });
 
-    test('has its caching headers kept, also by a 304 and an error', () async {
+    test('has its caching headers kept, also by a 304', () async {
       app.fallback((req, res) {
         res.headers['cache-control'] = 'no-store';
         res.headers['expires'] = '0';
@@ -289,12 +289,72 @@ void main() {
         var response = await send('/a.txt', headers: headers);
         expect(response.status, status);
         expect(response.headers.value('cache-control'), 'no-store');
-        expect(response.headers.value('etag'), '"mine"');
-        expect(response.headers.value('expires'), isNull);
+        // An error has none of those set for the file.
+        expect(
+          response.headers.value('etag'),
+          status < 400 ? '"mine"' : isNull,
+        );
+        expect(response.headers.value('expires'), status < 400 ? isNull : '0');
         expect(
           response.headers.value('last-modified'),
           status < 400 ? modified : isNull,
         );
+      }
+    });
+
+    test('has an error not cached as it has the file', () async {
+      const year = 'max-age=31536000';
+      for (var caching in [false, true]) {
+        for (var (before, set, kept) in [
+          (null, 'public, $year', null),
+          (null, 'Private, $year', 'private'),
+          (null, 'no-store', 'no-store'),
+          (null, 'no-cache, private="x-a", $year', 'no-cache, private'),
+          ('no-store', 'public, $year', 'no-store'),
+          ('no-store', null, 'no-store'),
+        ]) {
+          for (var (headers, isRefused, status) in [
+            ({'accept': 'image/png'}, false, 406),
+            ({'range': 'bytes=50-'}, false, 416),
+            (const <String, String>{}, true, 403),
+          ]) {
+            app = Angel(logger: Logger.detached('serving'))
+              ..fallback((req, res) {
+                if (before != null) res.headers['cache-control'] = before;
+                return true;
+              });
+            Object? callback(
+              File file,
+              RequestContext req,
+              ResponseContext res,
+            ) {
+              if (set == null) {
+                res.headers.remove('cache-control');
+              } else {
+                res.headers['cache-control'] = set;
+              }
+              res.headers['etag'] = '"mine"';
+              res.headers['expires'] = 'Fri, 31 Dec 2100 00:00:00 GMT';
+              if (isRefused) throw AngelHttpException.forbidden();
+              return true;
+            }
+
+            caching
+                ? serveCached(callback: callback)
+                : serve(callback: callback);
+            var response = await send('/a.txt', headers: headers);
+            var reason = '$status after $before and $set, caching: $caching';
+            expect(response.status, status, reason: reason);
+            expect(
+              response.headers.value('cache-control'),
+              kept,
+              reason: reason,
+            );
+            for (var name in ['etag', 'expires', 'last-modified']) {
+              expect(response.headers.value(name), isNull, reason: reason);
+            }
+          }
+        }
       }
     });
 

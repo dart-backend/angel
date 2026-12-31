@@ -101,7 +101,7 @@ class CachingVirtualDirectory extends VirtualDirectory {
 
     // Copies, to tell which of them the callback sets, even to the same.
     var before = {
-      for (var name in _fileHeaders)
+      for (var name in VirtualDirectory.cachingHeaders)
         if (res.headers[name] case var value?)
           name: String.fromCharCodes(value.codeUnits),
     };
@@ -120,14 +120,6 @@ class CachingVirtualDirectory extends VirtualDirectory {
     );
   }
 
-  /// The headers that this sets, which tell of the file.
-  static const List<String> _fileHeaders = [
-    'cache-control',
-    'last-modified',
-    'expires',
-    'etag',
-  ];
-
   /// The file that a response is about.
   static final Expando<_CachedFile> _cachedFiles = Expando();
 
@@ -139,29 +131,23 @@ class CachingVirtualDirectory extends VirtualDirectory {
     var file = _cachedFiles[res];
     if (file == null || file.isAdded) return;
 
-    var current = {for (var name in _fileHeaders) name: res.headers[name]};
+    var current = {
+      for (var name in VirtualDirectory.cachingHeaders) name: res.headers[name],
+    };
     if (noCache) {
       res.headers['cache-control'] = 'private, max-age=0, no-cache';
     } else {
       setCachedHeaders(file.modified, req, res);
     }
     if (file.etag case var etag?) res.headers['etag'] = etag;
-    for (var name in _fileHeaders) {
+    for (var name in VirtualDirectory.cachingHeaders) {
       if (!identical(current[name], file.before[name])) {
-        _setOrRemove(res, name, current[name]);
+        VirtualDirectory.setOrRemoveHeader(res, name, current[name]);
       }
     }
     file
       ..before = current
       ..isAdded = true;
-  }
-
-  static void _setOrRemove(ResponseContext res, String name, String? value) {
-    if (value == null) {
-      res.headers.remove(name);
-    } else {
-      res.headers[name] = value;
-    }
   }
 
   @override
@@ -188,8 +174,8 @@ class CachingVirtualDirectory extends VirtualDirectory {
     super.removeFileHeaders(res);
     var file = _cachedFiles[res];
     if (file == null || !file.isAdded) return;
-    for (var name in _fileHeaders) {
-      _setOrRemove(res, name, file.before[name]);
+    for (var name in VirtualDirectory.cachingHeaders) {
+      VirtualDirectory.setOrRemoveHeader(res, name, file.before[name]);
     }
     file.isAdded = false;
   }

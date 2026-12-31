@@ -15,7 +15,7 @@
 * **Security:** What a `callback` sends instead of the file, such as a redirect to a login page, does not have the caching headers of the file. A cache could keep it, and send it to other clients
 * **`callback`:** A `Content-Type` that it sets is kept. It was replaced by that of the file's extension
 * **`callback`:** If it returns `null` or `true`, the file is sent, as the README says. No file was ever sent
-* **Caching:** A `406` or `416` does not have the caching headers of the file, so a cache does not keep the error for other clients. A `406` has `Vary: Accept`
+* **Caching:** A `406` or `416` does not have the caching headers of the file, so a cache does not keep the error for other clients. Nor does an error have those that a `callback` set, except that `no-store`, `no-cache` and `private` are kept. A `406` has `Vary: Accept`
 * **Caching:** The ETag of a file sent with gzip, or another encoding, is weak (`W/"..."`). It was that of the plain file, so a client that resumed a download could mix the two
 * **Caching:** A `304` has the `Content-Type` of the file. It was `text/plain`, which a cache could then serve the file with
 * **Symbolic links:** If `source` is a link, it can be pointed at another directory while the server runs, as by a deployment. Every file was then a `404` until the server restarted

@@ -10,6 +10,7 @@
 ### New in 10.7.0
 
 * **`ResponseContext.isHead`:** Tells whether a response answers a `HEAD` request, also for one pushed over HTTP/2
+* **`ResponseContext.mountPath`:** The path that the whole app is served under, for custom drivers to override. `redirectTo` and `redirectToAction` put it before the path of a route
 * **`HostnameRouter.start`:** Added to the `startupHooks` of an app, it starts the router's `apps` before the server accepts requests
 * **HTTP/2:** `req.headers` has the `cookie` header as the client sent it, as over HTTP/1, with any cookie that `req.cookies` leaves out because it cannot be parsed
 * **Custom drivers:** `Driver.removeHeader` leaves out a default header of a response, or the `Content-Length` of a `204` or `304`
