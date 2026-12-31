@@ -395,6 +395,45 @@ void main() {
     });
   }
 
+  test('no range is sent of a file with another status', () async {
+    const range = {'range': 'bytes=0-3'};
+    serveCached(
+      callback: (file, req, res) {
+        res.statusCode = 404;
+        return true;
+      },
+    );
+    var response = await send('/a.txt', headers: range);
+    expect((response.status, response.body), (404, '0123456789'));
+    expect(response.headers.value('content-range'), isNull);
+
+    // As an error page.
+    app = Angel(logger: Logger.detached('serving'));
+    app
+      ..fallback((req, res) {
+        res.statusCode = 404;
+        return true;
+      })
+      ..fallback(VirtualDirectory(app, local, source: root).pushState('a.txt'));
+    response = await send('/nope', headers: range);
+    expect((response.status, response.body), (404, '0123456789'));
+  });
+
+  test('a fault that may pass is a 500, not a 403', () async {
+    root.childDirectory('dir').createSync();
+    app.fallback(
+      _Failing(
+        app,
+        local,
+        source: root,
+        allowDirectoryListing: true,
+      ).handleRequest,
+    );
+    for (var path in ['/a.txt', '/dir/']) {
+      expect((await send(path)).status, 500, reason: path);
+    }
+  });
+
   group(
     'what the server may not read is a 403',
     () {
@@ -455,3 +494,75 @@ void main() {
 final bool _isRoot =
     !io.Platform.isWindows &&
     '${io.Process.runSync('id', ['-u']).stdout}'.trim() == '0';
+
+/// Serves files and directories that fail to open, as with too many open.
+class _Failing extends VirtualDirectory {
+  _Failing(
+    super.app,
+    super.fileSystem, {
+    super.source,
+    super.allowDirectoryListing,
+  });
+
+  @override
+  Future<bool> serveFile(
+    File file,
+    FileStat stat,
+    RequestContext req,
+    ResponseContext res,
+  ) => super.serveFile(_BusyFile(file), stat, req, res);
+
+  @override
+  Future<bool> serveDirectory(
+    Directory directory,
+    String relative,
+    FileStat stat,
+    RequestContext req,
+    ResponseContext res,
+  ) =>
+      super.serveDirectory(_BusyDirectory(directory), relative, stat, req, res);
+}
+
+const _tooManyOpen = io.FileSystemException(
+  'Cannot open',
+  '',
+  io.OSError('Too many open files', 24),
+);
+
+class _BusyFile implements File {
+  final File _file;
+  _BusyFile(this._file);
+
+  @override
+  String get path => _file.path;
+
+  @override
+  Future<bool> exists() => _file.exists();
+
+  @override
+  Future<io.RandomAccessFile> open({io.FileMode mode = io.FileMode.read}) =>
+      Future.error(_tooManyOpen);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _BusyDirectory implements Directory {
+  final Directory _directory;
+  _BusyDirectory(this._directory);
+
+  @override
+  String get path => _directory.path;
+
+  @override
+  Directory get absolute => _directory.absolute;
+
+  @override
+  Stream<FileSystemEntity> list({
+    bool recursive = false,
+    bool followLinks = true,
+  }) => Stream.error(_tooManyOpen);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}

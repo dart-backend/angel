@@ -155,8 +155,12 @@ class HostnameRouter {
   /// The apps that a router has started, of each app whose requests it routes.
   static final Expando<_Hosted> _hosted = Expando('hosted');
 
-  /// The apps that any router has started.
-  static final Expando<bool> _startedByRouter = Expando('started by router');
+  /// How many starts of an app are of routers: those in progress, and those
+  /// that are not stopped.
+  static final Expando<int> _routerStarts = Expando('router starts');
+
+  static void _countStart(Angel app, int change) =>
+      _routerStarts[app] = (_routerStarts[app] ?? 0) + change;
 
   /// Starts the apps that this was given, not those of `creators`, for the
   /// requests of [app], before it serves:
@@ -182,13 +186,13 @@ class HostnameRouter {
     var starting = hosted.starting[app];
     if (starting == null) {
       // By something else, which stops it too.
-      if (app.isStarted && _startedByRouter[app] != true) return;
+      if (app.isStarted && (_routerStarts[app] ?? 0) == 0) return;
       if (main.isClosing) throw AngelHttpException.unavailable();
       if (!hosted.isHooked) {
         hosted.isHooked = true;
         main.shutdownHooks.add((_) => hosted.stop());
       }
-      _startedByRouter[app] = true;
+      _countStart(app, 1);
       starting = hosted.starting[app] = _run(zone, () async {
         try {
           var start = await app.runStartupHooks();
@@ -198,6 +202,9 @@ class HostnameRouter {
             throw AngelHttpException.unavailable();
           }
           hosted.started[app] = start;
+        } catch (_) {
+          _countStart(app, -1);
+          rethrow;
         } finally {
           hosted.starting.remove(app)?.ignore();
         }
@@ -273,6 +280,9 @@ class _Hosted {
   /// they are started.
   Future<void> stop() {
     isStopped = true;
+    for (var app in started.keys) {
+      HostnameRouter._countStart(app, -1);
+    }
     return Future.wait([
       for (var MapEntry(key: app, value: start) in started.entries)
         app.stop(start: start),

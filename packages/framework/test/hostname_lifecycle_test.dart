@@ -129,6 +129,23 @@ void main() {
     expect(events, ['start', 'started', 'stop', 'service closed']);
   });
 
+  test('one started by its own driver once the router failed to is left to '
+      'that', () async {
+    var isReady = false;
+    api.startupHooks.add((app) {
+      if (!isReady) throw StateError('not ready');
+    });
+    main.fallback(HostnameRouter(apps: {'api.test': api}).handleRequest);
+    await driver.startServer();
+    expect((await get('api.test')).$1, 500);
+    isReady = true;
+    var own = AngelHttp(api);
+    await own.startServer();
+    expect(await get('api.test'), (200, 'api'));
+    await own.close();
+    expect(events, containsAllInOrder(['stop', 'service closed']));
+  });
+
   test('one of two main apps stops with the last', () async {
     main.fallback(HostnameRouter(apps: {'api.test': api}).handleRequest);
     await driver.startServer();

@@ -373,8 +373,9 @@ class Http2ResponseContext extends ResponseContext<ServerTransportStream> {
   /// It is cancelled if the client resets the stream, or this is closed.
   Future<void> _pipe(Stream<List<int>> source) async {
     var pump = _pump;
-    // One whose streams are done sends the rest, then ends.
-    while (pump != null && pump.isEnding) {
+    // One whose streams are done sends the rest, then ends. If the client left
+    // meanwhile, it stays, and drops this one too.
+    while (pump != null && pump.isEnding && !pump.isGone) {
       await pump.sent;
       pump = _pump;
       if (_isClosed) return source.drop();

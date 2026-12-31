@@ -216,6 +216,32 @@ void main() {
     expect(errors, isEmpty);
   });
 
+  test(
+    'a stream added as another ends is dropped if the client leaves',
+    () async {
+      var added = Completer<void>(), done = Completer<void>();
+      var second = StreamController<List<int>>();
+      app.get('/', (req, res) async {
+        // One chunk, more than the client takes.
+        var first = res.addStream(Stream.value(Uint8List(_mb)));
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        var next = res.addStream(second.stream);
+        added.complete();
+        await Future.wait([first, next]);
+        done.complete();
+      });
+      var stream = request();
+      var messages = StreamIterator(stream.incomingMessages);
+      expect(await messages.moveNext(), isTrue);
+      await added.future;
+      stream.terminate();
+      // Without timers running, as in an endless loop, this would not time out.
+      await done.future.timeout(const Duration(seconds: 5));
+      expect(second.hasListener, isFalse);
+      expect(errors, isEmpty);
+    },
+  );
+
   test('a stream that the handler does not wait for is cut off', () async {
     var events = StreamController<List<int>>()..add('1'.codeUnits);
     app.get('/', (req, res) async {

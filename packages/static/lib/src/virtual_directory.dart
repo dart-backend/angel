@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert' show HtmlEscape, HtmlEscapeMode;
+import 'dart:io' show PathAccessException;
 import 'dart:math' show max, min;
 
 import 'package:angel3_framework/angel3_framework.dart';
@@ -274,7 +275,7 @@ class VirtualDirectory {
       try {
         // Before anything is written, which an error could not take back.
         entities = await directory.list(followLinks: false).toList();
-      } on FileSystemException catch (e, st) {
+      } on PathAccessException catch (e, st) {
         throw _unreadable(directory, e, st);
       }
 
@@ -420,7 +421,7 @@ class VirtualDirectory {
     }
   }
 
-  /// The error of a file or directory that the server may not read.
+  /// The error of a file or directory that the server has no permission to read.
   AngelHttpException _unreadable(
     FileSystemEntity entity,
     FileSystemException error,
@@ -515,9 +516,12 @@ class VirtualDirectory {
     try {
       // Before the headers are sent, which an error could not take back.
       await (await file.open()).close();
-    } on FileSystemException catch (e, st) {
-      if (!await file.exists()) throw AngelHttpException.notFound();
+    } on PathAccessException catch (e, st) {
       throw _unreadable(file, e, st);
+    } on FileSystemException {
+      if (!await file.exists()) throw AngelHttpException.notFound();
+      // Another fault, such as too many open files, which may pass: a 500.
+      rethrow;
     }
     if (useBuffer == true) res.useBuffer();
 
@@ -529,7 +533,10 @@ class VirtualDirectory {
     var ranges = req.headers!['range'] ?? const <String>[];
     var range = ranges.length == 1 ? ranges.single : null;
 
-    if (ignoreRange || range?.startsWith('bytes=') != true) {
+    // Nor is one of a file that is sent with another status, as an error page.
+    if (ignoreRange ||
+        res.statusCode != 200 ||
+        range?.startsWith('bytes=') != true) {
       beforeWholeFile(req, res);
       if (isTypeSet) {
         // As `streamFile`, which sets the type by the name of the file. The body
