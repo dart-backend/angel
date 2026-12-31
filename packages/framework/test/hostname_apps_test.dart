@@ -84,6 +84,29 @@ void main() {
       expect((await get('/db')).body, '"request"');
     });
 
+    test('what is made of what its app has, and the main one after it, of '
+        'its own', () async {
+      hosted.container.registerSingleton(Db('hosted'));
+      var made = <String>[];
+      bool make(RequestContext req, ResponseContext res) {
+        made.add(req.container!.make<List<Db>>().single.name);
+        return true;
+      }
+
+      app = Angel(logger: Logger.detached('main'))
+        ..container.registerSingleton(Db('main'))
+        ..container.registerLazySingleton<List<Db>>((c) => [c.make<Db>()])
+        ..fallback((req, res) => req.path != 'before' || make(req, res))
+        ..fallback(HostnameRouter(apps: {'hosted.test': hosted}).handleRequest)
+        ..fallback(make);
+      hosted.fallback(make);
+      await get('/');
+      expect(made, ['hosted', 'main']);
+      made.clear();
+      await get('/before');
+      expect(made, ['main', 'hosted', 'main']);
+    });
+
     test('a value of the configuration of its app', () async {
       app.configuration['title'] = 'main';
       hosted
@@ -140,6 +163,20 @@ void main() {
     test('of the main app alone run for its own responses', () async {
       expect((await get('/next')).headers.value('x-hosted'), isNull);
       expect(ran, ['main main']);
+    });
+
+    test('of the main app have what the request registered', () async {
+      var names = <String>[];
+      app.responseFinalizers.add((req, res) async {
+        names.add(req.container!.make<Db>().name);
+      });
+      hosted.get('/', (req, res) {
+        req.container!.registerSingleton(Db('request'));
+        res.write('sent');
+        return res.close();
+      });
+      await get('/');
+      expect(names, ['request']);
     });
 
     test('run also if the main app has none', () async {

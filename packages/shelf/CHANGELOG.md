@@ -7,6 +7,7 @@
 * **Security:** `req.ip` of an `AngelShelf` is the client's address, not `127.0.0.1`, which let `enforceIp` of `angel3_auth` accept stolen JWTs. Users must sign in again. If the shelf adapter does not give the address, it stays `127.0.0.1`, with a warning
 * **Security:** With `angel3_auth` 10.4.0, a login that is refused after its `callback` wrote the JWT no longer sends that JWT
 * **Security:** With `AngelShelf`, a path that starts with `//` is a `404`, or is passed on by `AngelShelf.middleware`. `//admin/x` was routed to `/admin/x`, past a proxy that blocks paths under `/admin`
+* **Security:** With `AngelShelf`, `req.hostname` is of the full URL that a client may send as its target, also if the request has another `Host`. With both, a client could reach another app of a `HostnameRouter` than the one a proxy had checked
 * **Cookies:** `AngelShelf` sends the cookies of a response, so logins and logouts work. `embedShelf` sends each cookie in its own header, and keeps those Angel set
 * **Cookies:** With `embedShelf`, a handler gets all the cookies of a request, also over HTTP/2
 * **Streams:** `await res.addStream(...)` and `res.streamFile` work with `AngelShelf`. The status, headers and cookies cannot change after that. If the handler or stream fails, the connection fails

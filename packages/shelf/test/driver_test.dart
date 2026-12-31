@@ -570,5 +570,57 @@ void main() {
       expect(headers, contains(' 200 '));
       expect(json.decode(body), startsWith('127.0.0.1'));
     });
+
+    group('the hostname is', () {
+      Future<Object?> hostname(String request) async {
+        app.get('/', (req, res) => req.hostname);
+        await serve();
+        var (headers, body) = await send(request);
+        expect(headers, contains(' 200 '));
+        return json.decode(body);
+      }
+
+      for (var (name, request, host) in [
+        ('of a full URL', 'GET http://a.b/ HTTP/1.0\r\nHost: x.y', 'a.b'),
+        (
+          'of a full URL with a port',
+          'GET http://u@[::1]:81/ HTTP/1.0\r\nHost: x.y',
+          '[::1]:81',
+        ),
+        (
+          'of a full URL, not X-Forwarded-Host',
+          'GET http://a.b/ HTTP/1.0\r\nHost: x.y\r\nX-Forwarded-Host: c.d',
+          'a.b',
+        ),
+        (
+          'of a full URL, with an invalid X-Forwarded-Host',
+          'GET http://a.b/ HTTP/1.0\r\nHost: x.y\r\nX-Forwarded-Host: [',
+          'a.b',
+        ),
+        ('else the Host', 'GET / HTTP/1.0\r\nHost: X.y:80', 'X.y:80'),
+        (
+          'the Host, not X-Forwarded-Host',
+          'GET / HTTP/1.0\r\nHost: x.y\r\nX-Forwarded-Host: c.d:443\r\n'
+              'X-Forwarded-Proto: https',
+          'x.y',
+        ),
+      ]) {
+        test(name, () async => expect(await hostname(request), host));
+      }
+    });
+
+    test('a full URL leads to the app of its host', () async {
+      Angel named(String name) => Angel()..get('/', (req, res) => name);
+      app.fallback(
+        HostnameRouter(
+          apps: {'public.test': named('public'), 'admin.test': named('admin')},
+        ).handleRequest,
+      );
+      await serve();
+      var (_, body) = await send(
+        'GET http://public.test/ HTTP/1.0\r\nHost: admin.test',
+      );
+      expect(json.decode(body), 'public');
+    });
   });
 }

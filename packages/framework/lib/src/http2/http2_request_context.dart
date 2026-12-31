@@ -106,10 +106,12 @@ class Http2RequestContext extends RequestContext<ServerTransportStream?> {
       // Apply the session only now that the cookie headers have been read.
       // An unknown id gets a fresh session rather than adopting the
       // client-chosen id, which would allow session fixation.
-      var sessionId = cookies
-          .firstWhereOrNull((c) => c.name == 'DARTSESSID')
-          ?.value;
-      var session = sessionId == null ? null : sessions[sessionId];
+      // A browser may send several, as one of an older version for a path such
+      // as `/auth`, which comes first: the first of a session counts.
+      var session = cookies
+          .where((c) => c.name == 'DARTSESSID')
+          .map((c) => sessions[c.value])
+          .firstWhereOrNull((session) => session != null);
       if (session is Http2Session) session.markKnown();
       req._session = session;
       // A new session is only created once `session` is read, like dart:io:

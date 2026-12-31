@@ -327,4 +327,97 @@ void main() {
       await sub.cancel();
     });
   });
+
+  for (var compressed in [false, true]) {
+    for (var aborts in [false, true]) {
+      test('${aborts ? 'abort' : 'addError'} during '
+          '${compressed ? 'a compressed' : 'an uncompressed'} stream closes '
+          'the connection', () async {
+        if (compressed) app.encoders['gzip'] = gzip.encoder;
+        var cancelled = Completer<void>(), closed = Completer<void>();
+        Object? thrown;
+        app.get('/', (req, res) async {
+          req.shutdownHooks.add(closed.complete);
+          var source = StreamController<List<int>>(
+            onCancel: cancelled.complete,
+          );
+          var added = res.addStream(source.stream);
+          source.add(utf8.encode('part'));
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+          try {
+            aborts
+                ? await res.abort(StateError('boom'))
+                : res.addError(StateError('boom'));
+          } catch (e) {
+            thrown = e;
+          }
+          await added;
+        });
+        var socket = await connect(
+          await start(),
+          'GET / HTTP/1.1\r\nHost: a\r\nAccept-Encoding: gzip\r\n\r\n',
+        );
+        var got = await latin1.decoder
+            .bind(socket)
+            .join()
+            .timeout(const Duration(seconds: 5));
+        expect(thrown, isNull);
+        // Not ended as if it were whole.
+        expect(got, isNot(endsWith('0\r\n\r\n')));
+        await cancelled.future.timeout(const Duration(seconds: 5));
+        await closed.future.timeout(const Duration(seconds: 5));
+      });
+    }
+  }
+
+  test('an uncompressed stream that fails closes the connection', () async {
+    Object? caught;
+    app.get('/', (req, res) async {
+      try {
+        await res.addStream(
+          Stream.fromFutures([
+            Future.value(utf8.encode('part')),
+            Future.delayed(
+              const Duration(milliseconds: 20),
+              () => throw StateError('failed'),
+            ),
+          ]),
+        );
+      } catch (e) {
+        caught = e;
+        rethrow;
+      }
+    });
+    var got = await send(await start(), '/');
+    expect(got, isNot(endsWith('0\r\n\r\n')));
+    expect(caught, isStateError);
+  });
+
+  test('an uncompressed stream that is not waited for ends with the '
+      'response', () async {
+    var cancelled = Completer<void>();
+    app.get('/', (req, res) async {
+      var source = StreamController<List<int>>(onCancel: cancelled.complete);
+      res.write('a');
+      unawaited(res.addStream(source.stream));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      source.add(utf8.encode('b'));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    });
+    var got = await send(await start(), '/');
+    expect(got, allOf(contains('a\r\n'), contains('b\r\n')));
+    expect(got, endsWith('0\r\n\r\n'));
+    await cancelled.future.timeout(const Duration(seconds: 5));
+  });
+
+  test('abort in a handler returns', () async {
+    var closed = Completer<void>();
+    app.get('/', (req, res) async {
+      req.shutdownHooks.add(closed.complete);
+      res.write('part');
+      await res.abort(StateError('boom'));
+    });
+    expect(await send(await start(), '/'), isNot(endsWith('0\r\n\r\n')));
+    await closed.future.timeout(const Duration(seconds: 5));
+  });
 }

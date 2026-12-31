@@ -100,10 +100,7 @@ Future<void> finalizeInApps(RequestContext req, ResponseContext res) async {
       await finalizer(req, res);
     } else {
       // Of the main app, while the handler of another runs.
-      await container.runScoped(() async {
-        container.overlay(main.container);
-        await finalizer(req, res);
-      });
+      await container.runWithoutOverlays(() async => finalizer(req, res));
     }
   }
 }

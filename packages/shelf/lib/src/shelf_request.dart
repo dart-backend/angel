@@ -114,11 +114,35 @@ class ShelfRequestContext extends RequestContext {
     return _cookies!;
   }
 
+  /// The host, and the port if it is given, that the request is for: that of its
+  /// target, if that is a full URL, whatever its `Host` header is (RFC 9112,
+  /// section 3.2.2), as a proxy in front of the app may have checked it.
+  ///
+  /// One of an `X-Forwarded-Host` header, which any client can send, and which
+  /// `dart:io` puts into the [shelf.Request.requestedUri], does not count. If it
+  /// is the same as that of the target, the two cannot be told apart, and the
+  /// `Host` header counts.
   @override
   String get hostname {
-    if (rawRequest.headers['host'] case var host?) return host;
-    var authority = rawRequest.requestedUri.authority;
-    return authority.isEmpty ? 'localhost' : authority;
+    var uri = rawRequest.requestedUri, host = rawRequest.headers['host'];
+    if (host != null) {
+      var forwarded = rawRequest.headersAll['x-forwarded-host']?.first;
+      if (uri.host.isEmpty ||
+          _isHostOf(uri, host) ||
+          (forwarded != null && _isHostOf(uri, forwarded))) {
+        return host;
+      }
+    }
+    if (uri.host.isEmpty) return 'localhost';
+    var name = uri.host.contains(':') ? '[${uri.host}]' : uri.host;
+    return uri.hasPort ? '$name:${uri.port}' : name;
+  }
+
+  /// Whether [uri] is of [host], a value of a header. One that is invalid is
+  /// not: no URI was made of it.
+  static bool _isHostOf(Uri uri, String host) {
+    var other = Uri.tryParse('${uri.scheme}://$host');
+    return other != null && other.host == uri.host && other.port == uri.port;
   }
 
   @override

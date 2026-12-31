@@ -6,6 +6,7 @@
 
 * **Breaking:** The apps of a `HostnameRouter` start on the first request for their hostname, and stop with the app that uses the router. Before, their hooks never ran, and their services never closed. Remove any code that does this itself, unless it has started the app before the first request
 * **Breaking:** `redirectTo` and `redirectToAction` encode the values of `params`, so do not encode them yourself. Text such as `José` was a `500`, and `?`, `#` or `%` led to the wrong page
+* **Breaking:** Lazy singletons that a request has made of the main app's container are not shared with the handlers of a `HostnameRouter`'s app, which get their own, as each may use another database. To share an object, register it in `req.container` with `registerSingleton`
 
 ### Changes in 10.7.0
 
@@ -31,12 +32,15 @@
 * **Security:** Over HTTP/2, `req.session.destroy()` ends the session. It did nothing, so a user who had logged out stayed logged in. `isNew` and `onTimeout` of a session work too
 * **Security:** Over HTTP/2, a stream sent as a response, such as a file, is read as fast as the client takes it, and cancelled if the client leaves. It was read into memory, so slow clients could use up the server's memory
 * **Security:** Over HTTP/2, `req.hostname` and `req.uri` are of the `:authority`, also if the request has another `Host`. With both, a client could reach another app of a `HostnameRouter` than the one a proxy had checked
+* **Security:** Over HTTP/1, `req.hostname` is of the full URL that a client may send as its target, also if the request has another `Host`. With both, a client could reach another app of a `HostnameRouter` than the one a proxy had checked
 * **Security:** If a response finalizer fails after a handler with `useBuffer` returned a value, the client gets the error. It got the value, with a `200`
 * **Security:** All `shutdownHooks` of a request run, also if one fails. Those after it did not, so what they release, such as database connections, stayed in use
 * **Security:** `AngelHttp.custom` sends its `headers`, in place of the server's defaults of the same names, except a `content-type`, as each response has its own. They were ignored
 * **Security:** A `server` header given to `addResponseHeader` replaces `Server: Angel3`, over HTTP/1 and HTTP/2, so an app can hide its framework. It was ignored
-* **Sessions:** Over HTTP/2, the session cookie is for all paths. One set at `/auth/login` was only sent to pages under `/auth`, so users looked logged out elsewhere
+* **Sessions:** Over HTTP/2, the session cookie is for all paths. One set at `/auth/login` was only sent to pages under `/auth`, so users looked logged out elsewhere. If a browser also sends an old session cookie, the one of a session that exists counts
 * **Response finalizers:** They can rewrite `res.buffer` also after a handler returned a value or closed the response. That failed, and an empty body was sent
+* **Failing a response:** Over HTTP/1, `res.addError` and `res.abort` close the connection also while a stream is being sent. They threw, and the client waited for ever. `res.abort` in a handler returns, where it never did
+* **Streams:** Over HTTP/1, a response ends if its handler did not wait for `res.addStream`, and the stream is cancelled. The client waited for ever
 * **Error pages:** If the handler of a buffered response fails, what it wrote is dropped. It was sent before the error page
 * **Redirects:** `redirectTo` and `redirectToAction` send a path that starts with `/`. Without it, they led to the wrong page from any path with more than one segment
 * **Redirects:** `redirectToAction` without `params` leads to the action, not to the root of its controller. Parameters in the controller's own path are filled in too. If one is missing, it throws an `ArgumentError`

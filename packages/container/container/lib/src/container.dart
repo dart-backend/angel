@@ -24,6 +24,12 @@ class Container {
   /// The container that this is a view of, for [overlay], or this itself.
   late final Container _origin;
 
+  /// Whether this is a view that [overlay] added.
+  final bool _isOverlay;
+
+  /// Those of [overlay] that are not over, the first added first.
+  final List<_Overlay> _overlays = [];
+
   /// Creates a container without a parent.
   Container(Reflector reflector) : this._(reflector, null);
 
@@ -34,19 +40,35 @@ class Container {
       _factories = {},
       _madeTypes = {},
       _overridableTypes = {},
-      _namedSingletons = {} {
+      _namedSingletons = {},
+      _isOverlay = false {
     _origin = this;
   }
 
   /// [source], with what is registered in it, now and later, but another
   /// parent.
-  Container._view(Container source, this._parent)
+  Container._view(Container source)
     : reflector = source.reflector,
       _singletons = source._singletons,
       _factories = source._factories,
       _madeTypes = source._madeTypes,
       _overridableTypes = source._overridableTypes,
-      _namedSingletons = source._namedSingletons {
+      _namedSingletons = source._namedSingletons,
+      _isOverlay = true {
+    _origin = source._origin;
+  }
+
+  /// [source], with other singletons and another parent.
+  Container._copy(
+    Container source,
+    this._parent,
+    this._singletons,
+    this._madeTypes,
+  ) : reflector = source.reflector,
+      _factories = source._factories,
+      _overridableTypes = source._overridableTypes,
+      _namedSingletons = source._namedSingletons,
+      _isOverlay = false {
     _origin = source._origin;
   }
 
@@ -79,12 +101,15 @@ class Container {
   /// WebSocket's request, of which each action is one: a handler can register
   /// a singleton for its action, as it does for an HTTP request, and again
   /// for the next action.
-  R runScoped<R>(R Function() body) {
+  R runScoped<R>(R Function() body) => _runIn(Container._child(_current), body);
+
+  /// Runs [body] with [scope] in place of this container.
+  R _runIn<R>(Container scope, R Function() body) {
     _anyScope = true;
     var outer = Zone.current[_scopesKey] as Map<Container, Container>?;
     var scopes = Map<Container, Container>.identity();
     if (outer != null) scopes.addAll(outer);
-    scopes[this] = Container._child(_current);
+    scopes[this] = scope;
     return runZoned(body, zoneValues: {_scopesKey: scopes});
   }
 
@@ -103,26 +128,24 @@ class Container {
   /// For a unit of work that a part of an app with a container of its own does,
   /// as a request that another app handles.
   ///
-  /// What a factory of [registerLazySingleton] made in this container, of a type
-  /// that [other] has too, is set aside until then.
+  /// What factories of [registerLazySingleton] made in this container is set
+  /// aside until then, and what they make meanwhile is dropped then, whatever
+  /// its type: each may have been made of what the other does not have. A
+  /// singleton of [registerSingleton] stays in either case.
   void Function() overlay(Container other) {
     var current = _current;
     if (!identical(current, this)) return current.overlay(other);
 
     var views = <Container>[];
     for (Container? c = other._current; c != null; c = c._parent) {
-      views.add(Container._view(c, null));
+      views.add(Container._view(c));
     }
     for (var i = 0; i < views.length - 1; i++) {
       views[i]._parent = views[i + 1];
     }
 
-    Map<Type, dynamic> takeMade() => {
-      for (var type in _madeTypes.where(views.first.has).toList())
-        if (_madeTypes.remove(type)) type: _singletons.remove(type),
-    };
-
-    var aside = takeMade();
+    var added = _Overlay(_takeMade());
+    _overlays.add(added);
     views.last._parent = _parent;
     _parent = views.first;
 
@@ -137,13 +160,60 @@ class Container {
       }
       before._parent = views.last._parent;
       views.last._parent = null;
-      takeMade();
-      aside.forEach((type, object) {
+
+      _takeMade();
+      var i = _overlays.indexOf(added);
+      _overlays.removeAt(i);
+      if (i < _overlays.length) {
+        // For the end of the one after it: what that set aside was made here.
+        _overlays[i].aside = added.aside;
+        return;
+      }
+      added.aside.forEach((type, object) {
         if (_singletons.containsKey(type)) return;
         _singletons[type] = object;
         _madeTypes.add(type);
       });
     };
+  }
+
+  /// Removes what factories of [registerLazySingleton] made in this container,
+  /// and returns it.
+  Map<Type, dynamic> _takeMade() {
+    var made = {for (var type in _madeTypes) type: _singletons.remove(type)};
+    _madeTypes.clear();
+    return made;
+  }
+
+  /// Runs [body] as [runScoped] does, but without what [overlay] has added to
+  /// this container and its parents: with what is registered in them, and what
+  /// was made before.
+  ///
+  /// For work of the app itself while a part of it still does its own.
+  R runWithoutOverlays<R>(R Function() body) =>
+      _runIn(Container._child(_current._withoutOverlays()), body);
+
+  Container _withoutOverlays() {
+    var parent = _parent;
+    while (parent != null && parent._isOverlay) {
+      parent = parent._parent;
+    }
+    var bare = parent?._withoutOverlays();
+    if (identical(bare, _parent)) return this;
+    var made = _overlays.isEmpty ? const <Type, dynamic>{} : _overlays[0].aside;
+    return Container._copy(
+      this,
+      bare,
+      {
+        ...made,
+        for (var MapEntry(:key, :value) in _singletons.entries)
+          if (!_madeTypes.contains(key)) key: value,
+      },
+      {
+        for (var type in made.keys)
+          if (!_singletons.containsKey(type) || _madeTypes.contains(type)) type,
+      },
+    );
   }
 
   /// Determines if the container has an injection of the given type.
@@ -179,21 +249,33 @@ class Container {
   /// counts where that factory is registered. If [ancestor] is no parent of
   /// this container, all of its parents count.
   ///
+  /// What an [overlay] added does not count either, as it is of another app. If
+  /// [ancestor] is only a parent because of one, it ends there.
+  ///
   /// It tells what is registered for a request, whose container is a child of
   /// that of the app, from what the app gives every request.
   bool hasBelow<T>(Container ancestor, [Type? type]) {
     var t2 = type ?? T, end = ancestor._current._origin;
+    // Whether the ancestor was found in an overlay, and the type after it: that
+    // only counts if the ancestor is a parent itself too, further on.
+    var isPastView = false, isAfterView = false;
     for (
       Container? search = _current;
-      search != null &&
-          !identical(search._origin, ancestor._origin) &&
-          !identical(search._origin, end);
+      search != null;
       search = search._parent
     ) {
-      if (search._factories.containsKey(t2) ||
+      var isEnd =
+          identical(search._origin, ancestor._origin) ||
+          identical(search._origin, end);
+      if (search._isOverlay) {
+        isPastView |= isEnd;
+      } else if (isEnd) {
+        return isAfterView;
+      } else if (search._factories.containsKey(t2) ||
           (search._singletons.containsKey(t2) &&
               !search._madeTypes.contains(t2))) {
-        return true;
+        if (!isPastView) return true;
+        isAfterView = true;
       }
     }
     return false;
@@ -652,6 +734,14 @@ class Container {
     _namedSingletons[name] = object;
     return object;
   }
+}
+
+/// One that [Container.overlay] added.
+class _Overlay {
+  /// The lazy singletons that the container had made before.
+  Map<Type, dynamic> aside;
+
+  _Overlay(this.aside);
 }
 
 /// A singleton or a factory, [value], of [container], for

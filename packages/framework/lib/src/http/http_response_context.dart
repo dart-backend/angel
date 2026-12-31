@@ -57,9 +57,8 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
   Future<void> abort(Object error, [StackTrace? stackTrace]) async {
     if (_isDetached || _isClosed) return;
     _isClosed = true;
-    await _encoded?.stop();
-    rawResponse.addError(abortErrorOf(error), stackTrace);
-    await rawResponse.done.then((_) {}, onError: (_) {});
+    await _sink.stop();
+    _fail(error, stackTrace);
     await super.close();
   }
 
@@ -86,11 +85,19 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
   void addError(Object error, [StackTrace? stackTrace]) {
     if (!_isDetached && !_isClosed) {
       _isClosed = true;
-      rawResponse.addError(abortErrorOf(error), stackTrace);
-      // Its failure is this error, reported below, not another.
-      rawResponse.done.then((_) {}, onError: (_) {});
+      // The raw response takes no error while a stream is added to it.
+      _sink.isAdding
+          ? _sink.stop().then((_) => _fail(error, stackTrace))
+          : _fail(error, stackTrace);
     }
     super.addError(error, stackTrace);
+  }
+
+  void _fail(Object error, StackTrace? stackTrace) {
+    rawResponse.addError(abortErrorOf(error), stackTrace);
+    // Its failure is this error, not another. Not to be waited for: it is one
+    // of the zone of the server, which never reaches that of a handler.
+    rawResponse.done.then((_) {}, onError: (_) {});
   }
 
   @override
@@ -125,8 +132,8 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
   /// which many clients do not decode past the first.
   Sink<List<int>>? _encoderSink;
 
-  /// What the encoder writes to.
-  _HttpResponseSink? _encoded;
+  /// What the encoder writes to, and streams are added to.
+  late final _HttpResponseSink _sink = _HttpResponseSink(rawResponse);
 
   bool _openStream() {
     if (!_streamInitialized) {
@@ -153,9 +160,7 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
 
       if (encoding != null) {
         rawResponse.contentLength = -1;
-        _encoderSink = encoding.encoder.startChunkedConversion(
-          _encoded = _HttpResponseSink(rawResponse),
-        );
+        _encoderSink = encoding.encoder.startChunkedConversion(_sink);
       } else if (headers.containsKey('content-length')) {
         rawResponse.contentLength =
             int.tryParse(headers['content-length']!) ??
@@ -307,10 +312,7 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
     if (discards != _discards) return stream.drop();
 
     if (_omitsBody) return stream.drop();
-    var sink = _encoderSink;
-    if (sink == null) return rawResponse.addStream(stream);
-
-    return _encoded!.addStream(stream, sink);
+    return _sink.addStream(stream, _encoderSink);
   }
 
   @override
@@ -379,10 +381,10 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
 
   /// Sends what is left of an unbuffered response, and closes it.
   Future<void> _closeStream() {
-    if (_encoded case var encoded? when encoded.isAdding) {
+    if (_sink.isAdding) {
       // A stream added is not waited for, as by a handler that did not.
       _isClosed = true;
-      return encoded.stop().then((_) => _closeStream());
+      return _sink.stop().then((_) => _closeStream());
     }
     // Outside the try below: an invalid header must fail the response
     // (leaving it open for the error handler), not be swallowed with the raw
@@ -411,7 +413,8 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
 }
 
 /// Writes encoder output to an [HttpResponse], directly or, while a stream is
-/// added, through that, as `dart:io` takes nothing else then.
+/// added, through that, as `dart:io` takes nothing else then. A stream that is
+/// not encoded is added through this too, so that it can be stopped.
 class _HttpResponseSink implements Sink<List<int>> {
   final HttpResponse response;
 
@@ -441,12 +444,12 @@ class _HttpResponseSink implements Sink<List<int>> {
   @override
   void close() {}
 
-  /// Gives [source] to [encoder], which writes to this, as fast as the client
-  /// takes it. It is cancelled if the client leaves, as `dart:io` cancels a
+  /// Gives [source] to [encoder], which writes to this, or, without one, sends
+  /// it as it is, as fast as the client takes it. It is cancelled if the client leaves, as `dart:io` cancels a
   /// stream that it is given.
   Future<void> addStream(
     Stream<List<int>> source,
-    Sink<List<int>> encoder,
+    Sink<List<int>>? encoder,
   ) async {
     if (isAdding) {
       throw StateError('A stream is being added to the response already.');
@@ -454,14 +457,25 @@ class _HttpResponseSink implements Sink<List<int>> {
     (Object, StackTrace)? failure;
     var out = StreamController<List<int>>(sync: true);
     void end([Object? error, StackTrace? stackTrace]) {
-      if (error != null) failure ??= (error, stackTrace ?? StackTrace.empty);
-      if (!out.isClosed) out.close();
+      if (out.isClosed) return;
+      if (error != null) {
+        if (encoder == null) {
+          // As if the source were added itself: it fails the raw response.
+          out.addError(error, stackTrace);
+        } else {
+          failure ??= (error, stackTrace ?? StackTrace.empty);
+        }
+      }
+      out.close();
     }
 
     out
       ..onListen = () {
         _source = source.listen(
           (chunk) {
+            // Stopped, and not cancelled yet.
+            if (out.isClosed) return;
+            if (encoder == null) return out.add(chunk);
             try {
               encoder.add(chunk);
             } catch (e, st) {

@@ -36,10 +36,22 @@ class HttpRequestContext extends RequestContext<HttpRequest?> {
     return rawRequest?.headers;
   }
 
+  /// The host, and the port if it is given, that the request is for: that of its
+  /// target, if that is a full URL, whatever its `Host` header is (RFC 9112,
+  /// section 3.2.2), as a proxy in front of the app may have checked it.
   @override
   String get hostname {
-    return rawRequest?.headers.value('host') ?? 'localhost';
+    var request = _io;
+    if (request == null) return 'localhost';
+    if (request is! MockHttpRequest && uri.host.isNotEmpty) {
+      return uri.hasPort ? '${_hostOf(uri)}:${uri.port}' : _hostOf(uri);
+    }
+    return request.headers.value('host') ?? 'localhost';
   }
+
+  /// The host of [uri] as in a `Host` header: an IPv6 address is in brackets.
+  static String _hostOf(Uri uri) =>
+      uri.host.contains(':') ? '[${uri.host}]' : uri.host;
 
   /// The underlying [HttpRequest] instance underneath this context.
   @override

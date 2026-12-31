@@ -4,7 +4,8 @@
 
 ### New in 10.4.0
 
-* **Overlays:** `Container.overlay` has a container look in another one before its parents, until the function it returns is called. `angel3_framework` 10.7.0 uses it for the apps of a `HostnameRouter`
+* **Overlays:** `Container.overlay` has a container look in another one before its parents, until the function it returns is called. `angel3_framework` 10.7.0 uses it for the apps of a `HostnameRouter`. Lazy singletons made before are set aside meanwhile, and `hasBelow` does not count what the other container has
+* **Overlays:** `Container.runWithoutOverlays` runs a function that does not see the other container
 
 ## 10.3.0
 

@@ -408,6 +408,65 @@ void main() {
     }
   });
 
+  test('the host of an HTTP/1 request is that of a full URL', () async {
+    app.get('/', (req, res) => req.hostname);
+    var driver = await http1();
+    for (var (target, host) in [
+      ('http://public.test/', 'public.test'),
+      ('http://public.test:8080', 'public.test:8080'),
+      ('http://user@public.test/', 'public.test'),
+      ('http://[::1]:81/', '[::1]:81'),
+      ('/', 'admin.test:80'),
+      ('/?a=http://public.test/', 'admin.test:80'),
+    ]) {
+      var got = await raw(
+        driver,
+        'GET $target HTTP/1.1\r\nHost: admin.test:80\r\n'
+        'Connection: close\r\n\r\n',
+      );
+      expect(got, contains('"$host"'), reason: target);
+    }
+  });
+
+  test('a full URL leads to the app of its host', () async {
+    Angel named(String name) => Angel()..get('/', (req, res) => name);
+    app.fallback(
+      HostnameRouter(
+        apps: {'public.test': named('public'), 'admin.test': named('admin')},
+      ).handleRequest,
+    );
+    expect(
+      await raw(
+        await http1(),
+        'GET http://public.test/ HTTP/1.1\r\nHost: admin.test\r\n'
+        'Connection: close\r\n\r\n',
+      ),
+      contains('"public"'),
+    );
+  });
+
+  test('a session is found after a cookie of an unknown one', () async {
+    app.get('/auth', (req, res) => req.session!.id);
+    var connection = await http2();
+    Future<_Got> get([String? cookie]) => read(
+      request(
+        connection,
+        '/auth',
+        headers: {'cookie': ?cookie},
+      ).incomingMessages,
+    );
+    var id = json.decode((await get()).body) as String;
+    for (var cookie in [
+      'DARTSESSID=old; DARTSESSID=$id',
+      'DARTSESSID=$id; DARTSESSID=old',
+    ]) {
+      var got = await get(cookie);
+      expect(json.decode(got.body), id, reason: cookie);
+    }
+    var other = json.decode((await get('DARTSESSID=old')).body);
+    expect(other, isNot(anyOf(id, 'old')));
+  });
+
   test('a session is of every path, over HTTP/2', () async {
     app.get('/auth/login', (req, res) => req.session!.id);
     var connection = await http2();

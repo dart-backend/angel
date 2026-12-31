@@ -87,6 +87,8 @@ child.make<Truck>(); // That of `other`, if it has one.
 end();
 ```
 
+Lazy singletons that `child` made before are set aside until then, and those made meanwhile are dropped, as they may depend on what only one of the containers has. Use `registerSingleton` for an object to share. `child.runWithoutOverlays` runs a function that does not see `other`.
+
 ### Scopes
 
 `runScoped` runs a function for which what it registers in the container is temporary: it is gone once the function is done, and other scopes that run at the same time don't see it.
