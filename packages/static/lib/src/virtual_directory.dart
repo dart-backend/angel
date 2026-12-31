@@ -96,7 +96,13 @@ class VirtualDirectory {
     if (req.method != 'GET' && req.method != 'HEAD') {
       return Future<bool>.value(true);
     }
-    var path = req.uri!.path.replaceAll(_straySlashes, '');
+    var uri = req.uri!;
+    // Of `//a/b`, which is not `/a/b`, nor, as some versions of the framework
+    // parse it, `/b` of the host `a`.
+    if (uri.path.startsWith('//') || (!uri.hasScheme && uri.host.isNotEmpty)) {
+      return Future<bool>.value(true);
+    }
+    var path = uri.path.replaceAll(_straySlashes, '');
 
     if (!_isUnderPrefix(path)) {
       return Future<bool>.value(true);
@@ -200,9 +206,6 @@ class VirtualDirectory {
     return await serveStat(absolute, path, stat, req, res);
   }
 
-  /// The [source], with its symbolic links resolved.
-  Future<String>? _realSource;
-
   /// Whether [absolute], with its symbolic links resolved, is in [source],
   /// or does not exist.
   Future<bool> _resolvesInSource(String absolute) async {
@@ -214,7 +217,8 @@ class VirtualDirectory {
       return true;
     }
     try {
-      root = await (_realSource ??= source.resolveSymbolicLinks());
+      // Each time, as a deployment may point a link at another directory.
+      root = await source.resolveSymbolicLinks();
     } on FileSystemException {
       return false;
     }
@@ -266,6 +270,14 @@ class VirtualDirectory {
     }
 
     if (allowDirectoryListing == true) {
+      List<FileSystemEntity> entities;
+      try {
+        // Before anything is written, which an error could not take back.
+        entities = await directory.list(followLinks: false).toList();
+      } on FileSystemException catch (e, st) {
+        throw _unreadable(directory, e, st);
+      }
+
       res.contentType = MediaType('text', 'html', {'charset': 'utf-8'});
       res
         ..write('<!DOCTYPE html>')
@@ -278,10 +290,6 @@ class VirtualDirectory {
 
       res.write('<li><a href="..">..</a></li>');
 
-      var entities = await directory
-          .list(followLinks: false)
-          .toList()
-          .then((l) => List.from(l));
       entities.sort((a, b) {
         if (a is Directory) {
           if (b is Directory) {
@@ -398,12 +406,35 @@ class VirtualDirectory {
   }) async {
     try {
       return await _sendFile(file, stat, req, res, ignoreRange: ignoreRange);
-    } catch (_) {
+    } catch (e) {
       // The error is not to be cached as the file is.
-      if (res.isOpen && !res.headersSent) removeFileHeaders(res);
+      if (res.isOpen && !res.headersSent) {
+        var range = res.headers['content-range'];
+        removeFileHeaders(res);
+        // Of which a 416 tells the size of the file.
+        if (range != null && e is AngelHttpException && e.statusCode == 416) {
+          res.headers['content-range'] = range;
+        }
+      }
       rethrow;
     }
   }
+
+  /// The error of a file or directory that the server may not read.
+  AngelHttpException _unreadable(
+    FileSystemEntity entity,
+    FileSystemException error,
+    StackTrace stackTrace,
+  ) {
+    _log.warning('Cannot read "${entity.path}"', error, stackTrace);
+    return AngelHttpException.forbidden();
+  }
+
+  /// Whether the client has the file as it is, by the conditions of [req], so
+  /// that a `304` is sent instead: called after the [callback], whose headers
+  /// the `304` has too.
+  @protected
+  bool isNotModified(RequestContext req, ResponseContext res) => false;
 
   /// Called before the whole file is sent, not a range of it, after the
   /// [callback]: to set headers that depend on how it is encoded.
@@ -414,7 +445,9 @@ class VirtualDirectory {
   /// sent instead: an error, or the result of the [callback].
   @protected
   void removeFileHeaders(ResponseContext res) {
-    res.headers.remove('accept-ranges');
+    res.headers
+      ..remove('accept-ranges')
+      ..remove('content-range');
   }
 
   /// Runs the [callback]. Whether the file is still to be sent.
@@ -447,17 +480,45 @@ class VirtualDirectory {
   }) async {
     res.headers['accept-ranges'] = 'bytes';
 
-    if (callback != null && !await _runCallback(file, req, res)) return false;
+    var isTypeSet = false;
+    if (callback != null) {
+      // A copy, to tell whether the callback set the type, even to the same.
+      var unset = switch (res.headers['content-type']) {
+        var type? => String.fromCharCodes(type.codeUnits),
+        null => null,
+      };
+      if (unset != null) res.headers['content-type'] = unset;
+      if (!await _runCallback(file, req, res)) return false;
+      isTypeSet = !identical(res.headers['content-type'], unset);
+    }
 
     var type =
         app.mimeTypeResolver.lookup(file.path) ?? 'application/octet-stream';
+    if (isTypeSet) {
+      type = res.headers['content-type'] ?? type;
+    } else {
+      res.contentType = MediaType.parse(type);
+    }
+
+    if (res.statusCode == 200 && isNotModified(req, res)) {
+      res.statusCode = 304;
+      return false;
+    }
+
     try {
       _ensureContentTypeAllowed(type, req);
     } on AngelHttpException {
       _varyByAccept(res);
       rethrow;
     }
-    res.contentType = MediaType.parse(type);
+
+    try {
+      // Before the headers are sent, which an error could not take back.
+      await (await file.open()).close();
+    } on FileSystemException catch (e, st) {
+      if (!await file.exists()) throw AngelHttpException.notFound();
+      throw _unreadable(file, e, st);
+    }
     if (useBuffer == true) res.useBuffer();
 
     if (req.headers == null) {
@@ -470,7 +531,15 @@ class VirtualDirectory {
 
     if (ignoreRange || range?.startsWith('bytes=') != true) {
       beforeWholeFile(req, res);
-      await res.streamFile(file);
+      if (isTypeSet) {
+        // As `streamFile`, which sets the type by the name of the file. The body
+        // is left out of the answer to a `HEAD` request.
+        res.contentLength = await file.length();
+        await res.addStream(file.openRead().cast<List<int>>());
+        await res.close();
+      } else {
+        await res.streamFile(file);
+      }
       return false;
     }
 

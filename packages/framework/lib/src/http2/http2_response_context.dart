@@ -55,6 +55,7 @@ class Http2ResponseContext extends ResponseContext<ServerTransportStream> {
        stream = endNoting(stream) {
     this.app = app;
     _targetUri = _req?.uri;
+    (this.stream as _EndNotingStream)._watch();
   }
 
   final List<Http2ResponseContext> _pushes = [];
@@ -96,6 +97,15 @@ class Http2ResponseContext extends ResponseContext<ServerTransportStream> {
   static bool endedByHandler(ServerTransportStream stream) =>
       _ended[stream] ?? false;
 
+  /// Whether the client of [stream] reset it, or disconnected, before its
+  /// response was ended, so that nothing can be sent on it: known once the
+  /// stream has a response context.
+  @internal
+  static bool clientLeft(ServerTransportStream stream) {
+    var noting = endNoting(stream) as _EndNotingStream;
+    return noting._isClosed && !endedByHandler(noting._stream);
+  }
+
   @override
   bool get isDetached => _isDetached;
 
@@ -124,13 +134,20 @@ class Http2ResponseContext extends ResponseContext<ServerTransportStream> {
 
   @override
   void useBuffer() {
-    _buffer = LockableBytesBuilder();
+    // What was written to one stays.
+    _buffer ??= LockableBytesBuilder();
   }
 
   /// Write headers, status, etc. to the underlying [stream].
   bool _openStream() {
     if (_streamInitialized) return false;
     validateHeaders();
+    _hasNoBody = statusCode == 204 || statusCode == 304;
+    // As if they were sent: a failure would be of no one's concern.
+    if (clientLeft(_raw)) {
+      _sentHeaders[_raw] = true;
+      return _streamInitialized = true;
+    }
 
     var headers = <Header>[Header.ascii(':status', statusCode.toString())];
 
@@ -150,7 +167,11 @@ class Http2ResponseContext extends ResponseContext<ServerTransportStream> {
 
     // Add all normal headers
     for (var key in this.headers.keys) {
-      headers.add(Header.ascii(key.toLowerCase(), this.headers[key]!));
+      var name = key.toLowerCase();
+      if (!DefaultResponseHeaders.isAllowed(name)) continue;
+      // A cache may take that of a 304 for the length of the file.
+      if (_hasNoBody && name == 'content-length') continue;
+      headers.add(Header.ascii(name, this.headers[key]!));
     }
 
     // The defaults of the driver that the response has none of, kept out of
@@ -271,9 +292,16 @@ class Http2ResponseContext extends ResponseContext<ServerTransportStream> {
   /// (RFC 9110); unlike dart:io, package:http2 does not drop it for us.
   ///
   /// Also one whose method an override made another: the client expects none.
-  bool get _omitBody => _isPush
-      ? _pushMethod == 'HEAD'
-      : _req?.method == 'HEAD' || _req?.originalMethod == 'HEAD';
+  bool get _omitBody =>
+      _hasNoBody || isHead || (!_isPush && _req?.originalMethod == 'HEAD');
+
+  /// Whether the status that was sent is one without a body.
+  bool _hasNoBody = false;
+
+  /// Of a pushed response, whether the pushed request is one, whichever that of
+  /// the page is.
+  @override
+  bool get isHead => _isPush ? _pushMethod == 'HEAD' : super.isHead;
 
   void _write(List<int> data) {
     if (_omitBody) return;
@@ -290,7 +318,7 @@ class Http2ResponseContext extends ResponseContext<ServerTransportStream> {
   void _send(List<int> data) {
     var pump = _pump;
     if (pump == null) {
-      stream.sendData(data);
+      if (!clientLeft(_raw)) stream.sendData(data);
     } else {
       pump.add(data);
     }
@@ -331,7 +359,8 @@ class Http2ResponseContext extends ResponseContext<ServerTransportStream> {
       await _commitOrThrow();
       if (discards != _discards || _isClosed) return stream.drop();
       _openStream();
-      if (!_omitBody) return _pipe(stream);
+      if (_omitBody || clientLeft(_raw)) return stream.drop();
+      return _pipe(stream);
     }
     await stream.forEach(add);
   }
@@ -371,7 +400,7 @@ class Http2ResponseContext extends ResponseContext<ServerTransportStream> {
   void _endPump(_BodyPump pump) {
     if (!identical(_pump, pump) || pump.isGone) return;
     _pump = null;
-    pump.late.forEach(stream.sendData);
+    pump.late.forEach(_send);
   }
 
   @override
@@ -647,7 +676,22 @@ class _EndNotingStream extends ServerTransportStream {
     () => Http2ResponseContext._ended[_stream] = true,
   );
 
+  /// Whether [_stream] takes no more, as it was ended, or its client left.
+  bool _isClosed = false;
+
+  bool _isWatched = false;
+
   _EndNotingStream(this._stream);
+
+  /// Notes from now on when [_isClosed].
+  void _watch() {
+    if (_isWatched) return;
+    _isWatched = true;
+    _stream.outgoingMessages.done.then(
+      (_) => _isClosed = true,
+      onError: (_) => _isClosed = true,
+    );
+  }
 
   @override
   int get id => _stream.id;

@@ -21,18 +21,24 @@ class DefaultResponseHeaders {
   /// sends it.
   final Map<String, List<String>> _values = {};
 
-  /// The headers that HTTP/2 responses do not get from the defaults, which
-  /// the HTTP/1 ones do: those HTTP/2 forbids (RFC 9113, section 8.2.2), and
-  /// `content-length`, which only a response knows, as it may compress its
-  /// body.
-  static const _notSent = {
+  /// The headers of a connection, which HTTP/2 forbids (RFC 9113, section
+  /// 8.2.2): a client fails a response that has one.
+  static const _ofConnection = {
     'connection',
     'keep-alive',
     'proxy-connection',
     'transfer-encoding',
     'upgrade',
-    HttpHeaders.contentLengthHeader,
   };
+
+  /// Whether an HTTP/2 response may have the header [name], in lowercase.
+  static bool isAllowed(String name) => !_ofConnection.contains(name);
+
+  /// Whether HTTP/2 responses get [name] from the defaults, as the HTTP/1 ones
+  /// do: not `content-length`, which only a response knows, as it may compress
+  /// its body.
+  static bool _isSent(String name) =>
+      isAllowed(name) && name != HttpHeaders.contentLengthHeader;
 
   /// The headers that `dart:io` keeps one value of, which a new one
   /// replaces.
@@ -83,7 +89,7 @@ class DefaultResponseHeaders {
   List<Header> headersFor(Set<String> names) {
     var headers = <Header>[];
     _values.forEach((name, values) {
-      if (names.contains(name) || _notSent.contains(name)) return;
+      if (names.contains(name) || !_isSent(name)) return;
       if (name == HttpHeaders.setCookieHeader) {
         for (var cookie in values) {
           headers.add(Header.ascii(name, cookie));

@@ -14,11 +14,12 @@ import 'dart:io'
         SecurityContext;
 
 import 'package:angel3_framework/angel3_framework.dart';
-import 'package:angel3_route/string_util.dart';
+
 import 'package:path/path.dart' as p;
 
 import '../core/abort.dart';
 import '../core/core.dart';
+import '../util.dart';
 import 'bind_secure.dart';
 import 'connections.dart';
 import 'headers.dart';
@@ -321,8 +322,7 @@ class AngelHttp
     HttpRequest request,
     HttpResponse response,
   ) {
-    var path = stripStraySlashes(request.uri.path);
-    if (path.isEmpty) path = '/';
+    var path = routedPath(HttpRequestContext.uriOf(request).path);
     return HttpRequestContext.from(request, app, path);
   }
 

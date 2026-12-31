@@ -238,6 +238,33 @@ void main() {
     });
   });
 
+  group('an id of the data, without auto ids,', () {
+    late MapService plain;
+    setUp(() async {
+      plain = MapService(autoIdAndDateFields: false);
+      await plain.create({'id': '1', 'text': 'a'});
+      await plain.create({'id': 2, 'text': 'b'});
+    });
+
+    test('does not change that of a record', () async {
+      expect(await plain.modify('1', {'id': '2'}), {'id': '1', 'text': 'a'});
+      expect(await plain.update('1', {'id': '2', 'text': 'c'}), {
+        'id': '1',
+        'text': 'c',
+      });
+      // Which keeps its type.
+      expect((await plain.modify('2', {'id': '2'}))['id'], 2);
+      expect((await plain.read('2'))['text'], 'b');
+    });
+
+    test('is not that of a new record at another', () async {
+      for (var i = 0; i < 2; i++) {
+        expect((await plain.update('9', {'id': '1', 'text': 'z'}))['id'], '9');
+      }
+      expect([for (var item in plain.items) item['id']], ['1', 2, '9']);
+    });
+  });
+
   group('modify (PATCH)', () {
     test('a missing id is a 404 and creates nothing', () async {
       await expectLater(

@@ -10,9 +10,15 @@
 
 * **Security:** An index file that is a symbolic link out of `source` is not served, unless `followLinksOutsideSource` is `true`
 * **Security:** A path with an encoded NUL (`%00`) is not found. `/upload.txt%00.html` served `upload.txt` as HTML, so a script in an uploaded text file could run
+* **Security:** A `304` runs the `callback` first, and has the headers that it sets, such as `Cache-Control: no-store`. A client that it refuses gets no `304`
+* **Security:** A path that starts with `//` is not found. `//x/a.txt` served `/a.txt`, past a proxy that blocks that path
+* **`callback`:** A `Content-Type` that it sets is kept. It was replaced by that of the file's extension
 * **`callback`:** If it returns `null` or `true`, the file is sent, as the README says. No file was ever sent. A result that is sent instead does not have the caching headers of the file
 * **Caching:** A `406` or `416` does not have the caching headers of the file, so a cache does not keep the error for other clients. A `406` has `Vary: Accept`
 * **Caching:** The ETag of a file sent with gzip, or another encoding, is weak (`W/"..."`). It was that of the plain file, so a client that resumed a download could mix the two
+* **Caching:** A `304` has the `Content-Type` of the file. It was `text/plain`, which a cache could then serve the file with
+* **Symbolic links:** If `source` is a link, it can be pointed at another directory while the server runs, as by a deployment. Every file was then a `404` until the server restarted
+* **Unreadable files:** A file or directory that the server may not read is a `403`. The connection was dropped
 * **`pushState`:** Only `GET` and `HEAD` requests are answered. A `POST` to a path that does not exist got the page with a `200`
 * **Listings:** Links include the `publicPath`, and work for names with spaces, `#`, `?` or `%`
 * **`publicPath`:** One with spaces or other characters that URLs encode works, as does one with characters such as `+`

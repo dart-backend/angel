@@ -309,6 +309,7 @@ class AngelHttp2
   /// the driver (e.g. an error fallback after a response started streaming).
   @override
   Future closeResponse(ServerTransportStream response) {
+    if (Http2ResponseContext.clientLeft(response)) return Future.value();
     var pending = _pending[response];
     if (pending == null ||
         (!pending.sent && Http2ResponseContext.sentHeaders(response))) {
@@ -498,6 +499,7 @@ class AngelHttp2
 
   @override
   void writeToResponse(ServerTransportStream response, List<int> data) {
+    if (Http2ResponseContext.clientLeft(response)) return;
     var pending = _pendingFor(response);
     if (!pending.sent) {
       pending.sent = true;
@@ -515,7 +517,9 @@ class _PendingHeaders {
 
   List<Header> toHeaders(DefaultResponseHeaders defaults) => [
     Header.ascii(':status', statusCode.toString()),
-    for (var entry in headers.entries) Header.ascii(entry.key, entry.value),
+    for (var entry in headers.entries)
+      if (DefaultResponseHeaders.isAllowed(entry.key))
+        Header.ascii(entry.key, entry.value),
     ...defaults.headersFor({for (var name in headers.keys) name.toLowerCase()}),
     for (var cookie in cookies) Header.ascii('set-cookie', cookie.toString()),
   ];

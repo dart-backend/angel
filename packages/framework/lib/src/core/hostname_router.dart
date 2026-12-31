@@ -219,7 +219,12 @@ class HostnameRouter {
         if (req.app case var main?) await _ensureStarted(app, main, _zone);
 
         var r = app.optimizedRouter;
-        var resolved = resolveRequest(r, req.path, req.method);
+        var resolved = resolveRequest(
+          r,
+          req.path == '/' ? '' : req.path,
+          req.method,
+          strip: false,
+        );
         for (var result in resolved) {
           req.params.addAll(result.allParams);
         }

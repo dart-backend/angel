@@ -60,6 +60,14 @@ void main() {
     expect(await get('/users/7', host: 'api.example.com'), 'user 7');
   });
 
+  test('a path of several slashes is of no route of the sub-app', () async {
+    var rq = MockHttpRequest('GET', Uri(path: '//users/7'))
+      ..headers.set('host', 'api.example.com');
+    await rq.close();
+    await http.handleRequest(rq);
+    expect(rq.response.statusCode, 404);
+  });
+
   group('ports', () {
     test('a pattern without a port matches a host with one', () async {
       expect(await get('/', host: 'api.example.com:8080'), 'api');

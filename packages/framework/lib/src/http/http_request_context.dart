@@ -2,9 +2,12 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:angel3_container/angel3_container.dart';
+import 'package:angel3_mock_request/angel3_mock_request.dart';
 import 'package:http_parser/http_parser.dart';
+import 'package:meta/meta.dart';
 
 import '../core/core.dart';
+import '../util.dart';
 
 /// An implementation of [RequestContext] that wraps a [HttpRequest].
 class HttpRequestContext extends RequestContext<HttpRequest?> {
@@ -13,6 +16,7 @@ class HttpRequestContext extends RequestContext<HttpRequest?> {
   HttpRequest? _io;
   String? _override;
   String _path = '';
+  Uri? _uri;
 
   @override
   Container? get container => _container;
@@ -81,8 +85,16 @@ class HttpRequestContext extends RequestContext<HttpRequest?> {
 
   @override
   Uri get uri {
-    return rawRequest?.uri ?? Uri();
+    var request = _io;
+    return request == null ? Uri() : _uri ??= uriOf(request);
   }
+
+  /// The URI of [request], but that a target such as `//a/b` is a path (see
+  /// [originUri]). Of a mock request, whose URI was not parsed from a target,
+  /// it is as given.
+  @internal
+  static Uri uriOf(HttpRequest request) =>
+      request is MockHttpRequest ? request.uri : originUri(request.uri);
 
   /// Magically transforms an [HttpRequest] into a [RequestContext].
   static Future<HttpRequestContext> from(

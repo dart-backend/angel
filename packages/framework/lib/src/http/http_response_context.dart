@@ -20,8 +20,9 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
   final HttpRequestContext? _correspondingRequest;
   bool _isDetached = false, _isClosed = false, _streamInitialized = false;
 
-  /// Whether something was written to the unbuffered response.
-  bool _hasOutput = false;
+  /// Whether the status that was sent is one without a body, which is left out:
+  /// the client would take it for the start of the next response.
+  bool _omitsBody = false;
 
   /// Wraps [rawResponse], a response of [app].
   HttpResponseContext(
@@ -87,7 +88,8 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
 
   @override
   void useBuffer() {
-    _buffer = LockableBytesBuilder();
+    // What was written to one stays.
+    _buffer ??= LockableBytesBuilder();
   }
 
   @override
@@ -114,6 +116,7 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
       // If this is the first stream added to this response,
       // then add headers, status code, etc.
       validateHeaders();
+      _omitsBody = statusCode == 204 || statusCode == 304;
       var encoding = selectedEncoder;
       if (encoding != null) {
         // A Content-Length set beforehand (e.g. by streamFile) describes the
@@ -222,7 +225,7 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
   }
 
   void _write(List<int> data) {
-    _hasOutput = true;
+    if (_omitsBody) return;
     var sink = _encoderSink;
     if (sink != null) {
       sink.add(data);
@@ -265,7 +268,7 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
     await _commitOrThrow();
     if (discards != _discards) return stream.drop();
 
-    _hasOutput = true;
+    if (_omitsBody) return stream.drop();
     var sink = _encoderSink;
     if (sink == null) return rawResponse.addStream(stream);
 
@@ -350,9 +353,7 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
     try {
       _openStream();
       _flushQueued();
-      if (!_hasOutput && (statusCode == 204 || statusCode == 304)) {
-        _leaveOutLength();
-      }
+      if (_omitsBody) _leaveOutLength();
       // Flushes the compression trailer, if any.
       _encoderSink?.close();
       // Observe the result: an unhandled failure here (e.g. the connection

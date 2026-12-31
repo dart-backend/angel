@@ -529,7 +529,9 @@ abstract class Driver<
           // which a method override can ask for. Otherwise a request could
           // cache its routes, as a fallback, for another's.
           var cacheKey = '${req.method.length}:${req.method}$path';
-          var tuple = app.environment.isProduction
+          var tuple = isUnroutable(path)
+              ? null
+              : app.environment.isProduction
               ? _cachedResolve(cacheKey, resolveTuple)
               : resolveTuple();
           if (tuple == null) {
@@ -610,6 +612,10 @@ abstract class Driver<
                   request,
                   response,
                 );
+              })
+              .onError<Object>((e, st) async {
+                await _closeUnanswered(req);
+                Error.throwWithStackTrace(e, st);
               });
         } else {
           // Completed explicitly once the request is done: an error inside
@@ -680,6 +686,7 @@ abstract class Driver<
                     e,
                     trace,
                   );
+                  return _closeUnanswered(req);
                 })
                 .whenComplete(() {
                   if (!left) finish();
@@ -733,6 +740,17 @@ abstract class Driver<
         }
       });
     });
+  }
+
+  /// Closes [req], as sending its response failed, which would have: its
+  /// shutdown hooks release what the handlers hold for it. One that fails is
+  /// logged.
+  Future<void> _closeUnanswered(RequestContext req) async {
+    try {
+      await req.close();
+    } catch (e, st) {
+      app.logger.severe('Failed to close a request', e, st);
+    }
   }
 
   /// The `500` an unexpected [error] of a request is answered with: of its

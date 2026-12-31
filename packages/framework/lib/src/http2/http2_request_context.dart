@@ -7,10 +7,10 @@ import 'package:angel3_framework/angel3_framework.dart' hide Header;
 import 'package:collection/collection.dart' show IterableExtension;
 import 'package:http2/transport.dart';
 import 'package:angel3_mock_request/angel3_mock_request.dart';
-import 'package:angel3_route/string_util.dart';
 import 'package:uuid/uuid.dart';
 import 'package:meta/meta.dart';
 
+import '../util.dart';
 import 'http2_response_context.dart';
 import 'http2_session.dart';
 
@@ -90,6 +90,12 @@ class Http2RequestContext extends RequestContext<ServerTransportStream?> {
         }
         req._override = overrides?.first.toUpperCase();
       }
+      try {
+        // Which parses it, and fails as dart:io does for an HTTP/1 request.
+        headers.contentType;
+      } on HttpException {
+        throw AngelHttpException.badRequest(message: 'Invalid Content-Type.');
+      }
       req
         .._cookies = List.unmodifiable(cookies)
         .._uri = uri;
@@ -147,15 +153,16 @@ class Http2RequestContext extends RequestContext<ServerTransportStream?> {
           req._method = value;
           break;
         case ':path':
-          var inUri = Uri.tryParse(value);
+          // Of a host, so that a path of `//a/b` is not taken for one.
+          var inUri = Uri.tryParse(
+            value.startsWith('/') ? 'https://localhost$value' : value,
+          );
           if (inUri == null) {
             throw AngelHttpException.badRequest(message: 'Invalid :path.');
           }
           uri = uri.replace(path: inUri.path);
           if (inUri.hasQuery) uri = uri.replace(query: inUri.query);
-          var path = stripStraySlashes(uri.path);
-          req._path = path;
-          if (path.isEmpty) req._path = '/';
+          req._path = routedPath(uri.path);
           break;
         case ':scheme':
           uri = uri.replace(scheme: value);
@@ -236,7 +243,10 @@ class Http2RequestContext extends RequestContext<ServerTransportStream?> {
         req._body.close();
         stopReading();
       } else if (!req._body.isClosed) {
-        req._body.addError(error, stackTrace);
+        // The subscription is cancelled, so nothing else ends it.
+        req._body
+          ..addError(error, stackTrace)
+          ..close();
       }
     }
 

@@ -5,28 +5,39 @@
 ### Breaking changes in 10.7.0
 
 * **Breaking:** The apps of a `HostnameRouter` start on the first request for their hostname, and stop with the app that uses the router. Before, their hooks never ran, and their services never closed. Remove any code that does this itself, unless it has started the app before the first request
+* **Breaking:** `redirectTo` and `redirectToAction` encode the values of `params`, so do not encode them yourself. Text such as `José` was a `500`, and `?`, `#` or `%` led to the wrong page
 
 ### New in 10.7.0
 
+* **`ResponseContext.isHead`:** Tells whether a response answers a `HEAD` request, also for one pushed over HTTP/2
 * **`HostnameRouter.start`:** Added to the `startupHooks` of an app, it starts the router's `apps` before the server accepts requests
 * **HTTP/2:** `req.headers` has the `cookie` header as the client sent it, as over HTTP/1, with any cookie that `req.cookies` leaves out because it cannot be parsed
 * **Custom drivers:** `Driver.removeHeader` leaves out a default header of a response, or the `Content-Length` of a `204` or `304`
 
 ### Fixes in 10.7.0
 
+* **Security:** A path that starts with `//` is a `404`, without running routes or fallbacks. `//evil/admin` was routed to `/admin`, past a proxy that blocks paths under `/admin`
+* **Security:** A request is closed, and its `shutdownHooks` run, also if its response cannot be sent. A client that cancelled an HTTP/2 request could leave what the hooks release, such as database connections, in use. Such a request no longer logs errors
+* **Security:** With `autoIdAndDateFields: false`, `MapService` ignores the `id` of the data in `modify` and `update`, and keeps the one of the URL. A client could give a record the id of another
 * **Security:** Over HTTP/2, `req.session.destroy()` ends the session. It did nothing, so a user who had logged out stayed logged in. `isNew` and `onTimeout` of a session work too
 * **Security:** Over HTTP/2, a stream sent as a response, such as a file, is read as fast as the client takes it, and cancelled if the client leaves. It was read into memory, so slow clients could use up the server's memory
 * **Error pages:** If the handler of a buffered response fails, what it wrote is dropped. It was sent before the error page
 * **Redirects:** `redirectTo` and `redirectToAction` send a path that starts with `/`. Without it, they led to the wrong page from any path with more than one segment
-* **Redirects:** `redirectToAction` without `params` leads to the action, not to the root of its controller. If the action's path needs a parameter, it throws an `ArgumentError`
+* **Redirects:** `redirectToAction` without `params` leads to the action, not to the root of its controller. Parameters in the controller's own path are filled in too. If one is missing, it throws an `ArgumentError`
 * **`HEAD`:** The answer to a `HEAD` request for a file has the file's length with `useBuffer` too. It was `0`
 * **Repeated headers:** `@Header` gives the values of several headers of one name, joined with `, `, and `req.isXhr` reads them all. They were a `500`
 * **Method overrides:** `X-HTTP-Method-Override` works over HTTP/2
+* **`useBuffer`:** Calling it again keeps what was written to the buffer. That was lost
+* **Files:** `streamFile` and `download` of a file that cannot be read give an error page. The connection was dropped
+* **HTTP/2 headers:** `connection`, `transfer-encoding` and other headers that HTTP/2 forbids are left out of responses. Strict clients refused them
+* **HTTP/2 requests:** A malformed `Content-Type` is a `400`, as over HTTP/1. It was a `500`
+* **HTTP/2 requests:** `req.body` ends, after its error, if the client cancels an upload. Handlers that waited for the end hung
+* **HTTP/2 push:** A file pushed while answering a `HEAD` request is sent with its body
 * **HTTP/2 push:** `push` accepts a path with a query. The `?` was encoded as part of the path
 * **`HostnameRouter`:** If creating an app fails, every request that waits for it is answered. Only the first was
 * **Security:** `req.ip` and `req.remoteAddress` keep the client's address once it has disconnected. Over HTTP/1, they became `127.0.0.1`, which passed checks for local clients; over HTTP/2, they threw. If the client had left before its request was handled, they are `0.0.0.0`
 * **Compression:** A request with several `Accept-Encoding` headers, which HTTP allows, is answered as one with all their values. It was a `500`
-* **`304` and `204`:** Neither is sent with a `Content-Length` any more. It was `0`, which a cache could take for the length of the file that a `304` is about. A body that a handler buffered for one is left out: it broke the next response on the connection
+* **`304` and `204`:** Neither is sent with a `Content-Length` any more. It was `0`, which a cache could take for the length of the file that a `304` is about. A body that a handler writes for one is left out: it broke the next response on the connection
 * **`Content-Type`:** Removing the header from `res.headers` sends a response without it, over HTTP/1 as over HTTP/2. It was sent as `text/plain`
 
 ## 10.6.0

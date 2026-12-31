@@ -226,6 +226,10 @@ abstract class ResponseContext<RawResponse>
   /// Points to the [RequestContext] corresponding to this response.
   RequestContext? get correspondingRequest;
 
+  /// Whether this answers a `HEAD` request, so that it has the headers of the
+  /// answer to a `GET` one, but no body.
+  bool get isHead => correspondingRequest?.method == 'HEAD';
+
   /// Completes once the response is closed (see [close]), or with the first
   /// error passed to [addError]. Never completes for a [detach]ed response.
   @override
@@ -429,6 +433,7 @@ abstract class ResponseContext<RawResponse>
   Future<void> download(File file, {String? filename}) async {
     if (!isOpen) throw closed();
     if (!await file.exists()) throw AngelHttpException.notFound();
+    await _checkReadable(file);
 
     headers['content-disposition'] = attachmentDisposition(
       filename ?? file.basename,
@@ -436,7 +441,7 @@ abstract class ResponseContext<RawResponse>
     contentType = _fileContentType(file);
     contentLength = await file.length();
 
-    if (correspondingRequest?.method != 'HEAD') {
+    if (!isHead) {
       if (!isBuffered) {
         await addStream(file.openRead());
       } else {
@@ -468,6 +473,11 @@ abstract class ResponseContext<RawResponse>
     }
     return header;
   }
+
+  /// Fails if [file] cannot be read, before the headers of the response are
+  /// sent, so that the client gets an error, not a response that breaks off.
+  static Future<void> _checkReadable(File file) async =>
+      (await file.open()).close();
 
   MediaType _fileContentType(File file) {
     var mimeType =
@@ -590,7 +600,8 @@ abstract class ResponseContext<RawResponse>
   }
 
   /// Redirects to the given named [Route], of the app or of a router mounted
-  /// on it, by its path from the root of the site.
+  /// on it, by its path from the root of the site. The values of [params] are
+  /// encoded, so do not encode them.
   Future<void> redirectTo(String name, [Map? params, int? code]) async {
     if (!isOpen) throw closed();
     Route? findRoute(Router r) {
@@ -611,7 +622,7 @@ abstract class ResponseContext<RawResponse>
 
     if (matched != null) {
       await redirect(
-        _absolutePath([matched.makeUri(_stringKeys(params))]),
+        _absolutePath([matched.makeUri(_encodedParams(params))]),
         code: code,
       );
       return;
@@ -620,30 +631,25 @@ abstract class ResponseContext<RawResponse>
     throw ArgumentError.notNull('Route to redirect to ($name)');
   }
 
-  static Map<String, dynamic> _stringKeys(Map? params) => {
+  /// [params] with their values encoded as segments of a path.
+  static Map<String, dynamic> _encodedParams(Map? params) => {
     for (var MapEntry(:key, :value) in (params ?? const {}).entries)
-      key.toString(): value,
+      key.toString(): Uri.encodeComponent('$value'),
   };
 
   /// The path of [parts] from the root of the site, as a relative one would
-  /// depend on the path of the request.
-  static String _absolutePath(Iterable<String> parts) {
-    var path = [
-      for (var part in parts)
-        if (part.replaceAll(_straySlashes, '') case var stripped
-            when stripped.isNotEmpty)
-          stripped,
-    ].join('/');
-    // Browsers take `\` for `/`, and leave out tabs, so that a parameter
-    // could make this `//example.com`, which is of another site.
-    return '/${path.replaceAllMapped(_unsafeInPath, (m) => Uri.encodeComponent(m[0]!))}';
-  }
-
-  static final RegExp _unsafeInPath = RegExp(r'[\\\s]');
+  /// depend on the path of the request. What cannot be in one is encoded.
+  static String _absolutePath(Iterable<String> parts) => Uri(
+    scheme: 'http',
+    host: 'localhost',
+    path:
+        '/${[for (var part in parts)
+          if (part.replaceAll(_straySlashes, '') case var stripped when stripped.isNotEmpty) stripped].join('/')}',
+  ).path;
 
   /// Redirects to the given [Controller] action, by its path from the root of
   /// the site. Throws an [ArgumentError] if a parameter of its path is missing
-  /// from [params].
+  /// from [params], whose values are encoded, so do not encode them.
   Future<void> redirectToAction(String action, [Map? params, int? code]) {
     if (!isOpen) throw closed();
     // UserController@show
@@ -669,11 +675,14 @@ abstract class ResponseContext<RawResponse>
       );
     }
 
-    final head = controller
-        .findExpose(app!.container.reflector)!
-        .path
-        .toString();
-    final tail = matched.makeUri(_stringKeys(params));
+    final encoded = _encodedParams(params);
+    // Which may have parameters too.
+    final head = Route<Object>(
+      controller.findExpose(app!.container.reflector)!.path.toString(),
+      method: '*',
+      handlers: const [],
+    ).makeUri(encoded);
+    final tail = matched.makeUri(encoded);
     return redirect(_absolutePath([head, tail]), code: code);
   }
 
@@ -715,10 +724,11 @@ abstract class ResponseContext<RawResponse>
     }
     // A 404 rather than a file system error, whose message names the path.
     if (!await file.exists()) throw AngelHttpException.notFound();
+    await _checkReadable(file);
     contentLength = await file.length();
     contentType = _fileContentType(file);
 
-    if (correspondingRequest!.method != 'HEAD') {
+    if (!isHead) {
       return addStream(file.openRead().cast<List<int>>()).then((_) => close());
     }
   }

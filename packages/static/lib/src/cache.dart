@@ -111,20 +111,9 @@ class CachingVirtualDirectory extends VirtualDirectory {
     _headersOfFile[res] = (
       before: before,
       set: {for (var name in _fileHeaders) name: res.headers[name]},
+      modified: modified,
+      etag: etag,
     );
-
-    // A client asking to revalidate (`Cache-Control: no-cache`) gets the
-    // file, not a 304.
-    var revalidate =
-        _asksNotToCache(reqHeaders, 'cache-control') ||
-        _asksNotToCache(reqHeaders, 'pragma');
-
-    if (!revalidate && _notModified(reqHeaders, modified, etag)) {
-      // The one that the file would be sent with.
-      _weakenIfEncoded(req, res);
-      res.statusCode = 304;
-      return Future.value(false);
-    }
 
     return sendFile(
       file,
@@ -143,11 +132,34 @@ class CachingVirtualDirectory extends VirtualDirectory {
     'etag',
   ];
 
-  /// The [_fileHeaders] of a response, before and after they were set.
+  /// The [_fileHeaders] of a response, before and after they were set, and what
+  /// the conditions of its request are compared to.
   static final Expando<
-    ({Map<String, String?> before, Map<String, String?> set})
+    ({
+      Map<String, String?> before,
+      Map<String, String?> set,
+      DateTime modified,
+      String? etag,
+    })
   >
   _headersOfFile = Expando();
+
+  @override
+  bool isNotModified(RequestContext req, ResponseContext res) {
+    var file = _headersOfFile[res];
+    if (file == null) return false;
+    // A client asking to revalidate (`Cache-Control: no-cache`) gets the
+    // file, not a 304.
+    var headers = req.headers!;
+    if (_asksNotToCache(headers, 'cache-control') ||
+        _asksNotToCache(headers, 'pragma') ||
+        !_notModified(headers, file.modified, file.etag)) {
+      return false;
+    }
+    // The one that the file would be sent with.
+    _weakenIfEncoded(req, res);
+    return true;
+  }
 
   /// Also restores the caching headers to what they were before the file's
   /// were set, but for those that the [callback] changed since.

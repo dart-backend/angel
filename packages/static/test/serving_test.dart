@@ -316,6 +316,127 @@ void main() {
     );
   });
 
+  test('a source that is a link is served as it is pointed', () async {
+    for (var name in ['r1', 'r2']) {
+      tmp.childDirectory(name).createSync();
+      tmp.childFile('$name/a.txt').writeAsStringSync(name);
+    }
+    var current = tmp.childLink('current')
+      ..createSync(tmp.childDirectory('r1').path);
+    app.fallback(
+      VirtualDirectory(
+        app,
+        local,
+        source: local.directory(current.path),
+      ).handleRequest,
+    );
+    expect(await get('/a.txt'), (200, 'r1'));
+    current.updateSync(tmp.childDirectory('r2').path);
+    expect(await get('/a.txt'), (200, 'r2'));
+  }, testOn: '!windows');
+
+  test('a path of several slashes at its start is not found', () async {
+    serve();
+    for (var path in ['//x/a.txt', '//a.txt']) {
+      expect((await send(path)).status, 404, reason: path);
+    }
+  });
+
+  group('a 304', () {
+    test('has the type of the file', () async {
+      root.childFile('a.css').writeAsStringSync('a {}');
+      serveCached();
+      var etag = (await send('/a.css')).headers.value('etag')!;
+      var response = await send('/a.css', headers: {'if-none-match': etag});
+      expect(response.status, 304);
+      expect(response.headers.value('content-type'), startsWith('text/css'));
+    });
+
+    test('has the headers of the callback', () async {
+      serveCached(
+        callback: (file, req, res) {
+          res.headers['cache-control'] = 'no-store';
+          return true;
+        },
+      );
+      var response = await send('/a.txt', headers: {'if-none-match': '*'});
+      expect(response.status, 304);
+      expect(response.headers.value('cache-control'), 'no-store');
+    });
+
+    test('is not sent if the callback refuses the request', () async {
+      serveCached(
+        callback: (file, req, res) => throw AngelHttpException.forbidden(),
+      );
+      var response = await send('/a.txt', headers: {'if-none-match': '*'});
+      expect(response.status, 403);
+      expect(response.headers.value('etag'), isNull);
+    });
+  });
+
+  for (var type in ['text/html; charset=utf-8', 'text/plain']) {
+    test('a callback can set the type $type', () async {
+      root.childFile('a.html').writeAsStringSync('<p>');
+      serveCached(
+        callback: (file, req, res) {
+          res.headers['content-type'] = type;
+          return null;
+        },
+      );
+      for (var (headers, status, body) in [
+        (const <String, String>{}, 200, '<p>'),
+        ({'range': 'bytes=1-1'}, 206, 'p'),
+      ]) {
+        var response = await send('/a.html', headers: headers);
+        expect((response.status, response.body), (status, body));
+        expect(response.headers.value('content-type'), type);
+        expect(response.headers.value('content-length'), '${body.length}');
+      }
+    });
+  }
+
+  group(
+    'what the server may not read is a 403',
+    () {
+      for (var buffer in [false, true]) {
+        test(buffer ? 'with useBuffer' : 'without useBuffer', () async {
+          root.childDirectory('dir').createSync();
+          for (var name in ['a.txt', 'dir']) {
+            io.Process.runSync('chmod', ['000', root.childFile(name).path]);
+          }
+          addTearDown(
+            () => io.Process.runSync('chmod', [
+              '700',
+              root.childDirectory('dir').path,
+            ]),
+          );
+          app.fallback(
+            CachingVirtualDirectory(
+              app,
+              local,
+              source: root,
+              useBuffer: buffer,
+              allowDirectoryListing: true,
+            ).handleRequest,
+          );
+          for (var (path, headers) in [
+            ('/a.txt', const <String, String>{}),
+            ('/a.txt', {'range': 'bytes=0-1'}),
+            ('/dir/', const <String, String>{}),
+          ]) {
+            var response = await send(path, headers: headers);
+            expect(response.status, 403, reason: '$path $headers');
+            for (var name in ['content-range', 'etag', 'cache-control']) {
+              expect(response.headers.value(name), isNull, reason: name);
+            }
+          }
+        });
+      }
+    },
+    testOn: '!windows',
+    skip: _isRoot ? 'root can read any file' : false,
+  );
+
   test('pushState answers GET and HEAD only', () async {
     root.childFile('index.html').writeAsStringSync('index');
     var directory = VirtualDirectory(app, local, source: root);
@@ -330,3 +451,7 @@ void main() {
     }
   });
 }
+
+final bool _isRoot =
+    !io.Platform.isWindows &&
+    '${io.Process.runSync('id', ['-u']).stdout}'.trim() == '0';
