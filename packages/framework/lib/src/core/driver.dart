@@ -1008,7 +1008,8 @@ abstract class Driver<
         }
       } catch (_) {
         // Nothing is sent yet, so the client gets the error instead, also if the
-        // handler has closed the response.
+        // handler has closed the response. That is not encoded as the body was.
+        removeHeader(response, 'content-encoding');
         res.reopenBuffer();
         rethrow;
       }

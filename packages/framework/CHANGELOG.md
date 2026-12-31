@@ -27,7 +27,7 @@
 * **Security:** A request for a path without its first `/`, such as `GET admin`, is a `400`, as is a full URL in the path of an HTTP/2 request. They were routed to `/admin`, past a proxy that blocks paths under `/admin`
 * **Security:** Over HTTP/1, a compressed stream sent as a response is cancelled once sending to the client fails, as an uncompressed one is. It was read until its end, so the request of a client that had left could stay open for ever
 * **Security:** A client that picks an ALPN protocol that `AngelHttp2` does not support is disconnected, and a warning is logged. If the `SecurityContext` offered such a protocol, the client could end the server's process
-* **Security:** A header that cannot be sent is a `500` also if the handler has closed the response. A buffered response was sent as a `200` without the header, and with an invalid `content-length`, a client could wait for ever
+* **Security:** A header that cannot be sent is a `500` also if the handler has closed the response. A buffered response was sent as a `200` without the header, and with an invalid `content-length`, a client could wait for ever. The error page never has the `content-encoding` of the handler's own body
 * **Security:** A request is closed, and its `shutdownHooks` run, also if its response cannot be sent. A client that cancelled an HTTP/2 request could leave what the hooks release, such as database connections, in use. Such a request no longer logs errors
 * **Security:** With `autoIdAndDateFields: false`, `MapService` ignores the `id` of the data in `modify` and `update`, and keeps the one of the URL. A client could give a record the id of another
 * **Security:** Over HTTP/2, `req.session.destroy()` ends the session. It did nothing, so a user who had logged out stayed logged in. `isNew` and `onTimeout` of a session work too
@@ -40,8 +40,8 @@
 * **Security:** A `server` header given to `addResponseHeader` replaces `Server: Angel3`, over HTTP/1 and HTTP/2, so an app can hide its framework. It was ignored
 * **Sessions:** Over HTTP/2, the session cookie is for all paths. One set at `/auth/login` was only sent to pages under `/auth`, so users looked logged out elsewhere. If a browser also sends an old session cookie, the one of a session that exists counts
 * **Response finalizers:** They can rewrite `res.buffer` also after a handler returned a value or closed the response. That failed, and an empty body was sent
-* **Failing a response:** Over HTTP/1, `res.addError` and `res.abort` close the connection also while a stream is being sent. They threw, and the client waited for ever. `res.abort` in a handler returns, where it never did
-* **Streams:** Over HTTP/1, a response ends if its handler did not wait for `res.addStream`, and the stream is cancelled. The client waited for ever
+* **Failing a response:** Over HTTP/1, `res.addError` and `res.abort` close the connection also while a stream is being sent, even if the client has stopped reading. They threw, and the client waited for ever. `res.abort` in a handler returns, where it never did
+* **Streams:** Over HTTP/1, a response ends if its handler did not wait for `res.addStream`, and the stream is cancelled. The client waited for ever. A client that then takes nothing for 10 seconds is disconnected
 * **Error pages:** If the `errorHandler` itself fails, the client gets a `500`. It got an empty `200`, unless `useZone` was `false`
 * **Error pages:** If the handler of a buffered response fails, what it wrote is dropped. It was sent before the error page
 * **Redirects:** `redirectTo` and `redirectToAction` send a path that starts with `/`. Without it, they led to the wrong page from any path with more than one segment

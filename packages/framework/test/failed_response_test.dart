@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:angel3_framework/angel3_framework.dart' hide Header;
 import 'package:angel3_framework/http.dart';
@@ -171,6 +172,22 @@ void main() {
           );
         }
         expect(logged.where((r) => r.level >= Level.SEVERE), hasLength(3));
+      });
+    }
+
+    for (var buffered in [false, true]) {
+      test('without the encoding of a ${buffered ? '' : 'un'}buffered '
+          'body', () async {
+        app.get('/', (req, res) async {
+          if (buffered) res.useBuffer();
+          res.headers['content-encoding'] = 'gzip';
+          res.headers['content-length'] = 'abc';
+          res.add(gzip.encode(utf8.encode('secret')));
+        });
+        var got = await send(await start(), '/');
+        expect(got, startsWith('HTTP/1.1 500'));
+        expect(got.toLowerCase(), isNot(contains('content-encoding')));
+        expect(got, contains('error 500'));
       });
     }
 
@@ -419,5 +436,159 @@ void main() {
     });
     expect(await send(await start(), '/'), isNot(endsWith('0\r\n\r\n')));
     await closed.future.timeout(const Duration(seconds: 5));
+  });
+
+  group('a client that has stopped reading', () {
+    var chunk = Uint8List(1 << 20);
+
+    /// Starts the server in a zone where the 10 seconds that a client may take
+    /// nothing are half of one.
+    Future<AngelHttp> startImpatient() {
+      Duration shorten(Duration d) =>
+          d == const Duration(seconds: 10) ? d ~/ 20 : d;
+      return runZoned(
+        start,
+        zoneSpecification: ZoneSpecification(
+          createTimer: (self, parent, zone, d, f) =>
+              parent.createTimer(zone, shorten(d), f),
+          createPeriodicTimer: (self, parent, zone, d, f) =>
+              parent.createPeriodicTimer(zone, shorten(d), f),
+        ),
+      );
+    }
+
+    /// Sends a request to [http], whose answer is not read until resumed.
+    Future<StreamSubscription<List<int>>> stall(AngelHttp http) async {
+      var socket = await connect(
+        http,
+        'GET / HTTP/1.1\r\nHost: a\r\nAccept-Encoding: gzip\r\n\r\n',
+      );
+      return socket.listen(null, onError: (_) {})..pause();
+    }
+
+    /// Adds a stream to [res], and returns once the client takes no more.
+    Future<Future<void>> fill(
+      ResponseContext res,
+      Completer<void> cancelled,
+    ) async {
+      var paused = Completer<void>();
+      late StreamController<List<int>> source;
+      Timer? timer;
+      source = StreamController(
+        onPause: () {
+          timer?.cancel();
+          timer = Timer(const Duration(milliseconds: 200), () {
+            if (!paused.isCompleted) paused.complete();
+          });
+        },
+        onResume: () {
+          timer?.cancel();
+          if (!source.isClosed) source.add(chunk);
+        },
+        onCancel: cancelled.complete,
+      );
+      var added = res.addStream(source.stream);
+      for (var i = 0; i < 20; i++) {
+        source.add(chunk);
+      }
+      await paused.future;
+      return added;
+    }
+
+    Future<void> connectionsEnd(AngelHttp http) async {
+      while (http.server!.connectionsInfo().total > 0) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+    }
+
+    const limit = Duration(seconds: 5);
+
+    for (var way in ['abort', 'addError', 'throw', 'close']) {
+      for (var compressed in [false, true]) {
+        test('is disconnected by $way during '
+            '${compressed ? 'a compressed' : 'an uncompressed'} '
+            'stream', () async {
+          if (compressed) {
+            // Its output is as long as its input.
+            app.encoders['gzip'] = ZLibEncoder(gzip: true, level: 0);
+          }
+          var cancelled = Completer<void>(), closed = Completer<void>();
+          var ended = Completer<void>();
+          app.get('/', (req, res) async {
+            req.shutdownHooks.add(closed.complete);
+            var added = await fill(res, cancelled);
+            added.then((_) => ended.complete(), onError: ended.completeError);
+            switch (way) {
+              case 'abort':
+                await res.abort(StateError('boom'));
+              case 'addError':
+                res.addError(StateError('boom'));
+              case 'throw':
+                throw StateError('boom');
+            }
+          });
+          var http = await startImpatient();
+          await stall(http);
+          await closed.future.timeout(limit);
+          await cancelled.future.timeout(limit);
+          // The `addStream` of the handler returns.
+          await ended.future.timeout(limit);
+          await connectionsEnd(http).timeout(limit);
+        });
+      }
+    }
+
+    test('is disconnected by abort after a large write', () async {
+      var closed = Completer<void>();
+      app.get('/', (req, res) async {
+        req.shutdownHooks.add(closed.complete);
+        res.add(Uint8List(20 << 20));
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        await res.abort(StateError('boom'));
+      });
+      var http = await startImpatient();
+      await stall(http);
+      await closed.future.timeout(limit);
+      await connectionsEnd(http).timeout(limit);
+    });
+
+    test('and a stream added after abort is dropped', () async {
+      var ended = Completer<void>();
+      app.get('/', (req, res) async {
+        await fill(res, Completer());
+        await res.abort(StateError('boom'));
+        await res.addStream(Stream.value([1]));
+        ended.complete();
+      });
+      await stall(await startImpatient());
+      await ended.future.timeout(limit);
+    });
+
+    test('is not one that is slow', () async {
+      const size = 24 << 20;
+      app.get('/', (req, res) async {
+        // One chunk, of which the client takes parts.
+        unawaited(res.addStream(Stream.value(Uint8List(size))));
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      var http = await startImpatient();
+      var socket = await connect(
+        http,
+        'GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n',
+      );
+      var got = 0, since = 0;
+      var last = <int>[];
+      await for (var data in socket) {
+        got += data.length;
+        since += data.length;
+        last = data;
+        if (since > 2 << 20) {
+          since = 0;
+          await Future<void>.delayed(const Duration(milliseconds: 150));
+        }
+      }
+      expect(got, greaterThan(size));
+      expect(latin1.decode(last), endsWith('0\r\n\r\n'));
+    });
   });
 }

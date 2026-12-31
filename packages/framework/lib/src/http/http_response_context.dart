@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io' hide BytesBuilder;
-import 'dart:typed_data' show BytesBuilder;
+import 'dart:math' show min;
+import 'dart:typed_data' show BytesBuilder, Uint8List;
 
 import 'package:angel3_http_exception/angel3_http_exception.dart';
 import 'package:http_parser/http_parser.dart';
@@ -57,7 +58,6 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
   Future<void> abort(Object error, [StackTrace? stackTrace]) async {
     if (_isDetached || _isClosed) return;
     _isClosed = true;
-    await _sink.stop();
     _fail(error, stackTrace);
     await super.close();
   }
@@ -85,19 +85,26 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
   void addError(Object error, [StackTrace? stackTrace]) {
     if (!_isDetached && !_isClosed) {
       _isClosed = true;
-      // The raw response takes no error while a stream is added to it.
-      _sink.isAdding
-          ? _sink.stop().then((_) => _fail(error, stackTrace))
-          : _fail(error, stackTrace);
+      _fail(error, stackTrace);
     }
     super.addError(error, stackTrace);
   }
 
   void _fail(Object error, StackTrace? stackTrace) {
-    rawResponse.addError(abortErrorOf(error), stackTrace);
     // Its failure is this error, not another. Not to be waited for: it is one
     // of the zone of the server, which never reaches that of a handler.
-    rawResponse.done.then((_) {}, onError: (_) {});
+    void ended([_]) => rawResponse.deadline = null;
+    if (_sink.isAdding) {
+      // The raw response takes no error while a stream is added to it, and the
+      // stream may never end: its client may have stopped reading.
+      _sink.drop();
+      rawResponse.done.then((_) {}, onError: (_) {});
+    } else {
+      rawResponse.addError(abortErrorOf(error), stackTrace);
+      // The error comes after what was written, which such a client never takes.
+      rawResponse.deadline = _stallLimit;
+      rawResponse.done.then(ended, onError: ended);
+    }
   }
 
   @override
@@ -384,7 +391,10 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
     if (_sink.isAdding) {
       // A stream added is not waited for, as by a handler that did not.
       _isClosed = true;
-      return _sink.stop().then((_) => _closeStream());
+      return _sink.stop().then(
+        // If not sent, the connection is closed.
+        (sent) => sent ? _closeStream() : super.close(),
+      );
     }
     // Outside the try below: an invalid header must fail the response
     // (leaving it open for the error handler), not be swallowed with the raw
@@ -412,6 +422,10 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
   }
 }
 
+/// How long a client may take nothing of a response that has ended, before its
+/// connection is closed.
+const _stallLimit = Duration(seconds: 10);
+
 /// Writes encoder output to an [HttpResponse], directly or, while a stream is
 /// added, through that, as `dart:io` takes nothing else then. A stream that is
 /// not encoded is added through this too, so that it can be stopped.
@@ -421,6 +435,12 @@ class _HttpResponseSink implements Sink<List<int>> {
   StreamController<List<int>>? _adding;
   StreamSubscription<List<int>>? _source;
   Completer<void>? _added;
+
+  /// Completed by [drop], after which nothing can be sent.
+  final Completer<void> _dropped = Completer();
+
+  /// How many chunks of the streams added `dart:io` has taken.
+  int _taken = 0;
 
   /// What was written once the stream being added was done.
   final List<List<int>> _late = [];
@@ -437,7 +457,24 @@ class _HttpResponseSink implements Sink<List<int>> {
     } else if (adding.isClosed) {
       _late.add(data);
     } else {
-      adding.add(data);
+      _addTo(adding, data);
+    }
+  }
+
+  /// Adds [data] in parts, so that [_taken] grows while a slow client is sent a
+  /// large chunk.
+  static void _addTo(StreamController<List<int>> out, List<int> data) {
+    const size = 65536;
+    if (data.length <= size) return out.add(data);
+    for (var start = 0; start < data.length; start += size) {
+      // Cancelled, as the client has left.
+      if (out.isClosed) return;
+      var end = min(start + size, data.length);
+      out.add(
+        data is Uint8List
+            ? Uint8List.sublistView(data, start, end)
+            : data.sublist(start, end),
+      );
     }
   }
 
@@ -445,8 +482,8 @@ class _HttpResponseSink implements Sink<List<int>> {
   void close() {}
 
   /// Gives [source] to [encoder], which writes to this, or, without one, sends
-  /// it as it is, as fast as the client takes it. It is cancelled if the client leaves, as `dart:io` cancels a
-  /// stream that it is given.
+  /// it as it is, as fast as the client takes it. It is cancelled if the client
+  /// leaves, as `dart:io` cancels a stream that it is given.
   Future<void> addStream(
     Stream<List<int>> source,
     Sink<List<int>>? encoder,
@@ -454,6 +491,7 @@ class _HttpResponseSink implements Sink<List<int>> {
     if (isAdding) {
       throw StateError('A stream is being added to the response already.');
     }
+    if (_dropped.isCompleted) return source.drop();
     (Object, StackTrace)? failure;
     var out = StreamController<List<int>>(sync: true);
     void end([Object? error, StackTrace? stackTrace]) {
@@ -475,7 +513,7 @@ class _HttpResponseSink implements Sink<List<int>> {
           (chunk) {
             // Stopped, and not cancelled yet.
             if (out.isClosed) return;
-            if (encoder == null) return out.add(chunk);
+            if (encoder == null) return _addTo(out, chunk);
             try {
               encoder.add(chunk);
             } catch (e, st) {
@@ -495,13 +533,23 @@ class _HttpResponseSink implements Sink<List<int>> {
     _adding = out;
     var added = _added = Completer<void>();
     try {
-      await response.addStream(out.stream);
+      // Which never ends once `dart:io` closes the connection for [drop].
+      await Future.any([
+        response.addStream(
+          out.stream.map((chunk) {
+            _taken++;
+            return chunk;
+          }),
+        ),
+        _dropped.future,
+      ]);
     } finally {
       // Of a HEAD request, whose body is not waited for, it may go on.
       _source == null ? source.drop() : _source!.cancel().ignore();
       _adding = _source = _added = null;
       added.complete();
     }
+    if (_dropped.isCompleted) return;
     _late.forEach(response.add);
     _late.clear();
     if (failure case (var error, var stackTrace)?) {
@@ -509,12 +557,33 @@ class _HttpResponseSink implements Sink<List<int>> {
     }
   }
 
-  /// Ends the stream being added, if any, and waits for what it wrote.
-  Future<void> stop() {
+  /// Ends the stream being added, if any, and waits until what it wrote is sent,
+  /// which it returns whether it was: if the client takes nothing for the
+  /// [_stallLimit], the connection is closed instead.
+  Future<bool> stop() async {
     var added = _added;
-    if (added == null) return Future.value();
+    if (added == null) return true;
+    _end();
+    var taken = _taken;
+    var timer = Timer.periodic(_stallLimit, (_) {
+      if (taken == _taken) drop();
+      taken = _taken;
+    });
+    await added.future;
+    timer.cancel();
+    return !_dropped.isCompleted;
+  }
+
+  /// Ends the stream being added, and closes the connection, without waiting for
+  /// what it wrote.
+  void drop() {
+    _end();
+    response.deadline = Duration.zero;
+    if (!_dropped.isCompleted) _dropped.complete();
+  }
+
+  void _end() {
     _source?.cancel().ignore();
     if (!_adding!.isClosed) _adding!.close();
-    return added.future;
   }
 }
