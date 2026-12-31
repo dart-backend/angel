@@ -10,41 +10,30 @@ import 'package:logging/logging.dart';
 import 'package:meta/meta.dart';
 import 'package:belatuk_range_header/belatuk_range_header.dart';
 
-final RegExp _param = RegExp(r':([A-Za-z0-9_]+)(\((.+)\))?');
 final RegExp _straySlashes = RegExp(r'(^/+)|(/+$)');
 
 const HtmlEscape _escapeText = HtmlEscape(HtmlEscapeMode.element);
 const HtmlEscape _escapeAttribute = HtmlEscape(HtmlEscapeMode.attribute);
 
-String _pathify(String path) {
-  var p = path.replaceAll(_straySlashes, '');
-
-  var replace = {};
-
-  for (Match match in _param.allMatches(p)) {
-    if (match[3] != null) replace[match[0]] = ':${match[1]}';
-  }
-
-  replace.forEach((k, v) {
-    if (k is String && v is String) {
-      p = p.replaceAll(k, v);
-    }
-  });
-
-  return p;
-}
-
 /// A static server plug-in.
 class VirtualDirectory {
   final _log = Logger('VirtualDirectory');
 
-  late String _prefix;
+  /// The [publicPath] without its slashes at the ends, encoded as the path of
+  /// a request is.
+  late final String _prefix = _encodePath(
+    publicPath.replaceAll(_straySlashes, ''),
+  );
   late Directory _source;
 
   /// The directory to serve files from.
   Directory get source => _source;
 
-  /// An optional callback to run before serving files.
+  /// An optional callback to run before serving files, as to set headers.
+  ///
+  /// If it returns `null` or `true`, the file is sent, unless it wrote to the
+  /// response, or closed or detached it. Anything else is sent instead of the
+  /// file, but `false`, after which nothing more is.
   final Function(File file, RequestContext req, ResponseContext res)? callback;
 
   /// The application that serves the files.
@@ -84,7 +73,6 @@ class VirtualDirectory {
     this.useBuffer = false,
     this.followLinksOutsideSource = false,
   }) {
-    _prefix = publicPath.replaceAll(_straySlashes, '');
     if (source != null) {
       _source = source;
     } else {
@@ -92,6 +80,11 @@ class VirtualDirectory {
       _source = fileSystem.directory(dirPath);
     }
   }
+
+  /// [path], which has no leading slash, with the characters encoded that
+  /// cannot be in the path of a URI; what is encoded already is kept.
+  static String _encodePath(String path) =>
+      Uri(scheme: 'http', host: 'x', path: '/$path').path.substring(1);
 
   /// Whether [path], without its leading and trailing slashes, is in the
   /// [publicPath]: the same path, or one under it, segment by segment.
@@ -114,6 +107,8 @@ class VirtualDirectory {
 
   /// A handler that serves the file at the given path, unless the user has requested that path.
   ///
+  /// It answers `GET` and `HEAD` requests only, as [handleRequest] does.
+  ///
   /// You can also limit this functionality to specific values of the `Accept` header, ex. `text/html`.
   /// If [accepts] is `null`, OR at least one of the content types in [accepts] is present,
   /// the view will be served.
@@ -122,6 +117,9 @@ class VirtualDirectory {
     if (_prefix.isNotEmpty == true) vPath = '$_prefix/$vPath';
 
     return (RequestContext req, ResponseContext res) {
+      if (req.method != 'GET' && req.method != 'HEAD') {
+        return Future<bool>.value(true);
+      }
       var path = req.path.replaceAll(_straySlashes, '');
       if (path == vPath) return Future<bool>.value(true);
 
@@ -145,24 +143,36 @@ class VirtualDirectory {
     RequestContext req,
     ResponseContext res,
   ) async {
-    if (_prefix.isNotEmpty) {
-      // Only replace the *first* incidence, of a whole segment.
-      // Resolve: https://github.com/angel-dart/angel/issues/41
-      path = path.replaceFirst(RegExp('^${_pathify(_prefix)}(?=/|\$)'), '');
+    // Only the *first* incidence, of whole segments, encoded or not.
+    // Resolve: https://github.com/angel-dart/angel/issues/41
+    for (var prefix in {_prefix, publicPath.replaceAll(_straySlashes, '')}) {
+      if (prefix.isEmpty) continue;
+      if (path == prefix || path.startsWith('$prefix/')) {
+        path = path.substring(prefix.length);
+        break;
+      }
     }
 
-    if (path.isEmpty) path = '.';
     path = path.replaceAll(_straySlashes, '');
+    if (path.isEmpty) path = '.';
 
     String absolute, parent;
     try {
-      absolute = source.absolute.uri.resolve(path).toFilePath();
+      // Of `./`, as the start of `a:b.txt` would be taken for a scheme.
+      absolute = source.absolute.uri.resolve('./$path').toFilePath();
       parent = source.absolute.uri.toFilePath();
     } on UnsupportedError {
       // A path that cannot be a file path here, e.g. with an (encoded)
       // backslash on Windows.
       return true;
+    } on FormatException {
+      // Encoded bytes that are not UTF-8.
+      return true;
     }
+
+    // The system would take the path to end there, though its extension, of
+    // which the content type is, comes after.
+    if (absolute.contains('\u0000')) return true;
 
     if (!p.isWithin(parent, absolute) && !p.equals(parent, absolute)) {
       return true;
@@ -247,7 +257,8 @@ class VirtualDirectory {
       final index = fileSystem.file(
         directory.absolute.uri.resolve(indexFileName),
       );
-      if (await index.exists()) {
+      if (await index.exists() &&
+          (followLinksOutsideSource || await _resolvesInSource(index.path))) {
         // Of the index file itself, whose changes its directory's
         // modification time does not show.
         return await serveFile(index, await index.stat(), req, res);
@@ -314,22 +325,17 @@ class VirtualDirectory {
           type = '[]';
           stub = '';
         }
-        var href = stub;
-
-        if (relative.isNotEmpty) {
-          href = '/$relative/$stub';
-        }
-
-        if (entity is Directory) {
-          if (href == '') {
-            href = '/';
-          } else {
-            href += '/';
-          }
-        }
+        // The path of the directory is encoded already.
+        var href = [
+          '',
+          if (_prefix.isNotEmpty) _prefix,
+          if (relative.isNotEmpty && relative != '.') _encodePath(relative),
+          Uri.encodeComponent(stub),
+          if (entity is Directory) '',
+        ].join('/');
         // A name may hold markup, so it is escaped, as text and as an
         // attribute.
-        href = _escapeAttribute.convert(Uri.encodeFull(href));
+        href = _escapeAttribute.convert(href);
 
         res.write(
           '<li><a href="$href">$type ${_escapeText.convert(stub)}</a></li>',
@@ -341,6 +347,18 @@ class VirtualDirectory {
     }
 
     return true;
+  }
+
+  /// Notes that [res] is only for requests of the same `Accept`.
+  static void _varyByAccept(ResponseContext res) {
+    var names = [
+      for (var name in (res.headers['vary'] ?? '').split(','))
+        if (name.trim().isNotEmpty) name.trim(),
+    ];
+    if (names.any((name) => name == '*' || name.toLowerCase() == 'accept')) {
+      return;
+    }
+    res.headers['vary'] = [...names, 'Accept'].join(', ');
   }
 
   void _ensureContentTypeAllowed(String mimeType, RequestContext req) {
@@ -378,21 +396,67 @@ class VirtualDirectory {
     ResponseContext res, {
     bool ignoreRange = false,
   }) async {
+    try {
+      return await _sendFile(file, stat, req, res, ignoreRange: ignoreRange);
+    } catch (_) {
+      // The error is not to be cached as the file is.
+      if (res.isOpen && !res.headersSent) removeFileHeaders(res);
+      rethrow;
+    }
+  }
+
+  /// Called before the whole file is sent, not a range of it, after the
+  /// [callback]: to set headers that depend on how it is encoded.
+  @protected
+  void beforeWholeFile(RequestContext req, ResponseContext res) {}
+
+  /// Removes the headers of [res] that tell of the file, as something else is
+  /// sent instead: an error, or the result of the [callback].
+  @protected
+  void removeFileHeaders(ResponseContext res) {
+    res.headers.remove('accept-ranges');
+  }
+
+  /// Runs the [callback]. Whether the file is still to be sent.
+  Future<bool> _runCallback(
+    File file,
+    RequestContext req,
+    ResponseContext res,
+  ) async {
+    var unsent = res.unsentLength;
+    var result = await app.getHandlerResult(
+      (RequestContext req, ResponseContext res) => callback!(file, req, res),
+      req,
+      res,
+    );
+    if (!res.isOpen || res.headersSent || res.unsentLength != unsent) {
+      return false;
+    }
+    if (result == null || result == true) return true;
+    removeFileHeaders(res);
+    if (result != false) await res.serialize(result);
+    return false;
+  }
+
+  Future<bool> _sendFile(
+    File file,
+    FileStat stat,
+    RequestContext req,
+    ResponseContext res, {
+    required bool ignoreRange,
+  }) async {
     res.headers['accept-ranges'] = 'bytes';
 
-    if (callback != null) {
-      return await req.app?.executeHandler(
-            (RequestContext req, ResponseContext res) =>
-                callback!(file, req, res),
-            req,
-            res,
-          ) ??
-          true;
-    }
+    if (callback != null && !await _runCallback(file, req, res)) return false;
 
     var type =
         app.mimeTypeResolver.lookup(file.path) ?? 'application/octet-stream';
-    _ensureContentTypeAllowed(type, req);
+    try {
+      _ensureContentTypeAllowed(type, req);
+    } on AngelHttpException {
+      _varyByAccept(res);
+      rethrow;
+    }
     res.contentType = MediaType.parse(type);
     if (useBuffer == true) res.useBuffer();
 
@@ -405,6 +469,7 @@ class VirtualDirectory {
     var range = ranges.length == 1 ? ranges.single : null;
 
     if (ignoreRange || range?.startsWith('bytes=') != true) {
+      beforeWholeFile(req, res);
       await res.streamFile(file);
       return false;
     }

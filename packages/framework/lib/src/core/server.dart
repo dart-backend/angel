@@ -394,6 +394,14 @@ class Angel extends Routable {
   @internal
   bool get isInStartupHook => _withMounted.any((app) => app._isStartingAround);
 
+  /// Whether this app is in a start, as of a driver, that no stop has ended.
+  @internal
+  bool get isStarted => _startsIn.isNotEmpty;
+
+  /// Whether a stop or a [close] closes this app, or has closed it.
+  @internal
+  bool get isClosing => _closing;
+
   /// The zone value of the [_HookRun] whose startup hooks run in the zone.
   static final Object _startingZoneKey = Object();
 

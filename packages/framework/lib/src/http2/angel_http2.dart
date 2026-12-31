@@ -12,6 +12,7 @@ import '../http/headers.dart';
 import 'default_headers.dart';
 import 'http2_request_context.dart';
 import 'http2_response_context.dart';
+import 'http2_session.dart';
 
 import 'package:uuid/uuid.dart';
 
@@ -389,6 +390,7 @@ class AngelHttp2
       _uuid,
       onSessionCreated: (session) =>
           _sessionLastSeen[session.id] = DateTime.now(),
+      onSessionDestroyed: (session) => _sessionLastSeen.remove(session.id),
     );
     // Reading `req.session` here would create a session for every request.
     if (req.hasSession) _sessionLastSeen[req.session!.id] = DateTime.now();
@@ -404,11 +406,20 @@ class AngelHttp2
     if (now.difference(_lastSessionPrune) < interval) return;
     _lastSessionPrune = now;
 
-    _sessionLastSeen.removeWhere((id, lastSeen) {
-      var expired = now.difference(lastSeen) > sessionTimeout;
-      if (expired) _sessions.remove(id);
-      return expired;
-    });
+    var expired = [
+      for (var MapEntry(key: id, value: lastSeen) in _sessionLastSeen.entries)
+        if (now.difference(lastSeen) > sessionTimeout) id,
+    ];
+    for (var id in expired) {
+      _sessionLastSeen.remove(id);
+      var session = _sessions.remove(id);
+      try {
+        if (session is Http2Session) session.timeOut();
+      } catch (e, st) {
+        // Of the app's callback, not of the request that this is run for.
+        app.logger.severe('The onTimeout of a session failed', e, st);
+      }
+    }
   }
 
   @override

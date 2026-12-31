@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:angel3_container/angel3_container.dart';
+import 'package:angel3_http_exception/angel3_http_exception.dart';
 import 'package:angel3_route/angel3_route.dart';
 import 'package:logging/logging.dart';
 
@@ -27,11 +28,23 @@ import 'server.dart';
 /// * `*.example.com` -> `/([^$.]\.)?example\.com/`
 /// * `example.*` -> `/example\./[^$]*`
 /// * `example.+` -> `/example\./[^$]+`
+///
+/// Its apps start and stop with the app it routes the requests of: the
+/// `startupHooks` of each run on the first request for its hostname, or, with
+/// [start], before the server serves, and it is stopped, with its
+/// `shutdownHooks` and its services, as that app's shutdown hooks run. An app
+/// that is started already, as by a driver of its own, is left to what
+/// started it.
 class HostnameRouter {
   final Map<Pattern, Angel> _apps = {};
   final Map<Pattern, FutureOr<Angel> Function()> _creators = {};
-  final Map<Pattern, Future<Angel>> _pending = {};
+  final Map<Pattern, Future<_Outcome<Angel>>> _pending = {};
   final List<Pattern> _patterns = [];
+
+  /// The zone this was made in, where apps are created and started: not in the
+  /// zone of the request that is the first to need one, which would get the
+  /// errors of what a startup hook leaves running.
+  final Zone _zone = Zone.current;
 
   /// Creates a router of [apps], and of the apps that [creators] make, each on
   /// the first request for its hostname.
@@ -120,11 +133,77 @@ class HostnameRouter {
     if (app != null) return app;
     // Block body: returning the removed future from whenComplete would make
     // the future wait on itself.
-    var pending = _pending[pattern] ??= Future.sync(_creators[pattern]!)
+    var pending = _pending[pattern] ??= _run(_zone, _creators[pattern]!)
         .whenComplete(() {
           _pending.remove(pattern);
         });
-    return _apps[pattern] = await pending;
+    return _apps[pattern] = (await pending).value;
+  }
+
+  /// Runs [action] in [zone]. The future never fails, as an error would not
+  /// reach the requests in other error zones that wait for it.
+  static Future<_Outcome<T>> _run<T>(
+    Zone zone,
+    FutureOr<T> Function() action,
+  ) => zone.run(
+    () => Future.sync(action).then(
+      _Outcome.new,
+      onError: (Object e, StackTrace st) => _Outcome<T>.failed(e, st),
+    ),
+  );
+
+  /// The apps that a router has started, of each app whose requests it routes.
+  static final Expando<_Hosted> _hosted = Expando('hosted');
+
+  /// The apps that any router has started.
+  static final Expando<bool> _startedByRouter = Expando('started by router');
+
+  /// Starts the apps that this was given, not those of `creators`, for the
+  /// requests of [app], before it serves:
+  ///
+  /// ```dart
+  /// app.startupHooks.add(router.start);
+  /// app.fallback(router.handleRequest);
+  /// ```
+  ///
+  /// Without it, each starts on the first request for its hostname.
+  Future<void> start(Angel app) => Future.wait([
+    for (var hosted in Set<Angel>.identity()..addAll(_apps.values))
+      // In this zone, by which a startup hook is known.
+      _ensureStarted(hosted, app, Zone.current),
+  ]);
+
+  /// Starts [app], once, for the requests of [main], and stops it as the
+  /// shutdown hooks of [main] run. If it fails, the next request tries again.
+  static Future<void> _ensureStarted(Angel app, Angel main, Zone zone) async {
+    if (identical(app, main)) return;
+    var hosted = _hosted[main] ??= _Hosted();
+    if (hosted.started.containsKey(app)) return;
+    var starting = hosted.starting[app];
+    if (starting == null) {
+      // By something else, which stops it too.
+      if (app.isStarted && _startedByRouter[app] != true) return;
+      if (main.isClosing) throw AngelHttpException.unavailable();
+      if (!hosted.isHooked) {
+        hosted.isHooked = true;
+        main.shutdownHooks.add((_) => hosted.stop());
+      }
+      _startedByRouter[app] = true;
+      starting = hosted.starting[app] = _run(zone, () async {
+        try {
+          var start = await app.runStartupHooks();
+          if (hosted.isStopped) {
+            // It took longer than the close of the main app waited.
+            await app.stop(start: start);
+            throw AngelHttpException.unavailable();
+          }
+          hosted.started[app] = start;
+        } finally {
+          hosted.starting.remove(app)?.ignore();
+        }
+      });
+    }
+    (await starting).value;
   }
 
   /// Attempts to handle a request, according to its hostname.
@@ -137,6 +216,7 @@ class HostnameRouter {
       if (_matches(pattern, req.hostname)) {
         // Resolve the entire pipeline within the context of the selected app.
         var app = await _appFor(pattern);
+        if (req.app case var main?) await _ensureStarted(app, main, _zone);
 
         var r = app.optimizedRouter;
         var resolved = resolveRequest(r, req.path, req.method);
@@ -171,5 +251,43 @@ class HostnameRouter {
 
     // Otherwise, return true.
     return true;
+  }
+}
+
+/// The apps that routers have started for the requests of one app.
+class _Hosted {
+  final Map<Angel, Future<_Outcome<void>>> starting = Map.identity();
+  final Map<Angel, AppStart> started = Map.identity();
+
+  /// Whether the shutdown hook of the app, which calls [stop], is added.
+  bool isHooked = false;
+
+  bool isStopped = false;
+
+  /// Stops the apps [started], all at once. Those still [starting] stop once
+  /// they are started.
+  Future<void> stop() {
+    isStopped = true;
+    return Future.wait([
+      for (var MapEntry(key: app, value: start) in started.entries)
+        app.stop(start: start),
+    ]);
+  }
+}
+
+/// The value that an action completed with, or the error it failed with.
+class _Outcome<T> {
+  final T? _value;
+  final Object? _error;
+  final StackTrace? _stackTrace;
+
+  _Outcome(this._value) : _error = null, _stackTrace = null;
+
+  _Outcome.failed(Object this._error, this._stackTrace) : _value = null;
+
+  T get value {
+    var error = _error;
+    if (error != null) Error.throwWithStackTrace(error, _stackTrace!);
+    return _value as T;
   }
 }

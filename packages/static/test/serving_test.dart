@@ -1,0 +1,332 @@
+import 'dart:convert';
+import 'dart:io' as io;
+
+import 'package:angel3_framework/angel3_framework.dart';
+import 'package:angel3_framework/http.dart';
+import 'package:angel3_mock_request/angel3_mock_request.dart';
+import 'package:angel3_static/angel3_static.dart';
+import 'package:file/file.dart';
+import 'package:file/local.dart';
+import 'package:file/memory.dart';
+import 'package:logging/logging.dart';
+import 'package:test/test.dart';
+
+/// Which files are served, with what headers, and the links of a listing.
+void main() {
+  const local = LocalFileSystem();
+  late Directory tmp, root;
+  late Angel app;
+
+  setUp(() {
+    hierarchicalLoggingEnabled = true;
+    tmp = local.directory(
+      io.Directory.systemTemp.createTempSync('angel3_static').path,
+    );
+    root = tmp.childDirectory('root')..createSync();
+    root.childFile('a.txt').writeAsStringSync('0123456789');
+    app = Angel(logger: Logger.detached('serving'));
+  });
+
+  tearDown(() => tmp.deleteSync(recursive: true));
+
+  /// The response of [app], where what no handler answers is a 404.
+  Future<({int status, String body, io.HttpHeaders headers})> send(
+    String path, {
+    String method = 'GET',
+    Map<String, String> headers = const {},
+  }) async {
+    var request = MockHttpRequest(method, Uri.parse(path));
+    headers.forEach(request.headers.add);
+    await request.close();
+    await AngelHttp(app).handleRequest(request);
+    var response = request.response;
+    var bytes = await response.fold<List<int>>([], (a, b) => a..addAll(b));
+    return (
+      status: response.statusCode,
+      body: latin1.decode(bytes),
+      headers: response.headers,
+    );
+  }
+
+  Future<(int, String)> get(String path) async {
+    var response = await send(path);
+    return (response.status, response.status == 200 ? response.body : '');
+  }
+
+  void serve({
+    String publicPath = '/',
+    Function(File file, RequestContext req, ResponseContext res)? callback,
+    bool listing = false,
+    bool follow = false,
+  }) => app.fallback(
+    VirtualDirectory(
+      app,
+      local,
+      source: root,
+      publicPath: publicPath,
+      callback: callback,
+      allowDirectoryListing: listing,
+      followLinksOutsideSource: follow,
+    ).handleRequest,
+  );
+
+  CachingVirtualDirectory serveCached({
+    Function(File file, RequestContext req, ResponseContext res)? callback,
+  }) {
+    var directory = CachingVirtualDirectory(
+      app,
+      local,
+      source: root,
+      maxAge: 60,
+      callback: callback,
+    );
+    app.fallback(directory.handleRequest);
+    return directory;
+  }
+
+  group('an index file that is a link out of the source', () {
+    late MemoryFileSystem fs;
+    setUp(() {
+      fs = MemoryFileSystem();
+      fs.file('/secret.txt').writeAsStringSync('SECRET');
+      fs.directory('/root/dir').createSync(recursive: true);
+      fs.file('/root/dir/index.htm').writeAsStringSync('second');
+      fs.link('/root/dir/index.html').createSync('/secret.txt');
+    });
+
+    for (var (follow, body) in [(false, 'second'), (true, 'SECRET')]) {
+      test(follow ? 'is served if it may be' : 'is passed over', () async {
+        app.fallback(
+          VirtualDirectory(
+            app,
+            fs,
+            source: fs.directory('/root'),
+            indexFileNames: ['index.html', 'index.htm'],
+            followLinksOutsideSource: follow,
+          ).handleRequest,
+        );
+        expect(await get('/dir/'), (200, body));
+      });
+    }
+  });
+
+  test('paths that no file can have are not found', () async {
+    serve(listing: true);
+    for (var path in [
+      '/a.txt%00.html',
+      '/%00',
+      '/a.txt%00',
+      '/%FF',
+      '/x/%C3%28',
+    ]) {
+      expect((await send(path)).status, 404, reason: path);
+    }
+  });
+
+  test('a name with a colon is served', () async {
+    root.childFile('a:b.txt').writeAsStringSync('colon');
+    root.childFile('http:x').writeAsStringSync('scheme');
+    serve();
+    expect(await get('/a:b.txt'), (200, 'colon'));
+    expect(await get('/a%3Ab.txt'), (200, 'colon'));
+    expect(await get('/http:x'), (200, 'scheme'));
+  }, testOn: '!windows');
+
+  for (var (publicPath, request) in [
+    ('/my files', '/my%20files'),
+    ('/my%20files/', '/my%20files'),
+    ('/é', '/%C3%A9'),
+    ('/c++', '/c++'),
+    ('/a.b(c)', '/a.b(c)'),
+    ('x/y', '/x/y'),
+  ]) {
+    test('the public path "$publicPath" is served', () async {
+      root.childFile('index.html').writeAsStringSync('index');
+      serve(publicPath: publicPath);
+      expect(await get('$request/a.txt'), (200, '0123456789'));
+      expect(await get(request), (200, 'index'));
+      expect((await send('/a.txt')).status, 404);
+      expect((await send('${request}z/a.txt')).status, 404);
+    });
+  }
+
+  test('a dot of the public path is only a dot', () async {
+    serve(publicPath: '/a.b');
+    expect((await send('/axb/a.txt')).status, 404);
+  });
+
+  group('the links of a listing', () {
+    for (var publicPath in ['/', '/my files']) {
+      test('lead to its entries, of "$publicPath"', () async {
+        var names = {
+          'plain.txt', 'a b.txt', 'a#b.txt', 'a?b.txt', '50%.txt', //
+          'é.txt', '"q"&.txt',
+        };
+        var directory = root.childDirectory('dir #1')..createSync();
+        for (var name in names) {
+          directory.childFile(name).writeAsStringSync(name);
+        }
+        serve(publicPath: publicPath, listing: true);
+
+        List<Uri> linksOf(String html, Uri page) => [
+          for (var match in RegExp('href="([^"]*)"').allMatches(html))
+            if (match[1] != '..')
+              page.resolve(match[1]!.replaceAll('&amp;', '&')),
+        ];
+
+        var start = publicPath == '/' ? '/' : '/my%20files/';
+        var top = linksOf((await send(start)).body, Uri.parse(start));
+        var folder = top.singleWhere((link) => link.path.endsWith('/'));
+        expect(folder.toString(), '${start}dir%20%231/');
+
+        var links = linksOf((await send('$folder')).body, folder);
+        expect(links, hasLength(names.length));
+        expect({
+          for (var link in links)
+            utf8.decode(latin1.encode((await send('$link')).body)),
+        }, names);
+      }, testOn: '!windows');
+    }
+  });
+
+  group('a callback', () {
+    for (var result in [null, true]) {
+      test('that returns $result has the file sent', () async {
+        serve(
+          callback: (file, req, res) {
+            res.headers['x-name'] = file.basename;
+            return result;
+          },
+        );
+        var response = await send('/a.txt');
+        expect((response.status, response.body), (200, '0123456789'));
+        expect(response.headers.value('x-name'), 'a.txt');
+        response = await send('/a.txt', headers: {'range': 'bytes=1-2'});
+        expect((response.status, response.body), (206, '12'));
+      });
+    }
+
+    test('that returns something else has that sent, uncached', () async {
+      serveCached(callback: (file, req, res) async => {'no': file.basename});
+      var response = await send('/a.txt');
+      expect(json.decode(response.body), {'no': 'a.txt'});
+      for (var name in ['etag', 'cache-control', 'last-modified', 'expires']) {
+        expect(response.headers.value(name), isNull, reason: name);
+      }
+    });
+
+    test('can set the caching headers', () async {
+      serveCached(
+        callback: (file, req, res) {
+          res.headers['cache-control'] = 'private';
+          return null;
+        },
+      );
+      var response = await send('/a.txt');
+      expect(response.headers.value('cache-control'), 'private');
+      expect(response.headers.value('etag'), isNotNull);
+    });
+
+    test('that writes the response, or fails, is all that is sent', () async {
+      for (var (answer, status, body) in [
+        ((ResponseContext res) => res.write('mine'), 200, 'mine'),
+        ((ResponseContext res) => res.redirect('/x'), 302, null),
+        ((ResponseContext res) => false, 200, ''),
+        (
+          (ResponseContext res) => throw AngelHttpException.forbidden(),
+          403,
+          null,
+        ),
+      ]) {
+        app = Angel(logger: Logger.detached('serving'));
+        serve(callback: (file, req, res) => answer(res));
+        var response = await send('/a.txt');
+        expect(response.status, status);
+        if (body != null) expect(response.body, body);
+        expect(response.body, isNot(contains('0123456789')));
+      }
+    });
+  });
+
+  group('caching', () {
+    test('an error is not cached as the file is', () async {
+      app.fallback((req, res) {
+        res.headers['cache-control'] = 'no-store';
+        res.headers['vary'] = 'Origin';
+        return true;
+      });
+      serveCached();
+      for (var (headers, status) in [
+        ({'accept': 'image/png'}, 406),
+        ({'range': 'bytes=50-'}, 416),
+      ]) {
+        var response = await send('/a.txt', headers: headers);
+        expect(response.status, status);
+        expect(response.headers.value('cache-control'), 'no-store');
+        for (var name in ['etag', 'last-modified', 'expires']) {
+          expect(response.headers.value(name), isNull, reason: name);
+        }
+        if (status == 406) {
+          expect(response.headers.value('vary'), 'Origin, Accept');
+        } else {
+          expect(response.headers.value('content-range'), 'bytes */10');
+        }
+      }
+      var file = await send('/a.txt');
+      expect(file.headers.value('cache-control'), 'public, max-age=60');
+    });
+
+    test(
+      'an encoded file has a weak ETag, of which no range is sent',
+      () async {
+        app.encoders['gzip'] = io.gzip.encoder;
+        serveCached();
+        const gzip = {'accept-encoding': 'gzip'};
+        var plain = (await send('/a.txt')).headers.value('etag')!;
+        expect(plain, startsWith('"'));
+
+        var encoded = await send('/a.txt', headers: gzip);
+        expect(encoded.headers.value('content-encoding'), 'gzip');
+        expect(encoded.headers.value('etag'), 'W/$plain');
+
+        for (var (etag, status, sent) in [
+          ('W/$plain', 200, 'W/$plain'),
+          (plain, 206, plain),
+        ]) {
+          var rest = await send(
+            '/a.txt',
+            headers: {...gzip, 'range': 'bytes=5-', 'if-range': etag},
+          );
+          expect(rest.status, status);
+          expect(rest.headers.value('etag'), sent);
+        }
+
+        for (var (headers, sent) in [
+          (gzip, 'W/$plain'),
+          (const <String, String>{}, plain),
+        ]) {
+          var response = await send(
+            '/a.txt',
+            headers: {...headers, 'if-none-match': 'W/$plain'},
+          );
+          expect(response.status, 304);
+          expect(response.headers.value('etag'), sent);
+        }
+      },
+    );
+  });
+
+  test('pushState answers GET and HEAD only', () async {
+    root.childFile('index.html').writeAsStringSync('index');
+    var directory = VirtualDirectory(app, local, source: root);
+    app.fallback(directory.pushState('index.html'));
+    for (var (method, status) in [
+      ('GET', 200),
+      ('HEAD', 200),
+      ('POST', 404),
+      ('DELETE', 404),
+    ]) {
+      expect((await send('/page', method: method)).status, status);
+    }
+  });
+}

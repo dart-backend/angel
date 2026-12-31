@@ -589,7 +589,8 @@ abstract class ResponseContext<RawResponse>
         normalized.startsWith('data:');
   }
 
-  /// Redirects to the given named [Route].
+  /// Redirects to the given named [Route], of the app or of a router mounted
+  /// on it, by its path from the root of the site.
   Future<void> redirectTo(String name, [Map? params, int? code]) async {
     if (!isOpen) throw closed();
     Route? findRoute(Router r) {
@@ -610,10 +611,7 @@ abstract class ResponseContext<RawResponse>
 
     if (matched != null) {
       await redirect(
-        matched.makeUri({
-          for (var MapEntry(:key, :value) in (params ?? const {}).entries)
-            key.toString(): value,
-        }),
+        _absolutePath([matched.makeUri(_stringKeys(params))]),
         code: code,
       );
       return;
@@ -622,7 +620,30 @@ abstract class ResponseContext<RawResponse>
     throw ArgumentError.notNull('Route to redirect to ($name)');
   }
 
-  /// Redirects to the given [Controller] action.
+  static Map<String, dynamic> _stringKeys(Map? params) => {
+    for (var MapEntry(:key, :value) in (params ?? const {}).entries)
+      key.toString(): value,
+  };
+
+  /// The path of [parts] from the root of the site, as a relative one would
+  /// depend on the path of the request.
+  static String _absolutePath(Iterable<String> parts) {
+    var path = [
+      for (var part in parts)
+        if (part.replaceAll(_straySlashes, '') case var stripped
+            when stripped.isNotEmpty)
+          stripped,
+    ].join('/');
+    // Browsers take `\` for `/`, and leave out tabs, so that a parameter
+    // could make this `//example.com`, which is of another site.
+    return '/${path.replaceAllMapped(_unsafeInPath, (m) => Uri.encodeComponent(m[0]!))}';
+  }
+
+  static final RegExp _unsafeInPath = RegExp(r'[\\\s]');
+
+  /// Redirects to the given [Controller] action, by its path from the root of
+  /// the site. Throws an [ArgumentError] if a parameter of its path is missing
+  /// from [params].
   Future<void> redirectToAction(String action, [Map? params, int? code]) {
     if (!isOpen) throw closed();
     // UserController@show
@@ -651,19 +672,9 @@ abstract class ResponseContext<RawResponse>
     final head = controller
         .findExpose(app!.container.reflector)!
         .path
-        .toString()
-        .replaceAll(_straySlashes, '');
-    var tail = '';
-    if (params != null) {
-      tail = matched
-          .makeUri(
-            params.keys.fold<Map<String, dynamic>>({}, (out, k) {
-              return out..[k.toString()] = params[k];
-            }),
-          )
-          .replaceAll(_straySlashes, '');
-    }
-    return redirect('$head/$tail'.replaceAll(_straySlashes, ''), code: code);
+        .toString();
+    final tail = matched.makeUri(_stringKeys(params));
+    return redirect(_absolutePath([head, tail]), code: code);
   }
 
   /// Serializes data to the response.

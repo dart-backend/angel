@@ -47,6 +47,10 @@ class CachingVirtualDirectory extends VirtualDirectory {
 
   /// The strong ETag of a file of [stat]: of its modification time and size,
   /// so it changes when the file does.
+  ///
+  /// It is sent weak, with a `W/` before it, with a file that the framework
+  /// encodes, as with gzip, whose bytes are others: a client may only ask for
+  /// the rest of a file, with `If-Range`, by a strong one.
   static String etagOf(FileStat stat) =>
       '"${stat.modified.millisecondsSinceEpoch.toRadixString(16)}-'
       '${stat.size.toRadixString(16)}"';
@@ -97,12 +101,17 @@ class CachingVirtualDirectory extends VirtualDirectory {
     var modified = _toSeconds(stat.modified);
     var etag = useEtags ? etagOf(stat) : null;
 
+    var before = {for (var name in _fileHeaders) name: res.headers[name]};
     if (noCache) {
       res.headers['cache-control'] = 'private, max-age=0, no-cache';
     } else {
       setCachedHeaders(modified, req, res);
     }
     if (etag != null) res.headers['etag'] = etag;
+    _headersOfFile[res] = (
+      before: before,
+      set: {for (var name in _fileHeaders) name: res.headers[name]},
+    );
 
     // A client asking to revalidate (`Cache-Control: no-cache`) gets the
     // file, not a 304.
@@ -111,6 +120,8 @@ class CachingVirtualDirectory extends VirtualDirectory {
         _asksNotToCache(reqHeaders, 'pragma');
 
     if (!revalidate && _notModified(reqHeaders, modified, etag)) {
+      // The one that the file would be sent with.
+      _weakenIfEncoded(req, res);
       res.statusCode = 304;
       return Future.value(false);
     }
@@ -122,6 +133,55 @@ class CachingVirtualDirectory extends VirtualDirectory {
       res,
       ignoreRange: !_ifRangeMatches(reqHeaders, modified, etag),
     );
+  }
+
+  /// The headers that this sets, which tell of the file.
+  static const List<String> _fileHeaders = [
+    'cache-control',
+    'last-modified',
+    'expires',
+    'etag',
+  ];
+
+  /// The [_fileHeaders] of a response, before and after they were set.
+  static final Expando<
+    ({Map<String, String?> before, Map<String, String?> set})
+  >
+  _headersOfFile = Expando();
+
+  /// Also restores the caching headers to what they were before the file's
+  /// were set, but for those that the [callback] changed since.
+  @override
+  void removeFileHeaders(ResponseContext res) {
+    super.removeFileHeaders(res);
+    var headers = _headersOfFile[res];
+    if (headers == null) return;
+    for (var name in _fileHeaders) {
+      if (res.headers[name] != headers.set[name]) continue;
+      if (headers.before[name] case var value?) {
+        res.headers[name] = value;
+      } else {
+        res.headers.remove(name);
+      }
+    }
+  }
+
+  @override
+  void beforeWholeFile(RequestContext req, ResponseContext res) =>
+      _weakenIfEncoded(req, res);
+
+  /// Makes the ETag weak if the framework will encode the file for [req].
+  static void _weakenIfEncoded(RequestContext req, ResponseContext res) {
+    var etag = res.headers['etag'];
+    if (etag == null || !etag.startsWith('"')) return;
+    // Not `res.selectedEncoder`, which would settle on one now.
+    var encoder = res.headers.containsKey('content-encoding')
+        ? null
+        : ResponseContext.selectEncoder(
+            res.encoders,
+            req.headers?['accept-encoding']?.join(','),
+          );
+    if (encoder != null) res.headers['etag'] = 'W/$etag';
   }
 
   /// Whether a header [name], of which there may be several, has `no-cache`.

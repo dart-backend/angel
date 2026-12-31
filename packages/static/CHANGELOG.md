@@ -2,8 +2,22 @@
 
 ## 10.1.2
 
+### Changes in 10.1.2
+
+* **Dependencies:** Requires `angel3_framework` 10.6.0
+
 ### Fixes in 10.1.2
 
+* **Security:** An index file that is a symbolic link out of `source` is not served, unless `followLinksOutsideSource` is `true`
+* **Security:** A path with an encoded NUL (`%00`) is not found. `/upload.txt%00.html` served `upload.txt` as HTML, so a script in an uploaded text file could run
+* **`callback`:** If it returns `null` or `true`, the file is sent, as the README says. No file was ever sent. A result that is sent instead does not have the caching headers of the file
+* **Caching:** A `406` or `416` does not have the caching headers of the file, so a cache does not keep the error for other clients. A `406` has `Vary: Accept`
+* **Caching:** The ETag of a file sent with gzip, or another encoding, is weak (`W/"..."`). It was that of the plain file, so a client that resumed a download could mix the two
+* **`pushState`:** Only `GET` and `HEAD` requests are answered. A `POST` to a path that does not exist got the page with a `200`
+* **Listings:** Links include the `publicPath`, and work for names with spaces, `#`, `?` or `%`
+* **`publicPath`:** One with spaces or other characters that URLs encode works, as does one with characters such as `+`
+* **Paths:** A path that is not valid UTF-8, such as `/%FF`, is not found. It was a `500`
+* **Paths:** A file at the root with a colon in its name, such as `a:b.txt`, is served
 * **Requests:** Several `Cache-Control`, `Pragma` or `Accept` headers, which HTTP allows, are read as one with all their values. They could be a `500`
 * **Ranges:** Several `Range` or `If-Range` headers, which are invalid, get the whole file. They were a `500`
 

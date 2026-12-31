@@ -835,6 +835,9 @@ abstract class Driver<
       res.headers
         ..remove('content-length')
         ..remove('content-encoding');
+      // Nor is what it wrote of that body, but did not send, part of the
+      // error page.
+      res.discardUnsent(reopen: true);
       res.statusCode = e.statusCode;
       handleError = Future.sync(() => app.errorHandler(e, req, res)).then((
         result,
@@ -916,7 +919,16 @@ abstract class Driver<
       // Of a status without a body, nor is a length sent: a cache may take it
       // for that of the file that a 304 is about.
       var hasBody = res.statusCode != 204 && res.statusCode != 304;
-      setContentLength(response, hasBody ? res.buffer?.length ?? 0 : 0);
+      // A handler that writes no body for a HEAD request may have set the length
+      // that the GET response has, as `streamFile` does.
+      var isHead = req.method == 'HEAD' || req.originalMethod == 'HEAD';
+      var headLength = isHead && hasBody && (res.buffer?.isEmpty ?? true)
+          ? int.tryParse(res.headers['content-length'] ?? '')
+          : null;
+      setContentLength(
+        response,
+        headLength ?? (hasBody ? res.buffer?.length ?? 0 : 0),
+      );
       if (!hasBody) removeHeader(response, 'content-length');
       // The length is known, so Content-Length is used unless chunked
       // encoding is asked for (HTTP/1.0 clients do not support it).
@@ -929,14 +941,21 @@ abstract class Driver<
 
       if (encoding != null) {
         setHeader(response, 'content-encoding', encoding.name);
-        outputBuffer = encoding.encoder.convert(outputBuffer);
-        setContentLength(response, outputBuffer.length);
+        if (headLength == null) {
+          outputBuffer = encoding.encoder.convert(outputBuffer);
+          setContentLength(response, outputBuffer.length);
+        } else {
+          // The length is of the body before it is encoded; what it is once
+          // encoded is not known.
+          setContentLength(response, 0);
+          removeHeader(response, 'content-length');
+        }
       }
 
       setStatusCode(response, res.statusCode);
       addCookies(response, res.cookies);
       // HEAD responses carry headers only.
-      if (hasBody && req.method != 'HEAD') {
+      if (hasBody && !isHead) {
         writeToResponse(response, outputBuffer);
       }
       return closeResponse(response).then(cleanup);

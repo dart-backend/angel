@@ -127,8 +127,10 @@ abstract class RequestContext<RawRequest> {
 
   /// Is this an **XMLHttpRequest**?
   bool get isXhr {
-    return headers?.value('X-Requested-With')?.trim().toLowerCase() ==
-        'xmlhttprequest';
+    return headers?['x-requested-with']?.any(
+          (value) => value.trim().toLowerCase() == 'xmlhttprequest',
+        ) ??
+        false;
   }
 
   /// The remote address requesting this resource.

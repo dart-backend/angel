@@ -12,6 +12,7 @@ import 'package:uuid/uuid.dart';
 import 'package:meta/meta.dart';
 
 import 'http2_response_context.dart';
+import 'http2_session.dart';
 
 /// A request received over HTTP/2.
 class Http2RequestContext extends RequestContext<ServerTransportStream?> {
@@ -33,6 +34,9 @@ class Http2RequestContext extends RequestContext<ServerTransportStream?> {
   Stream<List<int>> get body => _body.stream;
 
   /// Reads a request from [stream], whose session is one of [sessions].
+  ///
+  /// [onSessionCreated] is called with a session added to them, and
+  /// [onSessionDestroyed] with one that was destroyed, and so removed.
   static Future<Http2RequestContext> from(
     ServerTransportStream stream,
     Socket socket,
@@ -40,6 +44,7 @@ class Http2RequestContext extends RequestContext<ServerTransportStream?> {
     Map<String, MockHttpSession> sessions,
     Uuid uuid, {
     void Function(MockHttpSession session)? onSessionCreated,
+    void Function(MockHttpSession session)? onSessionDestroyed,
   }) {
     var c = Completer<Http2RequestContext>();
     var req = Http2RequestContext._(app.container.createChild())
@@ -76,6 +81,15 @@ class Http2RequestContext extends RequestContext<ServerTransportStream?> {
           message: 'Missing :method or :path pseudo-header.',
         );
       }
+      if (app.allowMethodOverrides) {
+        var overrides = headers['x-http-method-override'];
+        if (overrides != null && overrides.length > 1) {
+          throw AngelHttpException.badRequest(
+            message: 'Several X-HTTP-Method-Override headers.',
+          );
+        }
+        req._override = overrides?.first.toUpperCase();
+      }
       req
         .._cookies = List.unmodifiable(cookies)
         .._uri = uri;
@@ -86,13 +100,22 @@ class Http2RequestContext extends RequestContext<ServerTransportStream?> {
       var sessionId = cookies
           .firstWhereOrNull((c) => c.name == 'DARTSESSID')
           ?.value;
-      req._session = sessionId == null ? null : sessions[sessionId];
+      var session = sessionId == null ? null : sessions[sessionId];
+      if (session is Http2Session) session.markKnown();
+      req._session = session;
       // A new session is only created once `session` is read, like dart:io:
       // creating one per cookie-less request would let any client fill the
       // session store until the sessions expire.
       req._createSession = ({bool store = true}) {
         var id = uuid.v4();
-        var session = MockHttpSession(id: id);
+        var session = Http2Session(
+          id: id,
+          onDestroy: (session) {
+            if (!identical(sessions[id], session)) return;
+            sessions.remove(id);
+            onSessionDestroyed?.call(session);
+          },
+        );
         if (store) {
           sessions[id] = session;
           onSessionCreated?.call(session);
@@ -279,8 +302,11 @@ class Http2RequestContext extends RequestContext<ServerTransportStream?> {
   /// A new session's id reaches the client in a `DARTSESSID` cookie, which
   /// can only go out with the response headers: read this before an
   /// unbuffered response starts its body, or the session is lost.
+  ///
+  /// Once a session is destroyed, as to log a user out, this is a new one.
   @override
   HttpSession? get session {
+    if (_isDestroyed(_session)) _session = null;
     if (_session == null && _createSession != null && _headersSent) {
       app?.logger.warning(
         'A session was created after the response headers were sent, so the '
@@ -302,7 +328,10 @@ class Http2RequestContext extends RequestContext<ServerTransportStream?> {
   void markHeadersSent() => _headersSent = true;
 
   /// Whether this request has a session, without creating one.
-  bool get hasSession => _session != null;
+  bool get hasSession => _session != null && !_isDestroyed(_session);
+
+  static bool _isDestroyed(HttpSession? session) =>
+      session is Http2Session && session.isDestroyed;
 
   @override
   InternetAddress get remoteAddress => _remoteAddress;
