@@ -46,7 +46,8 @@ class RequestBody {
   bool _isPreparing = false, _hasFirst = false, _isSent = false;
   AngelHttpException? _failure;
 
-  /// The body of [_req]. Throws a `413` if its `Content-Length` is too large.
+  /// The body of [_req]. Throws a `413` if its `Content-Length` is too large,
+  /// and a `501` if it has a `Transfer-Encoding` other than `chunked`.
   RequestBody(this._req, {required this.keep}) {
     var headers = _req.headers;
     var declared = headers?.value('content-length') ?? '';
@@ -55,10 +56,7 @@ class RequestBody {
     }
     _length = int.tryParse(declared);
     // Of HTTP/1, a request without either header has no body.
-    if (_req is HttpRequestContext &&
-        headers?.value('transfer-encoding') == null) {
-      _length ??= 0;
-    }
+    if (_req is HttpRequestContext && !_isChunked(headers)) _length ??= 0;
 
     if (_req.hasParsedBody) {
       if (_length == 0 && _req is! HttpRequestContext && _hasParsedContent) {
@@ -84,6 +82,25 @@ class RequestBody {
   bool get _hasParsedContent =>
       _describeParsed(_req) != null &&
       (_req.bodyAsObject != null || _req.bodyAsMap.isNotEmpty);
+
+  /// Whether the body is chunked, which `dart:io` decodes. It decodes no other
+  /// coding, and the server would not be told of it.
+  static bool _isChunked(HttpHeaders? headers) {
+    // There may be several headers, each with several codings.
+    var codings = [
+      for (var value in headers?['transfer-encoding'] ?? const <String>[])
+        for (var coding in value.split(','))
+          if (coding.trim().isNotEmpty) coding.trim().toLowerCase(),
+    ];
+    if (codings.isEmpty) return false;
+    // Nor may a body be chunked twice.
+    if (codings.length > 1 || codings.single != 'chunked') {
+      throw AngelHttpException.notImplemented(
+        message: 'The Transfer-Encoding of the request is not supported.',
+      );
+    }
+    return true;
+  }
 
   static final RegExp _digits = RegExp(r'^\d+$');
 

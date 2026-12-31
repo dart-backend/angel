@@ -107,11 +107,8 @@ class CachingVirtualDirectory extends VirtualDirectory {
     // A client asking to revalidate (`Cache-Control: no-cache`) gets the
     // file, not a 304.
     var revalidate =
-        (reqHeaders.value('cache-control') ?? '')
-            .toLowerCase()
-            .split(',')
-            .any((d) => d.trim() == 'no-cache') ||
-        reqHeaders.value('pragma')?.toLowerCase() == 'no-cache';
+        _asksNotToCache(reqHeaders, 'cache-control') ||
+        _asksNotToCache(reqHeaders, 'pragma');
 
     if (!revalidate && _notModified(reqHeaders, modified, etag)) {
       res.statusCode = 304;
@@ -126,6 +123,13 @@ class CachingVirtualDirectory extends VirtualDirectory {
       ignoreRange: !_ifRangeMatches(reqHeaders, modified, etag),
     );
   }
+
+  /// Whether a header [name], of which there may be several, has `no-cache`.
+  static bool _asksNotToCache(HttpHeaders headers, String name) =>
+      headers[name]
+          ?.expand((value) => value.split(','))
+          .any((item) => item.trim().toLowerCase() == 'no-cache') ??
+      false;
 
   /// Whether the conditions of the request say that the client's copy is
   /// the file as it is: `If-None-Match`, or else, without it,
@@ -152,9 +156,12 @@ class CachingVirtualDirectory extends VirtualDirectory {
 
   /// Whether the `Range` of the request applies: it has no `If-Range`, or
   /// its `If-Range` is the file's strong ETag or its exact `Last-Modified`.
-  /// Otherwise the file has changed, and is sent whole.
+  /// Otherwise the file has changed, and is sent whole, as it is for several
+  /// `If-Range` headers, which are invalid.
   bool _ifRangeMatches(HttpHeaders headers, DateTime modified, String? etag) {
-    var ifRange = headers.value('if-range')?.trim();
+    var values = headers['if-range'] ?? const <String>[];
+    if (values.length > 1) return false;
+    var ifRange = values.firstOrNull?.trim();
     if (ifRange == null || ifRange.isEmpty) return true;
     if (ifRange.startsWith('"') || ifRange.startsWith('W/')) {
       // A weak tag never matches (strong comparison).

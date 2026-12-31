@@ -1,5 +1,12 @@
 # Change Log
 
+## 10.1.2
+
+### Fixes in 10.1.2
+
+* **Requests:** Several `Cache-Control`, `Pragma` or `Accept` headers, which HTTP allows, are read as one with all their values. They could be a `500`
+* **Ranges:** Several `Range` or `If-Range` headers, which are invalid, get the whole file. They were a `500`
+
 ## 10.1.1
 
 ### Fixes in 10.1.1

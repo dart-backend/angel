@@ -213,6 +213,82 @@ void main() {
     });
   });
 
+  // Over a socket: a mock request joins the values of some headers.
+  group('several headers of a name', () {
+    /// The status and body of a response to [headers], in which `ETAG` is
+    /// that of the file.
+    Future<(int, String)> send(Site site, List<String> headers) async {
+      var etag = (await site.get('/a.txt')).headers['etag'];
+      if (site.http.server == null) {
+        await site.http.startServer('127.0.0.1', 0);
+        addTearDown(site.http.close);
+      }
+      var socket = await io.Socket.connect('127.0.0.1', site.http.uri.port);
+      socket.write(
+        [
+          'GET /a.txt HTTP/1.1',
+          'Host: x',
+          'Connection: close',
+          for (var header in headers) header.replaceAll('ETAG', '$etag'),
+          '\r\n',
+        ].join('\r\n'),
+      );
+      var response = await latin1.decoder.bind(socket).join();
+      socket.destroy();
+      return (
+        int.parse(response.split(' ')[1]),
+        response.substring(response.indexOf('\r\n\r\n') + 4),
+      );
+    }
+
+    for (var name in ['Cache-Control', 'Pragma']) {
+      test('$name: no-cache in one of them gets the file', () async {
+        var site = caching();
+        for (var (values, status) in [
+          (['x', 'No-Cache'], 200),
+          (['no-cache', 'x'], 200),
+          (['x', 'y'], 304),
+        ]) {
+          var (got, _) = await send(site, [
+            'If-None-Match: ETAG',
+            for (var value in values) '$name: $value',
+          ]);
+          expect(got, status, reason: '$values');
+        }
+      });
+    }
+
+    test('Accept is one list', () async {
+      expect(await send(plain(), ['Accept: image/png', 'Accept: text/plain']), (
+        200,
+        '0123456789',
+      ));
+      var (status, _) = await send(plain(), [
+        'Accept: image/png',
+        'Accept: image/gif',
+      ]);
+      expect(status, 406);
+    });
+
+    test('Range is ignored', () async {
+      expect(await send(plain(), ['Range: bytes=0-2', 'Range: bytes=4-5']), (
+        200,
+        '0123456789',
+      ));
+    });
+
+    test('If-Range sends the file whole', () async {
+      expect(
+        await send(caching(), [
+          'Range: bytes=0-2',
+          'If-Range: ETAG',
+          'If-Range: ETAG',
+        ]),
+        (200, '0123456789'),
+      );
+    });
+  });
+
   group('requests', () {
     test('Accept of a wildcard type is honored', () async {
       var got = await plain().get('/a.txt', {'accept': 'text/*'});

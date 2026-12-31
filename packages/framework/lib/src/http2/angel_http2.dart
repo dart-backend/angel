@@ -459,6 +459,11 @@ class AngelHttp2
   }
 
   @override
+  void removeHeader(ServerTransportStream response, String key) {
+    _pendingFor(response).headers.remove(key.toLowerCase());
+  }
+
+  @override
   void setStatusCode(ServerTransportStream response, int value) {
     _pendingFor(response).statusCode = value;
   }

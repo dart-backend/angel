@@ -174,7 +174,8 @@ abstract class ResponseContext<RawResponse>
           statusCode != 304) {
         _selectedEncoder = selectEncoder(
           encoders,
-          correspondingRequest?.headers?.value('accept-encoding'),
+          // There may be several, which are one list.
+          correspondingRequest?.headers?['accept-encoding']?.join(','),
         );
       }
     }

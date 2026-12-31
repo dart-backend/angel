@@ -20,6 +20,9 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
   final HttpRequestContext? _correspondingRequest;
   bool _isDetached = false, _isClosed = false, _streamInitialized = false;
 
+  /// Whether something was written to the unbuffered response.
+  bool _hasOutput = false;
+
   /// Wraps [rawResponse], a response of [app].
   HttpResponseContext(
     this.rawResponse,
@@ -219,6 +222,7 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
   }
 
   void _write(List<int> data) {
+    _hasOutput = true;
     var sink = _encoderSink;
     if (sink != null) {
       sink.add(data);
@@ -261,6 +265,7 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
     await _commitOrThrow();
     if (discards != _discards) return stream.drop();
 
+    _hasOutput = true;
     var sink = _encoderSink;
     if (sink == null) return rawResponse.addStream(stream);
 
@@ -326,6 +331,16 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
     }
   }
 
+  /// Leaves out the length of a response that has no body: `dart:io` sends
+  /// one of 0, which a cache may take for that of the file that a 304 is
+  /// about, and cannot send another.
+  void _leaveOutLength() {
+    // In this order: dart:io still knows that the body is empty.
+    rawResponse.headers
+      ..contentLength = 0
+      ..removeAll(HttpHeaders.contentLengthHeader);
+  }
+
   /// Sends what is left of an unbuffered response, and closes it.
   Future<void> _closeStream() {
     // Outside the try below: an invalid header must fail the response
@@ -335,6 +350,9 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
     try {
       _openStream();
       _flushQueued();
+      if (!_hasOutput && (statusCode == 204 || statusCode == 304)) {
+        _leaveOutLength();
+      }
       // Flushes the compression trailer, if any.
       _encoderSink?.close();
       // Observe the result: an unhandled failure here (e.g. the connection

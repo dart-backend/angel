@@ -51,6 +51,37 @@ void main() {
     expect(cookie.toString(), 'a=b; Partitioned');
   });
 
+  test('takes no value that adds an attribute', () {
+    var cookie = RawCookie('a=b; Path=/');
+    for (var set in <void Function(String text)>[
+      (text) => cookie.name = text,
+      (text) => cookie.value = text,
+      (text) => cookie.domain = text,
+      (text) => cookie.path = text,
+    ]) {
+      for (var text in ['x; Domain=evil.example', 'x\r\nX-Evil: 1', 'é']) {
+        expect(() => set(text), throwsFormatException, reason: text);
+      }
+    }
+    expect(cookie.toString(), 'a=b; Path=/');
+
+    cookie
+      ..name = 'c'
+      ..value = '"d"'
+      ..domain = 'x.example'
+      ..path = '/p';
+    expect(cookie.toString(), 'c="d"; Domain=x.example; Path=/p');
+  });
+
+  test('takes the value that it has, whatever that is', () {
+    var cookie = RawCookie('a b="c d"; Path=/');
+    cookie
+      ..name = cookie.name
+      ..value = cookie.value
+      ..secure = true;
+    expect(cookie.toString(), 'a b="c d"; Path=/; Secure');
+  });
+
   test('keeps the other attributes when one is changed', () {
     var cookie =
         RawCookie('a="b c"; Path=/; SameSite=None; Partitioned; Expires=x')

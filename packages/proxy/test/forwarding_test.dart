@@ -92,6 +92,15 @@ void main() {
             await socket.flush();
             await socket.close();
             return;
+          case '/not-modified-length':
+            var socket = await rs.detachSocket(writeHeaders: false);
+            socket.write(
+              'HTTP/1.1 304 Not Modified\r\nContent-Length: 1234\r\n'
+              'ETag: "x"\r\nConnection: close\r\n\r\n',
+            );
+            await socket.flush();
+            await socket.close();
+            return;
           case '/redirect':
             rs.statusCode = 302;
             rs.headers.set('location', rq.uri.queryParameters['to']!);
@@ -279,6 +288,13 @@ void main() {
     await server.close();
     return uri;
   }
+
+  const upgrade = [
+    'Connection: Upgrade',
+    'Upgrade: websocket',
+    'Sec-WebSocket-Version: 13',
+    'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==',
+  ];
 
   group('the URL', () {
     Future<String> forwarded(Proxy proxy, String target) async =>
@@ -570,6 +586,35 @@ void main() {
           ),
         );
         expect(echo['body'], 'abcde');
+      });
+    }
+
+    for (var (codings, status) in [
+      (['chunked'], 200),
+      (['Chunked'], 200),
+      // dart:io takes both for one.
+      (['chunked', 'chunked'], 200),
+      (['chunked, chunked'], 501),
+      (['gzip', 'chunked'], 501),
+      (['gzip, chunked'], 501),
+    ]) {
+      test('is a $status for a Transfer-Encoding of $codings', () async {
+        var uri = await serve(Proxy(upstreamUri));
+        var response = await raw(
+          uri,
+          request(
+            '/',
+            method: 'POST',
+            headers: [
+              for (var coding in codings) 'Transfer-Encoding: $coding',
+              '',
+              '5\r\nhello\r\n0\r\n',
+            ],
+          ),
+        );
+        expect(statusOf(response), status);
+        expect(received, status == 200 ? 1 : 0);
+        if (status == 200) expect(echoOf(response)['body'], 'hello');
       });
     }
 
@@ -1121,12 +1166,32 @@ void main() {
       expect(response, endsWith('\r\n\r\n'));
     });
 
-    for (var path in ['/not-modified', '/no-content', '/no-length']) {
-      test('leaves the connection usable, of $path', () async {
-        var uri = await serve(Proxy(upstreamUri));
+    for (var (path, buffered) in [
+      for (var path in [
+        '/not-modified',
+        '/not-modified-length',
+        '/no-content',
+        '/no-length',
+      ])
+        for (var buffered in [false, true]) (path, buffered),
+    ]) {
+      test('has no length and leaves the connection usable, of $path'
+          '${buffered ? ', buffered' : ''}', () async {
+        var uri = await serve(
+          Proxy(upstreamUri),
+          before: (app) => app.fallback((req, res) {
+            if (buffered) res.useBuffer();
+            return true;
+          }),
+        );
         var response = await raw(
           uri,
           'GET $path HTTP/1.1\r\nHost: x\r\n\r\n${request('/next')}',
+        );
+        // A cache may take it for that of the file.
+        expect(
+          response.split('\r\n\r\n').first.toLowerCase(),
+          isNot(anyOf(contains('content-length'), contains('chunked'))),
         );
         // The next response comes right after the headers.
         var next = response.split('\r\n\r\n')[1];
@@ -1174,13 +1239,39 @@ void main() {
     }
 
     test('is a 502 of a dead upstream without recoverFromDead', () async {
-      var base = (await deadUri()).replace(userInfo: 'user:secret');
-      var response = await raw(
-        await serve(Proxy(base, recoverFromDead: false)),
-        request('/'),
+      var base = (await deadUri()).replace(
+        userInfo: 'user:secret',
+        path: '/internal',
       );
-      expect(statusOf(response), 502);
-      expect(response, isNot(contains('secret')));
+      var logged = <String>[];
+      var uri = await serve(
+        Proxy(base, recoverFromDead: false),
+        before: (app) => app.logger.onRecord.listen((r) => logged.add('$r')),
+      );
+      for (var (headers, what) in [
+        (const <String>[], 'could not be reached'),
+        (upgrade, 'accepted no WebSocket'),
+      ]) {
+        logged.clear();
+        var response = await raw(
+          uri,
+          request('/x?q=private', headers: headers),
+        );
+        expect(statusOf(response), 502);
+        for (var secret in [
+          'secret',
+          '${base.port}',
+          '127.0.0.1',
+          'internal',
+        ]) {
+          expect(response, isNot(contains(secret)));
+        }
+        // The log has the address, but nothing private.
+        var log = logged.join('\n');
+        expect(log, contains('127.0.0.1:${base.port}/internal/x" $what'));
+        expect(log, isNot(contains('user:secret')));
+        expect(logged.first, isNot(contains('private')));
+      }
     });
 
     test('is a 504 after the timeout without recoverFromDead', () async {
@@ -1189,7 +1280,18 @@ void main() {
         recoverFromDead: false,
         timeout: const Duration(milliseconds: 200),
       );
-      expect(statusOf(await raw(await serve(proxy), request('/slow'))), 504);
+      var logged = <String>[];
+      var uri = await serve(
+        proxy,
+        before: (app) => app.logger.onRecord.listen((r) => logged.add('$r')),
+      );
+      var response = await raw(uri, request('/slow'));
+      expect(statusOf(response), 504);
+      expect(response, isNot(contains('${upstreamUri.port}')));
+      expect(
+        logged.first,
+        contains('$upstreamUri/slow" did not answer within 200 ms'),
+      );
     });
 
     test('is a 404 of the upstream without recoverFrom404', () async {

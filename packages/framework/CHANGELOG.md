@@ -5,11 +5,13 @@
 ### New in 10.7.0
 
 * **HTTP/2:** `req.headers` has the `cookie` header as the client sent it, as over HTTP/1, with any cookie that `req.cookies` leaves out because it cannot be parsed
-* **Custom drivers:** `Driver.removeHeader` leaves out a default header of a response
+* **Custom drivers:** `Driver.removeHeader` leaves out a default header of a response, or the `Content-Length` of a `204` or `304`
 
 ### Fixes in 10.7.0
 
 * **Security:** `req.ip` and `req.remoteAddress` keep the client's address once it has disconnected. Over HTTP/1, they became `127.0.0.1`, which passed checks for local clients; over HTTP/2, they threw. If the client had left before its request was handled, they are `0.0.0.0`
+* **Compression:** A request with several `Accept-Encoding` headers, which HTTP allows, is answered as one with all their values. It was a `500`
+* **`304` and `204`:** Neither is sent with a `Content-Length` any more. It was `0`, which a cache could take for the length of the file that a `304` is about. A body that a handler buffered for one is left out: it broke the next response on the connection
 * **`Content-Type`:** Removing the header from `res.headers` sends a response without it, over HTTP/1 as over HTTP/2. It was sent as `text/plain`
 
 ## 10.6.0

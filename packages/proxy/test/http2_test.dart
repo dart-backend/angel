@@ -12,9 +12,13 @@ void main() {
   late AngelHttp2 server;
   late HttpServer upstream;
   late Completer<void> upstreamLeft;
+  // Of an error page that waits, until [answer].
+  late Completer<void> failed, answer;
 
   setUp(() async {
     upstreamLeft = Completer<void>();
+    failed = Completer<void>();
+    answer = Completer<void>();
     upstream = await HttpServer.bind('127.0.0.1', 0);
     upstream.listen((rq) async {
       String body;
@@ -37,6 +41,13 @@ void main() {
         } catch (_) {}
         upstreamLeft.complete();
         return;
+      } else if (rq.uri.path == '/cut') {
+        // Closes the connection before the end of the body.
+        var socket = await rq.response.detachSocket(writeHeaders: false);
+        socket.write('HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\npart');
+        await socket.flush();
+        await socket.close();
+        return;
       } else if (rq.uri.path == '/none') {
         rq.response.statusCode = 204;
       } else {
@@ -57,8 +68,17 @@ void main() {
     app.fallback((req, res) async {
       if (req.path.startsWith('parsed')) await req.parseBody();
       if (req.path == 'session') req.session!['user'] = 1;
+      if (req.path == 'cut') res.useBuffer();
       return true;
     });
+    var errorHandler = app.errorHandler;
+    app.errorHandler = (e, req, res) async {
+      if (req.path == 'cut') {
+        failed.complete();
+        await answer.future;
+      }
+      return errorHandler(e, req, res);
+    };
     app.fallback(proxy.handleRequest);
     // The certificate that the framework's own tests use.
     var context = SecurityContext()
@@ -246,6 +266,34 @@ void main() {
       socket.destroy();
     });
   }
+
+  test('keeps the connection if the client leaves a response that '
+      'failed', () async {
+    var socket = await SecureSocket.connect(
+      '127.0.0.1',
+      server.uri.port,
+      onBadCertificate: (_) => true,
+      supportedProtocols: ['h2'],
+    );
+    var connection = ClientTransportConnection.viaSocket(socket);
+    ClientTransportStream get(String path) => connection.makeRequest([
+      Header.ascii(':method', 'GET'),
+      Header.ascii(':path', path),
+      Header.ascii(':scheme', 'https'),
+      Header.ascii(':authority', 'app.example'),
+    ], endStream: true);
+
+    var stream = get('/cut');
+    stream.incomingMessages.listen(null, onError: (_) {});
+    await failed.future.timeout(const Duration(seconds: 5));
+    stream.terminate();
+    var messages = await get('/next').incomingMessages
+        .toList()
+        .timeout(const Duration(seconds: 5));
+    expect(messages.whereType<DataStreamMessage>(), isNotEmpty);
+    answer.complete();
+    await connection.terminate();
+  });
 
   test('sends a 204', () async {
     var (status, _, body) = await send('GET', '/none');

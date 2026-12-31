@@ -345,7 +345,7 @@ class VirtualDirectory {
 
   void _ensureContentTypeAllowed(String mimeType, RequestContext req) {
     if (!req.accepts(mimeType)) {
-      var value = req.headers?.value('accept');
+      var value = req.headers?['accept']?.join(', ');
       _log.fine('Accept [$value] does not allow $mimeType');
       throw AngelHttpException(
         errors: [
@@ -400,7 +400,9 @@ class VirtualDirectory {
       _log.severe('Missing headers in the RequestContext');
       throw ArgumentError('Missing headers in the RequestContext');
     }
-    var range = req.headers!.value('range');
+    // Several are invalid, and ignored, as RFC 9110 lets a server do.
+    var ranges = req.headers!['range'] ?? const <String>[];
+    var range = ranges.length == 1 ? ranges.single : null;
 
     if (ignoreRange || range?.startsWith('bytes=') != true) {
       await res.streamFile(file);

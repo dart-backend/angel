@@ -6,6 +6,9 @@ import 'dart:io';
 /// [Cookie.fromSetCookieValue] throws for some values that browsers accept,
 /// and loses the attributes that it does not know, such as `Partitioned`,
 /// which this keeps if another one is changed.
+///
+/// What is set is checked as that of a [Cookie] is, so that it cannot add
+/// attributes: a [FormatException] is thrown for a `;`, among others.
 class RawCookie implements Cookie {
   final String _text;
 
@@ -68,6 +71,16 @@ class RawCookie implements Cookie {
     (attribute) => _split(attribute).$1.toLowerCase() == name,
   );
 
+  static void _checkAttribute(String name, String? value) {
+    var index = value?.indexOf(_notInAttribute) ?? -1;
+    if (index != -1) {
+      throw FormatException('Invalid character in cookie $name', value, index);
+    }
+  }
+
+  /// As `dart:io` checks a path; it does not check a domain.
+  static final RegExp _notInAttribute = RegExp(r'[^\x20-\x7e]|;');
+
   static DateTime? _dateOf(String? value) {
     try {
       return value == null ? null : HttpDate.parse(value);
@@ -87,6 +100,7 @@ class RawCookie implements Cookie {
   String get name => _name;
   @override
   set name(String name) {
+    if (name != _name) Cookie(name, '');
     _name = name;
     _isChanged = true;
   }
@@ -95,6 +109,7 @@ class RawCookie implements Cookie {
   String get value => _value;
   @override
   set value(String value) {
+    if (value != _value) Cookie('a', value);
     _value = value;
     _isChanged = true;
   }
@@ -121,6 +136,7 @@ class RawCookie implements Cookie {
   String? get domain => _domain;
   @override
   set domain(String? domain) {
+    if (domain != _domain) _checkAttribute('domain', domain);
     _domain = domain;
     _isChanged = true;
   }
@@ -129,6 +145,7 @@ class RawCookie implements Cookie {
   String? get path => _path;
   @override
   set path(String? path) {
+    if (path != _path) _checkAttribute('path', path);
     _path = path;
     _isChanged = true;
   }

@@ -19,6 +19,7 @@
 
 ### Fixes in 10.2.0
 
+* **Security:** The message of a `502` or `504` no longer tells clients the address of the other server. It is logged as a warning instead
 * **URLs:** A `publicPath` with a space or another character that must be encoded works
 * **URLs:** The user and password of `baseUrl` are decoded, so that a password may have a character such as `@`, written `%40`
 * **URLs:** The query and a trailing slash are kept, and the query also for WebSockets
@@ -28,6 +29,7 @@
 * **Request headers:** `Host` has the port of the other server, and `Cookie` is sent as it came: values with a space were cut off
 * **Headers:** Those of one connection, such as `Connection` and `Proxy-Authorization`, are not sent on, in either direction
 * **Request bodies:** The next handlers can parse the body if the other server cannot be reached or answers with a `404`, and another proxy among them sends it as it came. If only part of it was read, the client gets a `502` or `504`
+* **Request bodies:** A request with a `Transfer-Encoding` other than `chunked` is a `501`, as the proxy cannot decode it, and the other server would not be told of it
 * **Request bodies:** `timeout` is for the other server, and no longer ends an upload that takes longer
 * **Responses:** A `Content-Type` that is malformed, as `text/html;`, no longer runs the next handlers, or is a `504`: what is valid of it is sent. Without one, none is sent, where it was `application/octet-stream`
 * **Headers:** One that is not ASCII no longer fails the request or the response. The name of a download is sent encoded, as `filename*`; other headers and cookies are left out, with a warning, as `dart:io` cannot send them
@@ -35,7 +37,7 @@
 * **Responses:** The other server need not send the rest of a response once the client has left. Over HTTP/1, this is noticed when it next sends something
 * **Responses:** Each cookie has a `Set-Cookie` header of its own, where several were joined in one
 * **Responses:** `Content-Encoding` is kept for any encoding but gzip, which is decoded. Brotli responses were unreadable
-* **Responses:** A `204` or `304` without a `Content-Length` is sent without a body. It had an empty chunk, which broke the next request on the connection
+* **Responses:** A `204` or `304` is sent without a body or a `Content-Length`. The body was an empty chunk if the server gave no length, which broke the next request on the connection
 * **Responses:** A response without a length, such as server-sent events, is sent as it comes, not once it is complete
 * **Responses:** One that is not used, such as an ignored `404`, no longer holds its connection. A request that times out is cancelled
 * **`recoverFromDead`:** With `false`, a server that cannot be reached is a `502`, not a `500`

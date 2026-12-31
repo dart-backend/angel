@@ -370,8 +370,9 @@ abstract class Driver<
   /// Sets the header [key] of [response] to [value].
   void setHeader(Response response, String key, String value);
 
-  /// Leaves out a header that [response] has by default, for a response
-  /// without it. Does nothing by default.
+  /// Leaves out a header that [response] has by default, or the
+  /// `content-length` of [setContentLength], for a response without it. Does
+  /// nothing by default.
   void removeHeader(Response response, String key) {}
 
   /// Sets the content length of [response], in bytes.
@@ -912,12 +913,16 @@ abstract class Driver<
         removeHeader(response, 'content-type');
       }
 
-      setContentLength(response, res.buffer?.length ?? 0);
+      // Of a status without a body, nor is a length sent: a cache may take it
+      // for that of the file that a 304 is about.
+      var hasBody = res.statusCode != 204 && res.statusCode != 304;
+      setContentLength(response, hasBody ? res.buffer?.length ?? 0 : 0);
+      if (!hasBody) removeHeader(response, 'content-length');
       // The length is known, so Content-Length is used unless chunked
       // encoding is asked for (HTTP/1.0 clients do not support it).
       setChunkedEncoding(
         response,
-        (res.chunked ?? false) && supportsChunkedEncoding(request),
+        hasBody && (res.chunked ?? false) && supportsChunkedEncoding(request),
       );
 
       var outputBuffer = res.buffer?.toBytes() ?? <int>[];
@@ -931,7 +936,9 @@ abstract class Driver<
       setStatusCode(response, res.statusCode);
       addCookies(response, res.cookies);
       // HEAD responses carry headers only.
-      if (req.method != 'HEAD') writeToResponse(response, outputBuffer);
+      if (hasBody && req.method != 'HEAD') {
+        writeToResponse(response, outputBuffer);
+      }
       return closeResponse(response).then(cleanup);
     });
   }

@@ -281,21 +281,27 @@ class Proxy {
     return _serveHttp(uri, req, res);
   }
 
-  /// [uri] for an error message, which the client may see: without the query.
-  static String _describe(Uri uri) => Uri(
-    scheme: uri.scheme,
-    host: uri.host,
-    port: uri.hasPort ? uri.port : null,
-    path: uri.path,
-  ).toString();
+  /// Logs that the server failed at [uri], which the client is not told, as it
+  /// is that of an internal server. Its query, which may be private, is left
+  /// out.
+  static void _logFailure(RequestContext req, Uri uri, String what) {
+    var address = Uri(
+      scheme: uri.scheme,
+      host: uri.host,
+      port: uri.hasPort ? uri.port : null,
+      path: uri.path,
+    );
+    req.app?.logger.warning('The proxied server at "$address" $what');
+  }
 
-  AngelHttpException _timedOut(Uri uri, StackTrace st) => AngelHttpException(
+  static AngelHttpException _timedOut(StackTrace st) => AngelHttpException(
     stackTrace: st,
     statusCode: 504,
-    message:
-        'Connection to remote host "${_describe(uri)}" timed out'
-        '${timeout == null ? '' : ' after ${timeout!.inMilliseconds}ms'}.',
+    message: 'The remote host did not answer in time.',
   );
+
+  String get _didNotAnswer =>
+      'did not answer within ${timeout?.inMilliseconds} ms';
 
   Future<bool> _serveHttp(
     Uri uri,
@@ -314,10 +320,14 @@ class Proxy {
     }
     if (body.contentType case var type?) headers['content-type'] = type;
 
-    /// Runs the next handlers, or fails with [failure] if they cannot.
-    Future<bool> recover(AngelHttpException failure) async {
+    /// Runs the next handlers, or fails with [failure] if they cannot, and
+    /// logs [what] the server did.
+    Future<bool> recover(AngelHttpException failure, String what) async {
       body.abandon();
-      if (!recoverFromDead || !body.canRestore) throw failure;
+      if (!recoverFromDead || !body.canRestore) {
+        _logFailure(req, uri, what);
+        throw failure;
+      }
       await body.restore();
       return true;
     }
@@ -343,7 +353,7 @@ class Proxy {
       abort.complete();
       // A client that cannot abort may still answer.
       unawaited(sending.then((rs) => _discard(rs.stream), onError: (_) {}));
-      return recover(_timedOut(uri, st));
+      return recover(_timedOut(st), _didNotAnswer);
     } catch (e, st) {
       // Of the client, not of the server, which may well be alive.
       body.throwIfFailed();
@@ -353,8 +363,9 @@ class Proxy {
           error: e,
           stackTrace: st,
           statusCode: 502,
-          message: 'Could not connect to remote host "${_describe(uri)}"',
+          message: 'Could not connect to the remote host.',
         ),
+        'could not be reached',
       );
     }
 
@@ -505,7 +516,8 @@ class Proxy {
     }
     if (res is! Http2ResponseContext) return body;
 
-    late StreamSubscription<List<int>> sub;
+    // Kept once it is cancelled, as [body] can only be read once.
+    StreamSubscription<List<int>>? sub;
     late StreamController<List<int>> controller;
     controller = StreamController(
       sync: true,
@@ -514,13 +526,13 @@ class Proxy {
         onError: controller.addError,
         onDone: controller.close,
       ),
-      onPause: () => sub.pause(),
-      onResume: () => sub.resume(),
-      onCancel: () => sub.cancel(),
+      onPause: () => sub!.pause(),
+      onResume: () => sub!.resume(),
+      onCancel: () => sub!.cancel(),
     );
     res.stream.onTerminated = (_) {
       if (controller.isClosed) return;
-      if (controller.hasListener) {
+      if (sub case var sub?) {
         sub.cancel().ignore();
       } else {
         _discard(body);
@@ -635,7 +647,8 @@ class Proxy {
             .catchError((_) {}),
       );
       if (recoverFromDead) return true;
-      throw _timedOut(uri, st);
+      _logFailure(req, uri, _didNotAnswer);
+      throw _timedOut(st);
     } catch (e, st) {
       // A server that refuses the request is not dead. One that answers it as
       // a request for a page accepts no WebSockets.
@@ -644,6 +657,7 @@ class Proxy {
       if (refused == 404 ? recoverFrom404 : refused == 0 && recoverFromDead) {
         return true;
       }
+      if (refused == 0) _logFailure(req, uri, 'accepted no WebSocket');
       throw AngelHttpException(
         error: e,
         stackTrace: st,
