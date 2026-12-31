@@ -127,6 +127,19 @@ void main() {
       expect((got.status, got.body), (206, '012345'));
     });
 
+    test('many ranges are answered quickly, with the whole file', () async {
+      String ranges(int count) =>
+          'bytes=${[for (var i = 0; i < count; i++) '${i % 5 * 2}-${i % 5 * 2}'].join(',')}';
+      expect((await plain().get('/a.txt', {'range': ranges(200)})).status, 206);
+      expect((await plain().get('/a.txt', {'range': ranges(201)})).status, 200);
+      var watch = Stopwatch()..start();
+      var spread =
+          'bytes=${[for (var i = 0; i < 10000; i++) '${i * 4}-${i * 4}'].join(',')}';
+      expect((await plain().get('/a.txt', {'range': spread})).status, 200);
+      // It was a 206, of a time that grows with the square of their number.
+      expect(watch.elapsed, lessThan(const Duration(seconds: 1)));
+    });
+
     test('a range is not encoded', () async {
       var got = await plain(encoders: ['gzip'])
           .get('/a.txt', {'range': 'bytes=2-4', 'accept-encoding': 'gzip'});

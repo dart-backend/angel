@@ -11,19 +11,44 @@ import 'reflector.dart';
 class Container {
   /// Finds the constructors of types.
   final Reflector reflector;
-  final Map<Type, dynamic> _singletons = {};
-  final Map<Type, dynamic Function(Container)> _factories = {};
+  final Map<Type, dynamic> _singletons;
+  final Map<Type, dynamic Function(Container)> _factories;
   // Types of the singletons here that a factory of registerLazySingleton made.
-  final Set<Type> _madeTypes = {};
+  final Set<Type> _madeTypes;
   // Types of the singletons here that registerSingleton may replace.
-  final Set<Type> _overridableTypes = {};
-  final Map<String, dynamic> _namedSingletons = {};
-  final Container? _parent;
+  final Set<Type> _overridableTypes;
+  final Map<String, dynamic> _namedSingletons;
+  // Changed by [overlay] only.
+  Container? _parent;
+
+  /// The container that this is a view of, for [overlay], or this itself.
+  late final Container _origin;
 
   /// Creates a container without a parent.
-  Container(this.reflector) : _parent = null;
+  Container(Reflector reflector) : this._(reflector, null);
 
-  Container._child(Container this._parent) : reflector = _parent.reflector;
+  Container._child(Container parent) : this._(parent.reflector, parent);
+
+  Container._(this.reflector, this._parent)
+    : _singletons = {},
+      _factories = {},
+      _madeTypes = {},
+      _overridableTypes = {},
+      _namedSingletons = {} {
+    _origin = this;
+  }
+
+  /// [source], with what is registered in it, now and later, but another
+  /// parent.
+  Container._view(Container source, this._parent)
+    : reflector = source.reflector,
+      _singletons = source._singletons,
+      _factories = source._factories,
+      _madeTypes = source._madeTypes,
+      _overridableTypes = source._overridableTypes,
+      _namedSingletons = source._namedSingletons {
+    _origin = source._origin;
+  }
 
   /// Whether this container has no parent.
   bool get isRoot => _parent == null;
@@ -70,6 +95,57 @@ class Container {
     return Container._child(_current);
   }
 
+  /// Has this container find what is not registered in it in [other], and the
+  /// parents of that, before its own parents, until the function returned is
+  /// called. What is made of it, and of its children, gets its dependencies the
+  /// same way. Nothing is registered in [other].
+  ///
+  /// For a unit of work that a part of an app with a container of its own does,
+  /// as a request that another app handles.
+  ///
+  /// What a factory of [registerLazySingleton] made in this container, of a type
+  /// that [other] has too, is set aside until then.
+  void Function() overlay(Container other) {
+    var current = _current;
+    if (!identical(current, this)) return current.overlay(other);
+
+    var views = <Container>[];
+    for (Container? c = other._current; c != null; c = c._parent) {
+      views.add(Container._view(c, null));
+    }
+    for (var i = 0; i < views.length - 1; i++) {
+      views[i]._parent = views[i + 1];
+    }
+
+    Map<Type, dynamic> takeMade() => {
+      for (var type in _madeTypes.where(views.first.has).toList())
+        if (_madeTypes.remove(type)) type: _singletons.remove(type),
+    };
+
+    var aside = takeMade();
+    views.last._parent = _parent;
+    _parent = views.first;
+
+    var isOver = false;
+    return () {
+      if (isOver) return;
+      isOver = true;
+      // One added since may be in front of it.
+      var before = this;
+      while (!identical(before._parent, views.first)) {
+        before = before._parent!;
+      }
+      before._parent = views.last._parent;
+      views.last._parent = null;
+      takeMade();
+      aside.forEach((type, object) {
+        if (_singletons.containsKey(type)) return;
+        _singletons[type] = object;
+        _madeTypes.add(type);
+      });
+    };
+  }
+
   /// Determines if the container has an injection of the given type.
   bool has<T>([Type? t]) {
     var current = _current;
@@ -106,10 +182,12 @@ class Container {
   /// It tells what is registered for a request, whose container is a child of
   /// that of the app, from what the app gives every request.
   bool hasBelow<T>(Container ancestor, [Type? type]) {
-    var t2 = type ?? T, end = ancestor._current;
+    var t2 = type ?? T, end = ancestor._current._origin;
     for (
       Container? search = _current;
-      search != null && !identical(search, ancestor) && !identical(search, end);
+      search != null &&
+          !identical(search._origin, ancestor._origin) &&
+          !identical(search._origin, end);
       search = search._parent
     ) {
       if (search._factories.containsKey(t2) ||
@@ -491,10 +569,10 @@ class Container {
     ) {
       if (search._singletons.containsKey(t2) &&
           !search._madeTypes.contains(t2)) {
-        return _Registration(search, search._singletons[t2]);
+        return _Registration(search._origin, search._singletons[t2]);
       }
       if (search._factories[t2] case var factory?) {
-        return _Registration(search, factory);
+        return _Registration(search._origin, factory);
       }
     }
     return null;
@@ -550,7 +628,7 @@ class Container {
     if (_namedSingletons.containsKey(name)) {
       return _namedSingletons[name] as T;
     } else if (_parent != null) {
-      return _parent.findByName<T>(name);
+      return _parent!.findByName<T>(name);
     } else {
       throw StateError(
         'This container does not have a singleton named "$name".',

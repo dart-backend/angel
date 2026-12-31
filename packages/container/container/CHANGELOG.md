@@ -1,5 +1,11 @@
 # Change Log
 
+## 10.4.0
+
+### New in 10.4.0
+
+* **Overlays:** `Container.overlay` has a container look in another one before its parents, until the function it returns is called. `angel3_framework` 10.7.0 uses it for the apps of a `HostnameRouter`
+
 ## 10.3.0
 
 ### Breaking changes in 10.3.0

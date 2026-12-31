@@ -698,6 +698,10 @@ class Angel extends Routable {
   /// The handler currently configured to run on [AngelHttpException]s.
   AngelErrorHandler errorHandler = _defaultErrorHandler;
 
+  /// Whether an [errorHandler] is set.
+  @internal
+  bool get hasErrorHandler => errorHandler != _defaultErrorHandler;
+
   @override
   Route<RequestHandler> addRoute(
     String method,

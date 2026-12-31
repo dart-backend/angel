@@ -77,6 +77,16 @@ restore();
 
 `unregisterSingleton` removes a singleton, and `hasSingleton` tells whether the container itself has one.
 
+### Overlays
+
+`overlay` has a container look in another one before its own parents, until you call the function it returns:
+
+```dart
+var end = child.overlay(other);
+child.make<Truck>(); // That of `other`, if it has one.
+end();
+```
+
 ### Scopes
 
 `runScoped` runs a function for which what it registers in the container is temporary: it is gone once the function is done, and other scopes that run at the same time don't see it.

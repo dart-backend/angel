@@ -12,6 +12,7 @@ import '../util.dart';
 import 'abort.dart';
 import 'around.dart' show PipelineHandlers, runHandlers;
 import 'core.dart';
+import 'hosting.dart';
 
 /// Base driver class for Angel implementations.
 ///
@@ -857,11 +858,23 @@ abstract class Driver<
       // error page.
       res.discardUnsent(reopen: true);
       res.statusCode = e.statusCode;
-      handleError = Future.sync(() => app.errorHandler(e, req, res)).then((
-        result,
-      ) {
-        return app.executeHandler(result, req, res).then((_) => res.close());
-      });
+      Future answer(Angel app) =>
+          Future.sync(() => app.errorHandler(e, req, res)).then((result) {
+            return app
+                .executeHandler(result, req, res)
+                .then((_) => res.close());
+          });
+
+      // Of an app of a HostnameRouter, if its handler failed.
+      var hosted = res.answeringApps.indexWhere((app) => app.hasErrorHandler);
+      handleError = hosted == -1
+          ? answer(app)
+          : runInApps(
+              res.answeringApps.sublist(hosted),
+              req,
+              res,
+              () => answer(res.answeringApps[hosted]),
+            );
     }
 
     return handleError.then(
@@ -923,56 +936,74 @@ abstract class Driver<
     return finalizers.then((_) {
       //if (res.isOpen) res.close();
 
-      // Chosen before headers are sent, since choosing can add a header.
-      var encoding = res.selectedEncoder;
-      res.validateHeaders();
-      for (var key in res.headers.keys) {
-        app.logger.fine("Response header key: $key");
-        setHeader(response, key, res.headers[key] ?? '');
-      }
-      if (!res.headers.containsKey('content-type')) {
-        removeHeader(response, 'content-type');
-      }
-
-      // Of a status without a body, nor is a length sent: a cache may take it
-      // for that of the file that a 304 is about.
-      var hasBody = res.statusCode != 204 && res.statusCode != 304;
-      // A handler that writes no body for a HEAD request may have set the length
-      // that the GET response has, as `streamFile` does.
-      var isHead = req.method == 'HEAD' || req.originalMethod == 'HEAD';
-      // A client that sent another method would wait for a body of that length.
-      var isOverride = isHead && req.originalMethod != 'HEAD';
-      var isEmpty = res.buffer?.isEmpty ?? true;
-      var headLength = isHead && !isOverride && hasBody && isEmpty
-          ? int.tryParse(res.headers['content-length'] ?? '')
-          : null;
-      setContentLength(
-        response,
-        headLength ?? (hasBody && !isOverride ? res.buffer?.length ?? 0 : 0),
-      );
-      if (!hasBody) removeHeader(response, 'content-length');
-      // The length is known, so Content-Length is used unless chunked
-      // encoding is asked for (HTTP/1.0 clients do not support it).
-      setChunkedEncoding(
-        response,
-        hasBody && (res.chunked ?? false) && supportsChunkedEncoding(request),
-      );
-
-      var outputBuffer = res.buffer?.toBytes() ?? <int>[];
-
-      if (encoding != null) {
-        setHeader(response, 'content-encoding', encoding.name);
-        if (isOverride) {
-          // The length stays 0.
-        } else if (headLength == null) {
-          outputBuffer = encoding.encoder.convert(outputBuffer);
-          setContentLength(response, outputBuffer.length);
-        } else {
-          // The length is of the body before it is encoded; what it is once
-          // encoded is not known.
-          setContentLength(response, 0);
-          removeHeader(response, 'content-length');
+      late List<int> outputBuffer;
+      late bool hasBody, isHead;
+      try {
+        // Chosen before headers are sent, since choosing can add a header.
+        var encoding = res.selectedEncoder;
+        res.validateHeaders();
+        for (var key in res.headers.keys) {
+          app.logger.fine("Response header key: $key");
+          try {
+            setHeader(response, key, res.headers[key] ?? '');
+          } on Exception catch (e) {
+            // Else the error page would fail as well.
+            res.headers.remove(key);
+            throw AngelHttpException(
+              message: 'Invalid response header "$key".',
+              error: e,
+            );
+          }
         }
+        if (!res.headers.containsKey('content-type')) {
+          removeHeader(response, 'content-type');
+        }
+
+        // Of a status without a body, nor is a length sent: a cache may take it
+        // for that of the file that a 304 is about.
+        hasBody = res.statusCode != 204 && res.statusCode != 304;
+        // A handler that writes no body for a HEAD request may have set the length
+        // that the GET response has, as `streamFile` does.
+        isHead = req.method == 'HEAD' || req.originalMethod == 'HEAD';
+        // A client that sent another method would wait for a body of that length.
+        var isOverride = isHead && req.originalMethod != 'HEAD';
+        var isEmpty = res.buffer?.isEmpty ?? true;
+        var headLength = isHead && !isOverride && hasBody && isEmpty
+            ? int.tryParse(res.headers['content-length'] ?? '')
+            : null;
+        setContentLength(
+          response,
+          headLength ?? (hasBody && !isOverride ? res.buffer?.length ?? 0 : 0),
+        );
+        if (!hasBody) removeHeader(response, 'content-length');
+        // The length is known, so Content-Length is used unless chunked
+        // encoding is asked for (HTTP/1.0 clients do not support it).
+        setChunkedEncoding(
+          response,
+          hasBody && (res.chunked ?? false) && supportsChunkedEncoding(request),
+        );
+
+        outputBuffer = res.buffer?.toBytes() ?? <int>[];
+
+        if (encoding != null) {
+          setHeader(response, 'content-encoding', encoding.name);
+          if (isOverride) {
+            // The length stays 0.
+          } else if (headLength == null) {
+            outputBuffer = encoding.encoder.convert(outputBuffer);
+            setContentLength(response, outputBuffer.length);
+          } else {
+            // The length is of the body before it is encoded; what it is once
+            // encoded is not known.
+            setContentLength(response, 0);
+            removeHeader(response, 'content-length');
+          }
+        }
+      } catch (_) {
+        // Nothing is sent yet, so the client gets the error instead, also if the
+        // handler has closed the response.
+        res.reopenBuffer();
+        rethrow;
       }
 
       setStatusCode(response, res.statusCode);

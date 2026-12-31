@@ -7,6 +7,10 @@
 * **Breaking:** The apps of a `HostnameRouter` start on the first request for their hostname, and stop with the app that uses the router. Before, their hooks never ran, and their services never closed. Remove any code that does this itself, unless it has started the app before the first request
 * **Breaking:** `redirectTo` and `redirectToAction` encode the values of `params`, so do not encode them yourself. Text such as `José` was a `500`, and `?`, `#` or `%` led to the wrong page
 
+### Changes in 10.7.0
+
+* **Dependencies:** Requires `angel3_container` 10.4.0
+
 ### New in 10.7.0
 
 * **`ResponseContext.isHead`:** Tells whether a response answers a `HEAD` request, also for one pushed over HTTP/2
@@ -18,6 +22,10 @@
 ### Fixes in 10.7.0
 
 * **Security:** A path that starts with `//` is a `404`, without running routes or fallbacks. `//evil/admin` was routed to `/admin`, past a proxy that blocks paths under `/admin`
+* **Security:** A request for a path without its first `/`, such as `GET admin`, is a `400`, as is a full URL in the path of an HTTP/2 request. They were routed to `/admin`, past a proxy that blocks paths under `/admin`
+* **Security:** Over HTTP/1, a compressed stream sent as a response is cancelled once sending to the client fails, as an uncompressed one is. It was read until its end, so the request of a client that had left could stay open for ever
+* **Security:** A client that picks an ALPN protocol that `AngelHttp2` does not support is disconnected, and a warning is logged. If the `SecurityContext` offered such a protocol, the client could end the server's process
+* **Security:** A header that cannot be sent is a `500` also if the handler has closed the response. A buffered response was sent as a `200` without the header, and with an invalid `content-length`, a client could wait for ever
 * **Security:** A request is closed, and its `shutdownHooks` run, also if its response cannot be sent. A client that cancelled an HTTP/2 request could leave what the hooks release, such as database connections, in use. Such a request no longer logs errors
 * **Security:** With `autoIdAndDateFields: false`, `MapService` ignores the `id` of the data in `modify` and `update`, and keeps the one of the URL. A client could give a record the id of another
 * **Security:** Over HTTP/2, `req.session.destroy()` ends the session. It did nothing, so a user who had logged out stayed logged in. `isNew` and `onTimeout` of a session work too
@@ -44,6 +52,8 @@
 * **HTTP/2 push:** A file pushed while answering a `HEAD` request is sent with its body
 * **HTTP/2 push:** `push` accepts a path with a query. The `?` was encoded as part of the path
 * **`HostnameRouter`:** The handlers of an app use its own views, serializer, encoders, controllers and named routes, or, where it has none, those of the main app. They always used the main app's
+* **`HostnameRouter`:** The handlers of an app are injected with what its own `container` and `configuration` have, or, where they have none, those of the main app. They got the main app's, such as its database, or a `500`
+* **`HostnameRouter`:** The `responseFinalizers` of an app run for its responses, before those of the main app, and its `errorHandler`, if set, answers the errors of its handlers. Both were ignored
 * **HTTP/2:** `AngelHttp2` starts on a hostname, such as `localhost`. Only IP addresses worked
 * **Injection:** Handlers that return a new function with injected parameters for each request no longer use more and more memory
 * **`HostnameRouter`:** If creating an app fails, every request that waits for it is answered. Only the first was

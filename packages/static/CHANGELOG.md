@@ -13,6 +13,7 @@
 * **Security:** A `304` runs the `callback` first, and has the headers that it sets, such as `Cache-Control: no-store`. A client that it refuses gets no `304`
 * **Security:** A path that starts with `//` is not found. `//x/a.txt` served `/a.txt`, past a proxy that blocks that path
 * **Security:** On Linux and macOS, an encoded backslash (`%5C`) is not read as a `/`. `/private%5Cx.txt` got past rules for `/private/`, and with `followLinksOutsideSource`, `/..%5Cx.txt` served a file outside `source`
+* **Security:** A `Range` header with more than 200 ranges is ignored, and the whole file sent. One with thousands kept the server busy for seconds, in which it answered no one else
 * **Security:** What a `callback` sends instead of the file, such as a redirect to a login page, does not have the caching headers of the file. A cache could keep it, and send it to other clients
 * **`callback`:** A `Content-Type` that it sets is kept. It was replaced by that of the file's extension
 * **`callback`:** If it returns `null` or `true`, the file is sent, as the README says. No file was ever sent

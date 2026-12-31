@@ -592,6 +592,11 @@ class VirtualDirectory {
     // Several are invalid, and ignored, as RFC 9110 lets a server do.
     var ranges = req.headers!['range'] ?? const <String>[];
     var range = ranges.length == 1 ? ranges.single : null;
+    // So is one of more ranges than any client needs, which would take long to
+    // read and to send.
+    if (range != null && ','.allMatches(range).length >= _maxRanges) {
+      range = null;
+    }
 
     // Nor is one of a file that is sent with another status, as an error page.
     if (ignoreRange ||
@@ -613,7 +618,7 @@ class VirtualDirectory {
     var totalFileSize = await file.length();
     RangeHeader header;
     try {
-      header = RangeHeader.parse(range!);
+      header = RangeHeader.parse(range!, fold: false);
     } on RangeHeaderParseException {
       // Such as an end before its start, which the parser refuses.
       throw _invalidRange();
@@ -656,6 +661,9 @@ class VirtualDirectory {
     await file.openRead().cast<List<int>>().transform(transformer).pipe(res);
     return false;
   }
+
+  /// The most ranges that a request can ask for.
+  static const int _maxRanges = 200;
 
   /// The ranges of [header] in a file of [size] bytes, as inclusive
   /// `(from, to)` byte indices, in order and merged where they overlap or

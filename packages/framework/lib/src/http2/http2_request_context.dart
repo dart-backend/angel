@@ -81,6 +81,9 @@ class Http2RequestContext extends RequestContext<ServerTransportStream?> {
           message: 'Missing :method or :path pseudo-header.',
         );
       }
+      if (req._path == '*' && req._method != 'OPTIONS') {
+        throw AngelHttpException.badRequest(message: 'Invalid :path.');
+      }
       if (app.allowMethodOverrides) {
         var overrides = headers['x-http-method-override'];
         if (overrides != null && overrides.length > 1) {
@@ -154,10 +157,15 @@ class Http2RequestContext extends RequestContext<ServerTransportStream?> {
           req._method = value;
           break;
         case ':path':
-          // Of a host, so that a path of `//a/b` is not taken for one.
-          var inUri = Uri.tryParse(
-            value.startsWith('/') ? 'https://localhost$value' : value,
-          );
+          // Of a host, so that a path of `//a/b` is not taken for one. Nor is
+          // `admin` one of `/admin`, past what a proxy allows or denies.
+          // An empty one, which some clients send, is the root.
+          var inUri =
+              value.isEmpty || value.startsWith('/') || value.startsWith('?')
+              ? Uri.tryParse('https://localhost$value')
+              : value == '*'
+              ? Uri(path: '*')
+              : null;
           if (inUri == null) {
             throw AngelHttpException.badRequest(message: 'Invalid :path.');
           }

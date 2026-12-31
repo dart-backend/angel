@@ -14,11 +14,11 @@ import 'dart:io'
         SecurityContext;
 
 import 'package:angel3_framework/angel3_framework.dart';
+import 'package:angel3_mock_request/angel3_mock_request.dart';
 
 import 'package:path/path.dart' as p;
 
 import '../core/abort.dart';
-import '../core/core.dart';
 import '../util.dart';
 import 'bind_secure.dart';
 import 'connections.dart';
@@ -346,7 +346,12 @@ class AngelHttp
     HttpRequest request,
     HttpResponse response,
   ) {
-    var path = routedPath(HttpRequestContext.uriOf(request).path);
+    var uri = HttpRequestContext.uriOf(request);
+    // The URI of a mock one was not parsed from a target.
+    if (request is! MockHttpRequest && !isValidTarget(uri, request.method)) {
+      throw AngelHttpException.badRequest(message: 'Invalid request target.');
+    }
+    var path = routedPath(uri.path);
     return HttpRequestContext.from(request, app, path);
   }
 

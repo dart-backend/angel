@@ -83,6 +83,17 @@ Uri originUri(Uri uri) {
   return Uri(path: parsed.path, query: parsed.hasQuery ? parsed.query : null);
 }
 
+/// Whether a request of [method] may have the target [uri]: a path that starts
+/// with `/`, a URL with a host, or the `*` of `OPTIONS` (RFC 9112, section 3.2).
+/// An empty path is accepted too, for the root.
+///
+/// Another, as `admin`, is not to be taken for `/admin`, past what a proxy in
+/// front of the app allows or denies.
+bool isValidTarget(Uri uri, String method) =>
+    !uri.hasScheme && (uri.path.isEmpty || uri.path.startsWith('/')) ||
+    uri.hasScheme && uri.host.isNotEmpty ||
+    uri.path == '*' && method == 'OPTIONS';
+
 /// The path that a request for [path] is routed by: without its slashes at the
 /// start and the end, or `/`. One that starts with several slashes is left as
 /// it is, as it is not that of the route it would be without them; see

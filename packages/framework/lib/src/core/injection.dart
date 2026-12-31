@@ -115,7 +115,11 @@ Future resolveInjection(
     }
     if (req.params.containsKey(requirement)) {
       return req.params[requirement];
-    } else if ((propFromApp = req.app!.findProperty(requirement)) != null) {
+    } else if ((propFromApp = [
+          ...res.hostedApps,
+          req.app!,
+        ].map((app) => app.findProperty(requirement)).nonNulls.firstOrNull) !=
+        null) {
       return propFromApp;
     } else if (injection.optional.contains(requirement)) {
       return null;
@@ -133,6 +137,7 @@ Future resolveInjection(
     if (injection.parameters.containsKey(key) ||
         req.params.containsKey(key) ||
         req.app!.configuration.containsKey(key) ||
+        res.hostedApps.any((app) => app.configuration.containsKey(key)) ||
         _primitiveTypes.contains(type)) {
       return await resolveInjection(
         key,

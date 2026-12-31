@@ -1,0 +1,204 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:angel3_framework/angel3_framework.dart';
+import 'package:angel3_framework/http.dart';
+import 'package:angel3_mock_request/angel3_mock_request.dart';
+import 'package:logging/logging.dart';
+import 'package:test/test.dart';
+
+class Db {
+  final String name;
+
+  Db(this.name);
+}
+
+/// What the app of a [HostnameRouter] has of its own: what its container has,
+/// its finalizers and its error handler.
+void main() {
+  late Angel app, hosted;
+
+  setUp(() {
+    hierarchicalLoggingEnabled = true;
+    hosted = Angel();
+    app = Angel(logger: Logger.detached('main'))
+      ..fallback(HostnameRouter(apps: {'hosted.test': hosted}).handleRequest);
+  });
+
+  Future<({int status, String body, HttpHeaders headers})> get(
+    String path, {
+    String host = 'hosted.test',
+  }) async {
+    var rq = MockHttpRequest('GET', Uri(path: path))..headers.set('host', host);
+    await rq.close();
+    await AngelHttp(app).handleRequest(rq);
+    return (
+      status: rq.response.statusCode,
+      body: await utf8.decoder.bind(rq.response).join(),
+      headers: rq.response.headers,
+    );
+  }
+
+  RequestHandler name() => ioc(
+    (Db db) => db.name,
+    injection: const InjectionRequest.constant(required: [Db]),
+  );
+
+  group('a handler is injected with', () {
+    test('what its app has', () async {
+      hosted.container.registerSingleton(Db('hosted'));
+      hosted.get('/db', name());
+      expect((await get('/db')).body, '"hosted"');
+    });
+
+    test('that of its app, not of the main one', () async {
+      hosted.container.registerSingleton(Db('hosted'));
+      app.container.registerSingleton(Db('main'));
+      hosted
+        ..get('/db', name())
+        ..get('/made', (req, res) => req.container!.make<Db>().name)
+        ..get('/next', (req, res) => true);
+      app.get('/next', name());
+      expect((await get('/db')).body, '"hosted"');
+      expect((await get('/made')).body, '"hosted"');
+      // Not once the request goes on to the main app.
+      expect((await get('/next')).body, '"main"');
+      expect((await get('/next', host: 'other.test')).body, '"main"');
+    });
+
+    test('that of the main one, if its app has none', () async {
+      app.container.registerSingleton(Db('main'));
+      hosted.get('/db', name());
+      expect((await get('/db')).body, '"main"');
+    });
+
+    test('what a handler before it registers', () async {
+      hosted.container.registerSingleton(Db('hosted'));
+      hosted
+        ..fallback((req, res) {
+          req.container!.registerSingleton(Db('request'));
+          return true;
+        })
+        ..get('/db', name());
+      expect((await get('/db')).body, '"request"');
+    });
+
+    test('a value of the configuration of its app', () async {
+      app.configuration['title'] = 'main';
+      hosted
+        ..configuration['title'] = 'hosted'
+        ..get(
+          '/title',
+          ioc(
+            (String title) => title,
+            injection: const InjectionRequest.constant(required: ['title']),
+          ),
+        );
+      expect((await get('/title')).body, '"hosted"');
+    });
+  });
+
+  group('finalizers', () {
+    late List<String> ran;
+
+    setUp(() {
+      ran = [];
+      hosted
+        ..container.registerSingleton(Db('hosted'))
+        ..responseFinalizers.add((req, res) async {
+          ran.add('hosted ${req.container!.make<Db>().name}');
+          res.headers['x-hosted'] = '1';
+          await Future<void>.delayed(Duration.zero);
+        })
+        ..get('/value', (req, res) => 'v')
+        ..get('/written', (req, res) async {
+          res.write('v');
+          await res.close();
+        })
+        ..get('/buffered', (req, res) {
+          res.useBuffer();
+          return 'v';
+        })
+        ..get('/fails', (req, res) => throw AngelHttpException.forbidden())
+        ..get('/next', (req, res) => true);
+      app
+        ..container.registerSingleton(Db('main'))
+        ..responseFinalizers.add((req, res) async {
+          ran.add('main ${req.container!.make<Db>().name}');
+        })
+        ..get('/next', (req, res) => 'v');
+    });
+
+    for (var path in ['/value', '/written', '/buffered', '/fails']) {
+      test('of both apps run, for $path', () async {
+        expect((await get(path)).headers.value('x-hosted'), '1');
+        expect(ran, ['hosted hosted', 'main main']);
+      });
+    }
+
+    test('of the main app alone run for its own responses', () async {
+      expect((await get('/next')).headers.value('x-hosted'), isNull);
+      expect(ran, ['main main']);
+    });
+
+    test('run also if the main app has none', () async {
+      app.responseFinalizers.clear();
+      expect((await get('/value')).headers.value('x-hosted'), '1');
+      expect((await get('/buffered')).headers.value('x-hosted'), '1');
+    });
+  });
+
+  group('an error', () {
+    setUp(() {
+      app
+        ..errorHandler = ((e, req, res) => res.write('main ${e.statusCode}'))
+        ..get('/next', (req, res) => throw AngelHttpException.forbidden());
+      hosted
+        ..get('/fails', (req, res) => throw AngelHttpException.forbidden())
+        ..get('/next', (req, res) => true);
+    });
+
+    test('is answered by the error handler of its app', () async {
+      hosted
+        ..container.registerSingleton(Db('hosted'))
+        ..viewGenerator = ((name, [data]) => 'view $name')
+        ..errorHandler = (e, req, res) =>
+            res.render('${e.statusCode} ${req.container!.make<Db>().name}');
+      var got = await get('/fails');
+      expect((got.status, got.body), (403, 'view 403 hosted'));
+      expect((await get('/next')).body, 'main 403');
+      expect((await get('/none')).body, 'main 404');
+    });
+
+    test('or of the main one, if it has none', () async {
+      expect((await get('/fails')).body, 'main 403');
+    });
+  });
+
+  test('of nested routers, the innermost app comes first', () async {
+    var inner = Angel()
+      ..container.registerSingleton(Db('inner'))
+      ..responseFinalizers.add((req, res) {
+        res.headers['x-order'] = '${res.headers['x-order'] ?? ''}inner ';
+      })
+      ..get('/db', name())
+      ..get('/fails', (req, res) => throw AngelHttpException.forbidden());
+    hosted
+      ..container.registerSingleton(Db('hosted'))
+      ..errorHandler = ((e, req, res) =>
+          res.write('hosted ${req.container!.make<Db>().name}'))
+      ..responseFinalizers.add((req, res) {
+        res.headers['x-order'] = '${res.headers['x-order'] ?? ''}hosted';
+      })
+      ..fallback(HostnameRouter(apps: {'*.test': inner}).handleRequest)
+      ..get('/after', name());
+    hosted.fallback((req, res) => true);
+    var got = await get('/db');
+    expect(got.body, '"inner"');
+    expect(got.headers.value('x-order'), 'inner hosted');
+    expect((await get('/fails')).body, 'hosted hosted');
+    expect((await get('/after')).body, '"hosted"');
+    expect((await get('/after')).headers.value('x-order'), 'hosted');
+  });
+}

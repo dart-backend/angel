@@ -15,6 +15,7 @@ import 'package:meta/meta.dart';
 import 'package:mime/mime.dart';
 
 import 'controller.dart';
+import 'hosting.dart';
 import 'request_context.dart';
 import 'server.dart' show Angel;
 import 'quality_list.dart';
@@ -123,11 +124,15 @@ abstract class ResponseContext<RawResponse>
 
   /// Whether [Angel.responseFinalizers] have yet to run for this response.
   bool get hasPendingFinalizers =>
-      !_finalizersStarted &&
-      correspondingRequest != null &&
-      (app?.responseFinalizers.isNotEmpty ?? false);
+      !_finalizersStarted && correspondingRequest != null && _hasFinalizers;
 
-  /// Runs [Angel.responseFinalizers] for this response, at most once.
+  bool get _hasFinalizers =>
+      (app?.responseFinalizers.isNotEmpty ?? false) ||
+      answeringApps.any((app) => app.responseFinalizers.isNotEmpty);
+
+  /// Runs [Angel.responseFinalizers] for this response, at most once: those of
+  /// the app of a `HostnameRouter` that answers it, if any, and then those of
+  /// [app].
   ///
   /// Buffered responses run them once the handler is done, so they can read
   /// and rewrite [buffer]. Unbuffered responses run them just before headers
@@ -137,11 +142,7 @@ abstract class ResponseContext<RawResponse>
   /// run on a [detach]ed response.
   Future<void> runFinalizers([RequestContext? request]) async {
     var req = request ?? correspondingRequest;
-    var finalizers = app?.responseFinalizers;
-    if (_finalizersStarted ||
-        req == null ||
-        finalizers == null ||
-        finalizers.isEmpty) {
+    if (_finalizersStarted || req == null || app == null || !_hasFinalizers) {
       return;
     }
     _finalizersStarted = true;
@@ -152,9 +153,7 @@ abstract class ResponseContext<RawResponse>
     };
     locked?._closed = false;
     try {
-      for (var finalizer in List.of(finalizers)) {
-        await finalizer(req, this);
-      }
+      await finalizeInApps(req, this);
     } catch (_) {
       // Nothing is sent yet, so the client gets the error instead.
       if (isBuffered) reopenBuffer();
@@ -255,6 +254,11 @@ abstract class ResponseContext<RawResponse>
   /// controllers come before those of [app].
   @internal
   List<Angel> hostedApps = const [];
+
+  /// Those of [hostedApps] whose handlers answered, or failed to, also once they
+  /// are done: their finalizers and error handlers are used.
+  @internal
+  List<Angel> answeringApps = const [];
 
   List<Angel> get _apps => [...hostedApps, app!];
 

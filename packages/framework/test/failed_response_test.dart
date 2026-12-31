@@ -1,0 +1,330 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+
+import 'package:angel3_framework/angel3_framework.dart' hide Header;
+import 'package:angel3_framework/http.dart';
+import 'package:angel3_framework/http2.dart';
+import 'package:http2/transport.dart';
+import 'package:logging/logging.dart';
+import 'package:test/test.dart';
+
+/// Requests and responses that cannot be served as they are.
+void main() {
+  late Angel app;
+  late List<LogRecord> logged;
+
+  setUp(() {
+    hierarchicalLoggingEnabled = true;
+    logged = [];
+    app = Angel(logger: Logger.detached('failed'))
+      ..logger.onRecord.listen(logged.add)
+      ..errorHandler = (e, req, res) => res.write('error ${e.statusCode}');
+  });
+
+  Future<AngelHttp> start() async {
+    var http = AngelHttp(app);
+    await http.startServer();
+    addTearDown(http.close);
+    return http;
+  }
+
+  Future<Socket> connect(AngelHttp http, String request) async {
+    var socket = await Socket.connect('127.0.0.1', http.uri.port);
+    addTearDown(socket.destroy);
+    socket.write(request);
+    return socket;
+  }
+
+  /// What the server sends until it closes the connection.
+  Future<String> send(AngelHttp http, String target, [String method = 'GET']) =>
+      connect(
+            http,
+            '$method $target HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n',
+          )
+          .then((socket) => latin1.decoder.bind(socket).join())
+          .timeout(const Duration(seconds: 5));
+
+  Future<ClientTransportConnection> http2(
+    List<String> serverProtocols,
+    List<String> clientProtocols, {
+    void Function(AngelHttp2 driver)? onStarted,
+  }) async {
+    var driver = AngelHttp2(
+      app,
+      SecurityContext()
+        ..useCertificateChain('dev.pem')
+        ..usePrivateKey('dev.key', password: 'dartdart')
+        ..setAlpnProtocols(serverProtocols, true),
+    )..closeTimeout = const Duration(seconds: 1);
+    var server = await driver.startServer();
+    var socket = await SecureSocket.connect(
+      '127.0.0.1',
+      server.port,
+      onBadCertificate: (_) => true,
+      supportedProtocols: clientProtocols,
+    );
+    addTearDown(() async {
+      socket.destroy();
+      await driver.close();
+    });
+    return ClientTransportConnection.viaSocket(socket);
+  }
+
+  group('a target', () {
+    setUp(() {
+      app
+        ..get('/admin', (req, res) => 'admin')
+        ..get('/', (req, res) => 'root')
+        ..fallback((req, res) => 'fallback');
+    });
+
+    test('that is no path is a 400, over HTTP/1', () async {
+      var http = await start();
+      for (var target in ['admin', 'admin?a=1', 'foo:/admin', 'x/../admin']) {
+        var got = await send(http, target);
+        expect(got, startsWith('HTTP/1.1 400'), reason: target);
+        expect(got, isNot(contains('"')), reason: target);
+      }
+      expect(await send(http, '*'), startsWith('HTTP/1.1 400'));
+    });
+
+    test('that is one is served, over HTTP/1', () async {
+      var http = await start();
+      for (var target in ['/admin', 'http://a/admin']) {
+        expect(await send(http, target), contains('"admin"'), reason: target);
+      }
+      expect(await send(http, 'http://a'), contains('"root"'));
+      expect(await send(http, '*', 'OPTIONS'), contains('"fallback"'));
+    });
+
+    test('of HTTP/2 is a path', () async {
+      var connection = await http2(['h2'], ['h2']);
+      for (var (method, path, status) in [
+        ('GET', '/admin', '200'),
+        ('GET', '', '200'),
+        ('GET', '?a=1', '200'),
+        ('OPTIONS', '*', '200'),
+        ('GET', '*', '400'),
+        ('GET', 'admin', '400'),
+        ('GET', 'https://evil/admin', '400'),
+      ]) {
+        var stream = connection.makeRequest([
+          Header.ascii(':method', method),
+          Header.ascii(':path', path),
+          Header.ascii(':scheme', 'https'),
+          Header.ascii(':authority', 'localhost'),
+        ], endStream: true);
+        var messages = await stream.incomingMessages.toList();
+        var headers = (messages.first as HeadersStreamMessage).headers;
+        expect(
+          ascii.decode(headers.first.value),
+          status,
+          reason: '$method "$path"',
+        );
+      }
+    });
+  });
+
+  test('a client with an unknown ALPN protocol is disconnected', () async {
+    var uncaught = <Object>[];
+    await runZonedGuarded(() async {
+      await http2(['h2', 'spdy/3.1'], ['spdy/3.1']);
+      while (!logged.any((r) => r.message.contains('spdy/3.1')) &&
+          uncaught.isEmpty) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+    }, (e, _) => uncaught.add(e));
+    expect(uncaught, isEmpty);
+  });
+
+  group('a header that cannot be sent is a 500', () {
+    for (var buffered in [false, true]) {
+      test('of a ${buffered ? '' : 'un'}buffered response', () async {
+        app
+          ..get('/closed', (req, res) async {
+            if (buffered) res.useBuffer();
+            res.cookies.add(Cookie('a', 'b'));
+            res.headers['content-length'] = 'abc';
+            await res.close();
+          })
+          ..get('/written', (req, res) {
+            if (buffered) res.useBuffer();
+            res.headers['content-length'] = '-';
+            res.write('secret');
+          })
+          ..get('/value', (req, res) {
+            if (buffered) res.useBuffer();
+            res.headers.putIfAbsent('x-policy', () => 'é');
+            return 'secret';
+          });
+        var http = await start();
+        for (var path in ['/closed', '/written', '/value']) {
+          var got = await send(http, path);
+          expect(got, startsWith('HTTP/1.1 500'), reason: path);
+          expect(got, contains('error 500'), reason: path);
+          expect(got, isNot(contains('secret')), reason: path);
+          expect(
+            'set-cookie'.allMatches(got).length,
+            path == '/closed' ? 1 : 0,
+          );
+        }
+        expect(logged.where((r) => r.level >= Level.SEVERE), hasLength(3));
+      });
+    }
+
+    test('over HTTP/2, of a buffered response', () async {
+      app.get('/value', (req, res) {
+        res.useBuffer();
+        res.headers.putIfAbsent('x-policy', () => 'é');
+        return 'secret';
+      });
+      var connection = await http2(['h2'], ['h2']);
+      var stream = connection.makeRequest([
+        Header.ascii(':method', 'GET'),
+        Header.ascii(':path', '/value'),
+        Header.ascii(':scheme', 'https'),
+        Header.ascii(':authority', 'localhost'),
+      ], endStream: true);
+      var messages = await stream.incomingMessages.toList();
+      var headers = (messages.first as HeadersStreamMessage).headers;
+      expect(ascii.decode(headers.first.value), '500');
+      expect(
+        ascii.decode([
+          for (var m in messages.whereType<DataStreamMessage>()) ...m.bytes,
+        ]),
+        'error 500',
+      );
+    });
+  });
+
+  test('a response that a handler wrote itself is no error', () async {
+    var closed = Completer<void>();
+    app.get('/raw', (req, res) async {
+      req.shutdownHooks.add(closed.complete);
+      var raw = (res as HttpResponseContext).rawResponse..write('raw');
+      await raw.close();
+      return false;
+    });
+    expect(await send(await start(), '/raw'), contains('raw'));
+    await closed.future.timeout(const Duration(seconds: 5));
+    expect(logged.where((r) => r.level >= Level.SEVERE), isEmpty);
+  });
+
+  group('a compressed stream', () {
+    // More than gzip looks back at, so that it cannot make it smaller: only what
+    // is sent tells that the client has left, or is slow.
+    var random = Random(1);
+    var noise = List.generate(65536, (_) => random.nextInt(256));
+
+    setUp(() => app.encoders['gzip'] = gzip.encoder);
+
+    Future<String> get(AngelHttp http, String path) async {
+      var client = HttpClient();
+      addTearDown(() => client.close(force: true));
+      var response = await (await client.getUrl(http.uri.resolve(path)))
+          .close();
+      expect(
+        response.compressionState,
+        HttpClientResponseCompressionState.decompressed,
+      );
+      return utf8.decoder
+          .bind(response)
+          .join()
+          .timeout(const Duration(seconds: 5));
+    }
+
+    test('ends once the client leaves', () async {
+      var cancelled = Completer<void>(), closed = Completer<void>();
+      app.get('/endless', (req, res) async {
+        req.shutdownHooks.add(closed.complete);
+        late Timer timer;
+        var source = StreamController<List<int>>(
+          onCancel: () {
+            timer.cancel();
+            cancelled.complete();
+          },
+        );
+        timer = Timer.periodic(
+          const Duration(milliseconds: 5),
+          (_) => source.add(noise),
+        );
+        await res.addStream(source.stream);
+      });
+      var socket = await connect(
+        await start(),
+        'GET /endless HTTP/1.1\r\nHost: a\r\nAccept-Encoding: gzip\r\n\r\n',
+      );
+      await socket.first;
+      socket.destroy();
+      await cancelled.future.timeout(const Duration(seconds: 5));
+      await closed.future.timeout(const Duration(seconds: 5));
+    });
+
+    test('is sent whole, with what is written around it', () async {
+      app.get('/', (req, res) async {
+        res.write('a');
+        await res.addStream(
+          Stream.fromIterable(['b', 'c' * 100000].map(utf8.encode)),
+        );
+        res.write('d');
+        await res.addStream(Stream.value(utf8.encode('e')));
+      });
+      expect(await get(await start(), '/'), 'ab${'c' * 100000}de');
+    });
+
+    test('that is not waited for ends with the response', () async {
+      var cancelled = Completer<void>();
+      app.get('/', (req, res) async {
+        var source = StreamController<List<int>>(onCancel: cancelled.complete);
+        res.write('a');
+        unawaited(res.addStream(source.stream));
+        source.add(utf8.encode('b'));
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      expect(await get(await start(), '/'), 'ab');
+      await cancelled.future.timeout(const Duration(seconds: 5));
+    });
+
+    test('that fails gives the handler its error', () async {
+      Object? caught;
+      app.get('/', (req, res) async {
+        try {
+          await res.addStream(Stream.error(StateError('failed')));
+        } catch (e) {
+          caught = e;
+        }
+        res.write('after');
+      });
+      expect(await get(await start(), '/'), 'after');
+      expect(caught, isStateError);
+    });
+
+    test('of a slow client is not read ahead', () async {
+      var read = 0;
+      app.get('/', (req, res) async {
+        Stream<List<int>> source() async* {
+          for (var i = 0; i < 1000; i++) {
+            read++;
+            yield noise;
+          }
+        }
+
+        await res.addStream(source());
+      });
+      var socket = await connect(
+        await start(),
+        'GET / HTTP/1.1\r\nHost: a\r\nAccept-Encoding: gzip\r\n\r\n',
+      );
+      var sub = socket.listen(null)..pause();
+      int before;
+      do {
+        before = read;
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+      } while (read != before || read == 0);
+      expect(read, lessThan(1000));
+      await sub.cancel();
+    });
+  });
+}

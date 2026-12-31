@@ -580,9 +580,10 @@ class _AngelHttp2ServerSocket extends Stream<SecureSocket>
     http1.listen(driver._forwardHttp1);
     _sub = socket.listen(
       (socket) {
-        if (socket.selectedProtocol == null ||
-            socket.selectedProtocol == 'http/1.0' ||
-            socket.selectedProtocol == 'http/1.1') {
+        var protocol = socket.selectedProtocol;
+        if (protocol == null ||
+            protocol == 'http/1.0' ||
+            protocol == 'http/1.1') {
           // Without allowHttp1 (or a listener on onHttp1), nothing would
           // ever answer the connection, and it would be buffered forever.
           if (driver._onHttp1.hasListener) {
@@ -590,13 +591,13 @@ class _AngelHttp2ServerSocket extends Stream<SecureSocket>
           } else {
             socket.destroy();
           }
-        } else if (socket.selectedProtocol == 'h2' ||
-            socket.selectedProtocol == 'h2-14') {
+        } else if (protocol == 'h2' || protocol == 'h2-14') {
           _ctrl.add(socket);
         } else {
           socket.destroy();
-          throw Exception(
-            'AngelHttp2 does not support ${socket.selectedProtocol} as an ALPN protocol.',
+          // Not thrown: nothing would catch it, which ends the process.
+          driver.app.logger.warning(
+            'AngelHttp2 does not support $protocol as an ALPN protocol.',
           );
         }
       },
