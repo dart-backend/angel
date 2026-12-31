@@ -636,14 +636,31 @@ abstract class ResponseContext<RawResponse>
   }
 
   String _navigate(Iterable params, bool absolute) {
-    for (var hosted in hostedApps) {
+    if (hostedApps.isEmpty) return app!.navigate(params, absolute: absolute);
+    var link = params.toList();
+    Iterable<Angel> withRoute(bool Function(Route route) test) =>
+        _apps.where((app) => app.routes.any(test));
+    // A router also takes a name for a path, which a fallback of one app
+    // matches, so an app that has the route itself comes first.
+    var candidates = {
+      if (link.firstOrNull case String first) ...[
+        ...withRoute((route) => route.name == first),
+        ...withRoute(
+          (route) =>
+              route.path.replaceAll(_straySlashes, '') ==
+              first.replaceAll(_straySlashes, ''),
+        ),
+      ],
+      ..._apps,
+    };
+    for (var candidate in candidates) {
       try {
-        return hosted.navigate(params, absolute: absolute);
+        return candidate.navigate(link, absolute: absolute);
       } on RoutingException {
         // It may be a route of the next app.
       }
     }
-    return app!.navigate(params, absolute: absolute);
+    return app!.navigate(link, absolute: absolute);
   }
 
   /// Returns `true` if [url] uses a scheme that executes script when navigated to.

@@ -49,6 +49,37 @@ void main() {
     expect(app.preContained.keys, contains(own));
   });
 
+  test('what the app sets for a reflected function stays', () async {
+    var app = Angel(reflector: MirrorsReflector())
+      ..configuration.addAll({'foo': 'bar', 'other': 'own'});
+    app
+      ..get('/own', (req, res) => echoAppFoo)
+      ..get(
+        '/made',
+        (req, res) =>
+            (String foo) => '$foo ${req.uri}',
+      );
+    var driver = AngelHttp(app);
+    Future<String> get(String path) async {
+      var rq = MockHttpRequest('GET', Uri(path: path));
+      await rq.close();
+      await driver.handleRequest(rq);
+      return utf8.decoder.bind(rq.response).join();
+    }
+
+    expect(await get('/own'), '"bar"');
+    app.preContained[echoAppFoo] = InjectionRequest.constant(
+      required: ['other'],
+      parameters: {},
+    );
+    expect(await get('/own'), '"own"');
+    for (var i = 0; i < 1100; i++) {
+      await get('/made');
+    }
+    expect(await get('/own'), '"own"');
+    expect(app.preContained.length, lessThanOrEqualTo(1025));
+  });
+
   test('a function is reflected once', () async {
     var app = Angel(reflector: MirrorsReflector())
       ..configuration['foo'] = 'bar';

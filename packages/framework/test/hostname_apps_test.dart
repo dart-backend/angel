@@ -272,4 +272,44 @@ void main() {
     expect((await get('/after')).body, '"hosted"');
     expect((await get('/after')).headers.value('x-order'), 'hosted');
   });
+
+  group('redirect with a list leads to', () {
+    Future<String?> location(List<Object> link) async {
+      // Of which a path is found only if no wildcard is before it.
+      app = Angel(logger: Logger.detached('main'))
+        ..get('/users/:id', (req, res) => 'user')
+        ..fallback(HostnameRouter(apps: {'hosted.test': hosted}).handleRequest);
+      hosted.get('/go', (req, res) => res.redirect(link));
+      hosted.get('/own/:id', (req, res) => 'own').name = 'own';
+      hosted
+        ..get('/:slug', (req, res) => 'slug')
+        ..fallback((req, res) => 'fallback');
+      app.get('/home-page', (req, res) => 'home').name = 'home';
+      app.get('/main/own', (req, res) => 'own').name = 'own';
+      return (await get('/go')).headers.value('location');
+    }
+
+    for (var (what, link, expected) in <(String, List<Object>, String)>[
+      ('a named route of the main app', ['home'], '/home-page'),
+      (
+        'a path of the main app',
+        [
+          'users/:id',
+          {'id': '5'},
+        ],
+        '/users/5',
+      ),
+      (
+        'the route of its own app, if both have the name',
+        [
+          'own',
+          {'id': '5'},
+        ],
+        '/own/5',
+      ),
+      ('what matches, if no app has the route', ['other'], '/:slug'),
+    ]) {
+      test(what, () async => expect(await location(link), expected));
+    }
+  });
 }

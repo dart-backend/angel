@@ -13,6 +13,15 @@ class Repo {
   Repo(this.db);
 }
 
+/// Describes every future as one of [T].
+class FutureReflector<T> extends EmptyReflector {
+  const FutureReflector();
+
+  @override
+  ReflectedType reflectFutureOf(Type type) =>
+      StaticReflectedType('Future', Future<T>);
+}
+
 void main() {
   late Container main, other, request;
 
@@ -176,6 +185,20 @@ void main() {
       expect(parent.reflectors, [own]);
       expect(() => parent.make<Repo>(), throwsA(anything));
     }
+  });
+
+  group('makeAsync', () {
+    test('finds a future that only an added reflector describes', () async {
+      for (var own in [const EmptyReflector(), const ThrowingReflector()]) {
+        var parent = Container(own)
+          ..registerSingleton<Future<Repo>>(Future.value(Repo(Db('main'))));
+        var request = parent.createChild()
+          ..addReflector(const FutureReflector<int>())
+          ..addReflector(const FutureReflector<Repo>());
+        expect(((await request.makeAsync(Repo)) as Repo).db.name, 'main');
+        expect(() => parent.makeAsync(Repo), throwsA(anything));
+      }
+    });
   });
 
   group('hasBelow', () {

@@ -157,10 +157,10 @@ class Angel extends Routable {
 
   final Map<dynamic, InjectionRequest> _preContained = {};
 
-  /// The functions whose entry in [_preContained] is of [runReflected], the
-  /// oldest first. There are at most [_maxReflected]: a function that a handler
-  /// makes is another one for each request.
-  final Set<Function> _reflected = {};
+  /// The entries of [_preContained] that [runReflected] made, the oldest first.
+  /// There are at most [_maxReflected]: a function that a handler makes is
+  /// another one for each request. The app may have replaced one since.
+  final Map<Function, InjectionRequest> _reflected = {};
 
   static const int _maxReflected = 1024;
 
@@ -1197,12 +1197,16 @@ class Angel extends Routable {
     var injection = function == null
         ? preInject(handler, container.reflector)
         : injectionFor(function);
-    if (!_preContained.containsKey(handler)) _reflected.add(handler);
+    var known = _preContained[handler];
+    if (known == null || identical(known, _reflected[handler])) {
+      _reflected[handler] = injection;
+    }
     _preContained[handler] = injection;
     if (_reflected.length > _maxReflected) {
-      var oldest = _reflected.first;
-      _reflected.remove(oldest);
-      _preContained.remove(oldest);
+      var oldest = _reflected.keys.first;
+      if (identical(_reflected.remove(oldest), _preContained[oldest])) {
+        _preContained.remove(oldest);
+      }
     }
     var h = handleContained(handler, injection, container);
     return Future.sync(() => h(req, res));

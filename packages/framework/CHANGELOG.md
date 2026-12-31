@@ -49,7 +49,7 @@
 * **`HEAD`:** The answer to a `HEAD` request for a file has the file's length with `useBuffer` too. It was `0`
 * **Repeated headers:** `@Header` gives the values of several headers of one name, joined with `, `, and `req.isXhr` reads them all. They were a `500`
 * **Method overrides:** `X-HTTP-Method-Override` works over HTTP/2
-* **Method overrides:** A `POST` with `X-HTTP-Method-Override: HEAD` to a route that sends a file is answered, without a body or its length. The connection was dropped
+* **Method overrides:** A `POST` with `X-HTTP-Method-Override: HEAD` is answered without a body or its length. A route that sends a file dropped the connection, and over HTTP/1, other routes sent their body
 * **`useBuffer`:** Calling it again keeps what was written to the buffer. That was lost
 * **Files:** `streamFile` and `download` of a file that cannot be read give an error page. The connection was dropped
 * **HTTP/2 headers:** `connection`, `transfer-encoding` and other headers that HTTP/2 forbids are left out of responses. Strict clients refused them
@@ -58,12 +58,12 @@
 * **HTTP/2 requests:** `req.body` ends, after its error, if the client cancels an upload. Handlers that waited for the end hung
 * **HTTP/2 push:** A file pushed while answering a `HEAD` request is sent with its body
 * **HTTP/2 push:** `push` accepts a path with a query. The `?` was encoded as part of the path
-* **`HostnameRouter`:** The handlers of an app use its own views, serializer, encoders, controllers and named routes, or, where it has none, those of the main app. They always used the main app's
+* **`HostnameRouter`:** The handlers of an app use its own views, serializer, encoders, controllers and named routes, or, where it has none, those of the main app. They always used the main app's. `redirect` with a list looks for a route of that name or path in each app before it tries wildcards
 * **`HostnameRouter`:** The handlers of an app are injected with what its own `container` and `configuration` have, or, where they have none, those of the main app. They got the main app's, such as its database, or a `500`
 * **`HostnameRouter`:** The `responseFinalizers` of an app run for its responses, before those of the main app, and its `errorHandler`, if set, answers the errors of its handlers. Both were ignored
 * **HTTP/2:** `AngelHttp2` starts on a hostname, such as `localhost`. Only IP addresses worked
 * **Injection:** The handlers of a mounted app, or of one of a `HostnameRouter`, are injected if only that app has a `reflector`. They were a `500`
-* **Injection:** Handlers that return a new function with injected parameters for each request no longer use more and more memory
+* **Injection:** Handlers that return a new function with injected parameters for each request no longer use more and more memory. What you set in `app.preContained` yourself is kept
 * **`HostnameRouter`:** If creating an app fails, every request that waits for it is answered. Only the first was
 * **Security:** `req.ip` and `req.remoteAddress` keep the client's address once it has disconnected. Over HTTP/1, they became `127.0.0.1`, which passed checks for local clients; over HTTP/2, they threw. If the client had left before its request was handled, they are `0.0.0.0`
 * **Compression:** A request with several `Accept-Encoding` headers, which HTTP allows, is answered as one with all their values. It was a `500`

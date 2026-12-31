@@ -75,7 +75,12 @@ void main() {
                   (Repo repo) => repo.db.name,
             )
             ..get('/made', (req, res) => req.container!.make<Repo>().db.name)
-            ..get('/future', ioc((Uri uri) => uri.host));
+            ..get('/future', ioc((Uri uri) => uri.host))
+            ..get(
+              '/async',
+              (req, res) async =>
+                  ((await req.container!.makeAsync(Uri)) as Uri).host,
+            );
           outer.container.registerSingleton<Future<Uri>>(
             Future.value(Uri.parse('http://future.test')),
           );
@@ -96,6 +101,7 @@ void main() {
 
         test('a future of a type is injected', () async {
           expect(await get(outer, '/api/future'), (200, '"future.test"'));
+          expect(await get(outer, '/api/async'), (200, '"future.test"'));
         });
       });
     }

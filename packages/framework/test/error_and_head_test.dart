@@ -201,6 +201,20 @@ void main() {
               ('a download', false, (res) => res.download(file)),
               ('a buffered download', true, (res) => res.download(file)),
               ('buffered text', true, (res) async => res.write('12345')),
+              ('text', false, (res) async => res.write('12345')),
+              ('a closed text', false, (res) => (res..write('12345')).close()),
+              (
+                'a stream',
+                false,
+                (res) => res.addStream(Stream.value([1, 2, 3])),
+              ),
+              (
+                'text with a length',
+                false,
+                (res) async => res
+                  ..contentLength = 5
+                  ..write('12345'),
+              ),
             ]) {
           for (var encoded in [false, true]) {
             test('of $name${encoded ? ', encoded' : ''}', () async {

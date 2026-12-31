@@ -334,13 +334,21 @@ class Container {
       t2 = type;
     }
 
-    Type? futureType; //.Future<T>.value(null).runtimeType;
+    // The one that is registered, or else the first that is described.
+    Type? futureType;
 
     if (T == dynamic) {
-      try {
-        futureType = reflector.reflectFutureOf(t2).reflectedType;
-      } on UnsupportedError {
-        // Ignore this.
+      for (var reflector in reflectors) {
+        try {
+          var described = reflector.reflectFutureOf(t2).reflectedType;
+          futureType ??= described;
+          if (has(described)) {
+            futureType = described;
+            break;
+          }
+        } on UnsupportedError {
+          // Another may describe it.
+        }
       }
     }
 

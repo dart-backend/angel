@@ -23,7 +23,8 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
   bool _isDetached = false, _isClosed = false, _streamInitialized = false;
 
   /// Whether the status that was sent is one without a body, which is left out:
-  /// the client would take it for the start of the next response.
+  /// the client would take it for the start of the next response. Or whether
+  /// this answers a `HEAD` request that `dart:io` does not know for one.
   bool _omitsBody = false;
 
   /// Wraps [rawResponse], a response of [app].
@@ -147,7 +148,7 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
       // If this is the first stream added to this response,
       // then add headers, status code, etc.
       validateHeaders();
-      _omitsBody = statusCode == 204 || statusCode == 304;
+      _omitsBody = _hasBodilessStatus || isHeadByOverride;
       // The server would drop the connection, for want of a body.
       if (isHeadByOverride) headers.remove('content-length');
       var encoding = selectedEncoder;
@@ -167,7 +168,10 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
 
       if (encoding != null) {
         rawResponse.contentLength = -1;
-        _encoderSink = encoding.encoder.startChunkedConversion(_sink);
+        // Of no body, not even the frame of an empty one is sent.
+        if (!_omitsBody) {
+          _encoderSink = encoding.encoder.startChunkedConversion(_sink);
+        }
       } else if (headers.containsKey('content-length')) {
         rawResponse.contentLength =
             int.tryParse(headers['content-length']!) ??
@@ -376,6 +380,8 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
     }
   }
 
+  bool get _hasBodilessStatus => statusCode == 204 || statusCode == 304;
+
   /// Leaves out the length of a response that has no body: `dart:io` sends
   /// one of 0, which a cache may take for that of the file that a 304 is
   /// about, and cannot send another.
@@ -403,7 +409,12 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
     try {
       _openStream();
       _flushQueued();
-      if (_omitsBody) _leaveOutLength();
+      if (_hasBodilessStatus) {
+        _leaveOutLength();
+      } else if (_omitsBody) {
+        // The client, which sent another method, waits for a body without it.
+        rawResponse.contentLength = 0;
+      }
       // Flushes the compression trailer, if any.
       _encoderSink?.close();
       // Observe the result: an unhandled failure here (e.g. the connection
