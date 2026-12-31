@@ -290,7 +290,9 @@ class Http2RequestContext extends RequestContext<ServerTransportStream?> {
               return;
             }
             msg.headers.forEach(handleHeader);
-            if (msg.endStream) finalize();
+            // Without waiting for the body, as over HTTP/1: the client may wait
+            // for an answer before it sends any.
+            finalize();
           }
         } catch (e, st) {
           fail(e, st);

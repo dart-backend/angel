@@ -161,9 +161,9 @@ class ShelfRequestContext extends RequestContext {
   /// The address of the client, as `shelf_io` gives it, or as the request has
   /// it that `embedShelf` made this one of.
   ///
-  /// Other shelf adapters may not tell: it is `127.0.0.1` then, of every client,
-  /// so a check of it, as `enforceIp` of `angel3_auth`, lets all pass. That is
-  /// logged, once for each app.
+  /// Other shelf adapters may not tell: it is `0.0.0.0` then, of every client,
+  /// so `enforceIp` of `angel3_auth` lets all pass, while a check for a local
+  /// address lets none. That is logged, once for each app.
   @override
   InternetAddress get remoteAddress {
     if (rawRequest.context['shelf.io.connection_info']
@@ -177,11 +177,12 @@ class ShelfRequestContext extends RequestContext {
       _isWarned[angelApp] = true;
       angelApp.logger.warning(
         'The shelf adapter does not tell the address of the client: req.ip is '
-        '127.0.0.1 for every client, so checks of it, as enforceIp of '
+        '0.0.0.0 for every client, so checks of it, as enforceIp of '
         'angel3_auth, do nothing.',
       );
     }
-    return InternetAddress.loopbackIPv4;
+    // Not a local address, which checks may trust.
+    return InternetAddress.anyIPv4;
   }
 
   static final Expando<bool> _isWarned = Expando('isWarned');
@@ -203,12 +204,15 @@ class ShelfRequestContext extends RequestContext {
     if (sessions == null) return null;
     if (_session case var session? when !session.isDestroyed) return session;
 
-    var id = cookies
-        .where((cookie) => cookie.name == ShelfSessions.cookieName)
-        .firstOrNull
-        ?.value;
-    if (id == null) return _session = _createSession(sessions);
-    return _session = sessions.find(id) ?? _createSession(sessions);
+    // A browser may send several, as an old one for a path such as `/auth`,
+    // which comes first: the first of a session counts.
+    return _session =
+        cookies
+            .where((cookie) => cookie.name == ShelfSessions.cookieName)
+            .map((cookie) => sessions.find(cookie.value))
+            .nonNulls
+            .firstOrNull ??
+        _createSession(sessions);
   }
 
   ShelfSession _createSession(ShelfSessions sessions) {

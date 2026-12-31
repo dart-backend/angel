@@ -337,6 +337,15 @@ void main() {
       expect((await visit('/get')).$1, '{"a":null}');
     });
 
+    test('is found after a cookie of an unknown one', () async {
+      var id = (await visit('/set')).$2!.split(';').first;
+      for (var cookie in ['DARTSESSID=old; $id', '$id; DARTSESSID=old']) {
+        var (body, sent) = await visit('/get', cookie);
+        expect(body, '{"a":1}');
+        expect(sent, startsWith(id));
+      }
+    });
+
     test('has a secure cookie over HTTPS', () async {
       expect((await visit('/set', null, 'https')).$2, contains('Secure'));
     });

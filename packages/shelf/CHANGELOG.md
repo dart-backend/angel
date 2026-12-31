@@ -4,7 +4,8 @@
 
 ### Fixes in 10.1.2
 
-* **Security:** `req.ip` of an `AngelShelf` is the client's address, not `127.0.0.1`, which let `enforceIp` of `angel3_auth` accept stolen JWTs. Users must sign in again. If the shelf adapter does not give the address, it stays `127.0.0.1`, with a warning
+* **Security:** `req.ip` of an `AngelShelf` is the client's address, not `127.0.0.1`, which let `enforceIp` of `angel3_auth` accept stolen JWTs. Users must sign in again. If the shelf adapter does not give the address, it is `0.0.0.0`, with a warning
+* **Security:** Without an address from the shelf adapter, a check that trusts local clients, such as of `req.ip == '127.0.0.1'`, lets no one in. It let everyone in
 * **Security:** With `angel3_auth` 10.4.0, a login that is refused after its `callback` wrote the JWT no longer sends that JWT
 * **Security:** With `AngelShelf`, a path that starts with `//` is a `404`, or is passed on by `AngelShelf.middleware`. `//admin/x` was routed to `/admin/x`, past a proxy that blocks paths under `/admin`
 * **Security:** With `AngelShelf`, `req.hostname` is of the full URL that a client may send as its target, also if the request has another `Host`. With both, a client could reach another app of a `HostnameRouter` than the one a proxy had checked
@@ -21,7 +22,7 @@
 * **Hijacking:** A handler embedded in an `AngelShelf` can hijack the request, if the shelf adapter supports it. If the hijack fails, the connection is closed
 * **Routes:** Routes added after `AngelShelf(app)` are answered, and `AngelShelf.middleware` passes on requests also after the app is optimized for production
 * **Shutdown:** `AngelShelf.close` waits for requests in progress, up to `closeTimeout`. Close the shelf server first
-* **Sessions:** `req.session` works with `AngelShelf`. Sessions are kept in memory, until unused for `sessionTimeout` (20 minutes by default)
+* **Sessions:** `req.session` works with `AngelShelf`. Sessions are kept in memory, until unused for `sessionTimeout` (20 minutes by default). If a browser also sends an old session cookie, the one of a session that exists counts
 * **Requests:** With `AngelShelf`, `req.uri` starts with a slash, and `req.hostname` works without a `Host` header
 * **HTTP/1.0:** HTTP/1.0 clients, such as some reverse proxies, get the responses of an `AngelShelf` that are not streamed
 * **Method overrides:** With `AngelShelf`, a `POST` with `X-HTTP-Method-Override: HEAD` to a route that sends a file is answered, without a body or its length. The connection was dropped

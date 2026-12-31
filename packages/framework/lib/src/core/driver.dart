@@ -9,6 +9,7 @@ import 'package:stack_trace/stack_trace.dart';
 import 'package:tuple/tuple.dart';
 
 import '../util.dart';
+import 'annotation_handlers.dart' show reflectWith, reflectorsOf;
 import 'abort.dart';
 import 'around.dart' show PipelineHandlers, runHandlers;
 import 'core.dart';
@@ -490,6 +491,7 @@ abstract class Driver<
     return Future.sync(() => createRequestContext(request, response)).then((
       req,
     ) {
+      reflectWith(req, reflectorsOf(app));
       return createResponseContext(request, response, req).then((res) {
         Future handle() {
           var path = req.path;
@@ -679,6 +681,11 @@ abstract class Driver<
                 })
                 .catchError((e, StackTrace st) {
                   var trace = Trace.from(st).terse;
+                  try {
+                    setStatusCode(response, 500);
+                  } catch (_) {
+                    // The headers are sent already.
+                  }
                   closeResponse(response);
                   // Ideally, we won't be in a position where an absolutely fatal error occurs,
                   // but if so, we'll need to log it.

@@ -2,6 +2,26 @@ part of 'request_context.dart';
 
 const List<Type> _primitiveTypes = [String, int, num, double, Null];
 
+/// The other types that values of a configuration have, which one of the name
+/// of a parameter is used for even if its type is registered.
+const List<Type> _configurationTypes = [
+  bool,
+  dynamic,
+  Object,
+  Map,
+  Map<String, dynamic>,
+  List,
+  List<String>,
+];
+
+/// Whether [container] has a [type], or a future of it.
+bool _isRegistered(Container container, Type type) =>
+    container.has(type) ||
+    container.reflectors.any((reflector) {
+      var future = tryReflect(() => reflector.reflectFutureOf(type));
+      return future != null && container.has(future.reflectedType);
+    });
+
 /// Shortcut for calling [preInject], and then [handleContained].
 ///
 /// Use this to instantly create a request handler for a DI-enabled method.
@@ -72,7 +92,12 @@ RequestHandler ioc(
     RequestHandler? contained;
 
     if (req.app?.container != null) {
-      var injection = preInject(handler, req.app!.container.reflector);
+      // Of an app mounted on that of the request, or of a `HostnameRouter`,
+      // only its own reflector may describe the handler.
+      var function = describe(handler, reflectorsOfRequest(req));
+      var injection = function == null
+          ? preInject(handler, req.app!.container.reflector)
+          : injectionFor(function);
       //if (injection != null) {
       injection.optional.addAll(optional);
       contained = handleContained(handler, injection);
@@ -134,11 +159,16 @@ Future resolveInjection(
       requirement.last is Type) {
     var key = requirement.first;
     var type = requirement.last;
+    var isConfigured =
+        req.app!.configuration.containsKey(key) ||
+        res.hostedApps.any((app) => app.configuration.containsKey(key));
     if (injection.parameters.containsKey(key) ||
         req.params.containsKey(key) ||
-        req.app!.configuration.containsKey(key) ||
-        res.hostedApps.any((app) => app.configuration.containsKey(key)) ||
-        _primitiveTypes.contains(type)) {
+        _primitiveTypes.contains(type) ||
+        // A section `db` is not the `Db db` that is registered.
+        (isConfigured &&
+            (_configurationTypes.contains(type) ||
+                !_isRegistered(container, type)))) {
       return await resolveInjection(
         key,
         injection,
@@ -179,13 +209,15 @@ Future resolveInjection(
       );
     }
   } else if (requirement is Type && requirement != dynamic) {
-    try {
-      var futureType = container.reflector.reflectFutureOf(requirement);
-      if (container.has(futureType.reflectedType)) {
-        return await container.make(futureType.reflectedType);
+    for (var reflector in container.reflectors) {
+      try {
+        var futureType = reflector.reflectFutureOf(requirement);
+        if (container.has(futureType.reflectedType)) {
+          return await container.make(futureType.reflectedType);
+        }
+      } on UnsupportedError {
+        // Ignore.
       }
-    } on UnsupportedError {
-      // Ignore.
     }
 
     return await container.make(requirement);

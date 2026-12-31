@@ -243,6 +243,88 @@ void main() {
     });
   }
 
+  test('an error handler that fails gives a 500', () async {
+    app
+      ..errorHandler = ((e, req, res) => throw StateError('no page'))
+      ..get('/', (req, res) => throw StateError('no answer'))
+      ..get('/begun', (req, res) {
+        res.write('begun');
+        throw StateError('no answer');
+      });
+    for (var useZone in [true, false]) {
+      var driver = await http1(useZone: useZone);
+      var connection = await http2(useZone: useZone);
+      for (var path in ['/', '/missing']) {
+        expect(
+          await raw(
+            driver,
+            'GET $path HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n',
+          ),
+          startsWith('HTTP/1.1 500'),
+          reason: '$path $useZone',
+        );
+        var got = await read(request(connection, path).incomingMessages);
+        expect(got.status, 500, reason: '$path $useZone');
+      }
+      // Too late for a status.
+      expect(
+        await raw(
+          driver,
+          'GET /begun HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n',
+        ),
+        isNot(endsWith('0\r\n\r\n')),
+      );
+    }
+  });
+
+  test('a handler runs before the body comes, over HTTP/2', () async {
+    var ran = Completer<void>();
+    app
+      ..post('/refused', (req, res) {
+        res.statusCode = 413;
+        res.write('too large');
+      })
+      ..post('/echo', (req, res) async {
+        ran.complete();
+        await res.addStream(req.body!);
+      })
+      ..post('/parsed', (req, res) async {
+        await req.parseBody();
+        return req.bodyAsMap;
+      });
+    var connection = await http2();
+    var refused = request(connection, '/refused', method: 'POST', end: false);
+    var got = await read(refused.incomingMessages)
+        .timeout(const Duration(seconds: 5));
+    expect((got.status, got.body), (413, 'too large'));
+
+    var echo = request(connection, '/echo', method: 'POST', end: false);
+    await ran.future.timeout(const Duration(seconds: 5));
+    var answer = read(echo.incomingMessages);
+    for (var part in ['one ', 'two']) {
+      echo.sendData(utf8.encode(part));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    echo.sendHeaders([Header.ascii('x-trailer', 'a')], endStream: true);
+    expect((await answer.timeout(const Duration(seconds: 5))).body, 'one two');
+
+    var parsed = request(
+      connection,
+      '/parsed',
+      method: 'POST',
+      headers: {'content-type': 'application/json'},
+      end: false,
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    parsed.sendData(utf8.encode('{"a":1}'), endStream: true);
+    expect(
+      (await read(parsed.incomingMessages).timeout(const Duration(seconds: 5)))
+          .body,
+      '{"a":1}',
+    );
+    expect(errors, isEmpty);
+  });
+
   test('a malformed Content-Type is a 400', () async {
     app.post('/', (req, res) => '${req.contentType}');
     var connection = await http2();

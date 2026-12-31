@@ -137,6 +137,47 @@ void main() {
     expect(request.make<List<int>>(), [2]);
   });
 
+  test('addReflector constructs what only that one describes', () {
+    var described = StaticReflector(
+      types: {
+        Repo: StaticReflectedClass(
+          'Repo',
+          Repo,
+          parameters: [
+            StaticReflectedParameter(
+              'db',
+              StaticReflectedType('Db', Db),
+              isRequired: true,
+              isNamed: false,
+            ),
+          ],
+          create: (args, _) => Repo(args.single as Db),
+        ),
+      },
+    );
+    for (var own in [const EmptyReflector(), const ThrowingReflector()]) {
+      var parent = Container(own)..registerSingleton(Db('main'));
+      var request = parent.createChild();
+      expect(() => request.make<Repo>(), throwsA(anything));
+      request
+        ..addReflector(described)
+        ..addReflector(described);
+      expect(request.reflectors, [own, described]);
+      expect(request.make<Repo>().db.name, 'main');
+      expect(request.createChild().make<Repo>().db.name, 'main');
+      request.runScoped(() => expect(request.make<Repo>().db.name, 'main'));
+      request
+        ..overlay(
+          Container(const EmptyReflector())..registerSingleton(Db('other')),
+        )
+        ..runWithoutOverlays(
+          () => expect(request.make<Repo>().db.name, 'main'),
+        );
+      expect(parent.reflectors, [own]);
+      expect(() => parent.make<Repo>(), throwsA(anything));
+    }
+  });
+
   group('hasBelow', () {
     test('does not count what is in one', () {
       request.overlay(other);

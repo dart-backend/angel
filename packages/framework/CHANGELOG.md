@@ -7,6 +7,7 @@
 * **Breaking:** The apps of a `HostnameRouter` start on the first request for their hostname, and stop with the app that uses the router. Before, their hooks never ran, and their services never closed. Remove any code that does this itself, unless it has started the app before the first request
 * **Breaking:** `redirectTo` and `redirectToAction` encode the values of `params`, so do not encode them yourself. Text such as `José` was a `500`, and `?`, `#` or `%` led to the wrong page
 * **Breaking:** Lazy singletons that a request has made of the main app's container are not shared with the handlers of a `HostnameRouter`'s app, which get their own, as each may use another database. To share an object, register it in `req.container` with `registerSingleton`
+* **Breaking:** A handler parameter gets the object registered for its type, also if the configuration has a value of its name. With a `db` section, a handler of `Db db` was a `500`. Strings, numbers, booleans, maps and lists still come from the configuration
 
 ### Changes in 10.7.0
 
@@ -41,6 +42,7 @@
 * **Response finalizers:** They can rewrite `res.buffer` also after a handler returned a value or closed the response. That failed, and an empty body was sent
 * **Failing a response:** Over HTTP/1, `res.addError` and `res.abort` close the connection also while a stream is being sent. They threw, and the client waited for ever. `res.abort` in a handler returns, where it never did
 * **Streams:** Over HTTP/1, a response ends if its handler did not wait for `res.addStream`, and the stream is cancelled. The client waited for ever
+* **Error pages:** If the `errorHandler` itself fails, the client gets a `500`. It got an empty `200`, unless `useZone` was `false`
 * **Error pages:** If the handler of a buffered response fails, what it wrote is dropped. It was sent before the error page
 * **Redirects:** `redirectTo` and `redirectToAction` send a path that starts with `/`. Without it, they led to the wrong page from any path with more than one segment
 * **Redirects:** `redirectToAction` without `params` leads to the action, not to the root of its controller. Parameters in the controller's own path are filled in too. If one is missing, it throws an `ArgumentError`
@@ -52,6 +54,7 @@
 * **Files:** `streamFile` and `download` of a file that cannot be read give an error page. The connection was dropped
 * **HTTP/2 headers:** `connection`, `transfer-encoding` and other headers that HTTP/2 forbids are left out of responses. Strict clients refused them
 * **HTTP/2 requests:** A malformed `Content-Type` is a `400`, as over HTTP/1. It was a `500`
+* **HTTP/2 requests:** A handler runs once the headers have come, as over HTTP/1. It waited for the body to begin, so it could not refuse an upload before that, and a client that waited for an answer first hung
 * **HTTP/2 requests:** `req.body` ends, after its error, if the client cancels an upload. Handlers that waited for the end hung
 * **HTTP/2 push:** A file pushed while answering a `HEAD` request is sent with its body
 * **HTTP/2 push:** `push` accepts a path with a query. The `?` was encoded as part of the path
@@ -59,6 +62,7 @@
 * **`HostnameRouter`:** The handlers of an app are injected with what its own `container` and `configuration` have, or, where they have none, those of the main app. They got the main app's, such as its database, or a `500`
 * **`HostnameRouter`:** The `responseFinalizers` of an app run for its responses, before those of the main app, and its `errorHandler`, if set, answers the errors of its handlers. Both were ignored
 * **HTTP/2:** `AngelHttp2` starts on a hostname, such as `localhost`. Only IP addresses worked
+* **Injection:** The handlers of a mounted app, or of one of a `HostnameRouter`, are injected if only that app has a `reflector`. They were a `500`
 * **Injection:** Handlers that return a new function with injected parameters for each request no longer use more and more memory
 * **`HostnameRouter`:** If creating an app fails, every request that waits for it is answered. Only the first was
 * **Security:** `req.ip` and `req.remoteAddress` keep the client's address once it has disconnected. Over HTTP/1, they became `127.0.0.1`, which passed checks for local clients; over HTTP/2, they threw. If the client had left before its request was handled, they are `0.0.0.0`

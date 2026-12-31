@@ -108,6 +108,8 @@ This package does not use `dart:mirrors`. Pick a `Reflector` backend:
 * `StaticReflector.combine([...])`, from this package, with the data that [`angel3_container_generator`](https://pub.dev/packages/angel3_container_generator) generates for `@injectable` classes, for apps compiled ahead of time
 * `EmptyReflector` or `ThrowingReflector`, from this package, when everything is registered explicitly
 
+`container.addReflector(other)` adds another one, for the types that the container's own does not describe.
+
 Before 10.0.0, `MirrorsReflector` was imported from `package:angel3_container/mirrors.dart`. Add `angel3_container_mirrors` to your dependencies and import `package:angel3_container_mirrors/angel3_container_mirrors.dart` instead.
 
 A `Reflector` of your own throws a `ReflectionException` for a type that it cannot instantiate, so that the container leaves an optional dependency of that type out. It can list the annotations of superclasses, and of overridden methods, that it does not describe itself in `ReflectedClass.inheritedAnnotations` and `ReflectedFunction.inheritedAnnotations`. Angel3 applies those of controllers to their routes. `StaticReflectedClass` and `StaticReflectedFunction` take them as arguments, and `angel3_container_generator` fills them in.

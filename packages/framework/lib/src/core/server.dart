@@ -1183,13 +1183,20 @@ class Angel extends Routable {
     ResponseContext res, [
     Container? container,
   ]) {
+    // Of an app mounted on that of the request, or of a `HostnameRouter`, only
+    // its own reflector may describe the handler.
+    var function = container == null && req.app != null
+        ? describe(handler, reflectorsOfRequest(req))
+        : null;
     container ??=
         req.container ?? res.app?.container ?? Container(EmptyReflector());
 
-    if (container.reflector is EmptyReflector) {
+    if (function == null && container.reflector is EmptyReflector) {
       throw ArgumentError("No `reflector` passed");
     }
-    var injection = preInject(handler, container.reflector);
+    var injection = function == null
+        ? preInject(handler, container.reflector)
+        : injectionFor(function);
     if (!_preContained.containsKey(handler)) _reflected.add(handler);
     _preContained[handler] = injection;
     if (_reflected.length > _maxReflected) {

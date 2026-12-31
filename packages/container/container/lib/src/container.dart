@@ -18,6 +18,8 @@ class Container {
   // Types of the singletons here that registerSingleton may replace.
   final Set<Type> _overridableTypes;
   final Map<String, dynamic> _namedSingletons;
+  // Those of [addReflector].
+  final List<Reflector> _addedReflectors;
   // Changed by [overlay] only.
   Container? _parent;
 
@@ -41,6 +43,7 @@ class Container {
       _madeTypes = {},
       _overridableTypes = {},
       _namedSingletons = {},
+      _addedReflectors = [],
       _isOverlay = false {
     _origin = this;
   }
@@ -54,6 +57,7 @@ class Container {
       _madeTypes = source._madeTypes,
       _overridableTypes = source._overridableTypes,
       _namedSingletons = source._namedSingletons,
+      _addedReflectors = source._addedReflectors,
       _isOverlay = true {
     _origin = source._origin;
   }
@@ -68,8 +72,30 @@ class Container {
       _factories = source._factories,
       _overridableTypes = source._overridableTypes,
       _namedSingletons = source._namedSingletons,
+      _addedReflectors = source._addedReflectors,
       _isOverlay = false {
     _origin = source._origin;
+  }
+
+  /// What finds the constructors of types for this container: its [reflector],
+  /// and then those that [addReflector] added to it and to its parents. Each is
+  /// asked for the types that the ones before it do not describe.
+  Iterable<Reflector> get reflectors {
+    var found = {reflector};
+    for (Container? c = _current; c != null; c = c._parent) {
+      found.addAll(c._addedReflectors);
+    }
+    return found;
+  }
+
+  /// Has this container, and its children, also construct the types that only
+  /// [other] describes.
+  ///
+  /// For a unit of work that a part of an app with a reflector of its own does,
+  /// as a request that an app mounted on another handles.
+  void addReflector(Reflector other) {
+    var added = _current._addedReflectors;
+    if (other != reflector && !added.contains(other)) added.add(other);
   }
 
   /// Whether this container has no parent.
@@ -372,8 +398,28 @@ class Container {
     }
   }
 
+  /// Describes [type] by the first of [reflectors] that knows a class of it, or
+  /// else as the [reflector] does.
+  ReflectedType? _reflect(Type type) {
+    ReflectedType? own() => _reflecting(() => reflector.reflectType(type));
+    var others = reflectors.skip(1);
+    if (others.isEmpty) return own();
+    for (var one in [reflector, ...others]) {
+      try {
+        if (one.reflectType(type) case ReflectedClass found) return found;
+      } on ReflectionException {
+        // As below.
+      } on UnsupportedError {
+        // As below.
+      } on ArgumentError {
+        // It does not describe the type.
+      }
+    }
+    return own();
+  }
+
   dynamic _construct(Type t2, Set<Type> resolving) {
-    var reflectedType = _reflecting(() => reflector.reflectType(t2));
+    var reflectedType = _reflect(t2);
     var positional = [];
     var named = <String, dynamic>{};
 

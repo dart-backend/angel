@@ -107,6 +107,40 @@ void main() {
       expect(made, ['main', 'hosted', 'main']);
     });
 
+    test(
+      'what is registered of a type, not a configuration of its name',
+      () async {
+        hosted.configuration['db'] = {'host': 'hosted'};
+        app.configuration.addAll({
+          'db': {'host': 'main'},
+          'port': 80,
+          'other': 'configured',
+        });
+        RequestHandler named(Function handler, Type type, String name) => ioc(
+          handler,
+          injection: InjectionRequest.constant(
+            required: [
+              [name, type],
+            ],
+          ),
+        );
+        hosted
+          ..get('/db', named((Db db) => db.name, Db, 'db'))
+          ..get('/map', named((Map db) => db, Map, 'db'))
+          ..get('/port', named((int port) => port, int, 'port'))
+          ..get('/other', named((Object o) => o, Uri, 'other'));
+        app.container
+          ..registerSingleton(Db('registered'))
+          ..registerSingleton<Map>({'not': 'this'})
+          ..registerSingleton<int>(1);
+        expect((await get('/db')).body, '"registered"');
+        expect((await get('/map')).body, '{"host":"hosted"}');
+        expect((await get('/port')).body, '80');
+        // Of a type that is not registered.
+        expect((await get('/other')).body, '"configured"');
+      },
+    );
+
     test('a value of the configuration of its app', () async {
       app.configuration['title'] = 'main';
       hosted
