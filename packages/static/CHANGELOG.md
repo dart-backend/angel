@@ -12,8 +12,9 @@
 * **Security:** A path with an encoded NUL (`%00`) is not found. `/upload.txt%00.html` served `upload.txt` as HTML, so a script in an uploaded text file could run
 * **Security:** A `304` runs the `callback` first, and has the headers that it sets, such as `Cache-Control: no-store`. A client that it refuses gets no `304`
 * **Security:** A path that starts with `//` is not found. `//x/a.txt` served `/a.txt`, past a proxy that blocks that path
+* **Security:** What a `callback` sends instead of the file, such as a redirect to a login page, does not have the caching headers of the file. A cache could keep it, and send it to other clients
 * **`callback`:** A `Content-Type` that it sets is kept. It was replaced by that of the file's extension
-* **`callback`:** If it returns `null` or `true`, the file is sent, as the README says. No file was ever sent. A result that is sent instead does not have the caching headers of the file
+* **`callback`:** If it returns `null` or `true`, the file is sent, as the README says. No file was ever sent
 * **Caching:** A `406` or `416` does not have the caching headers of the file, so a cache does not keep the error for other clients. A `406` has `Vary: Accept`
 * **Caching:** The ETag of a file sent with gzip, or another encoding, is weak (`W/"..."`). It was that of the plain file, so a client that resumed a download could mix the two
 * **Caching:** A `304` has the `Content-Type` of the file. It was `text/plain`, which a cache could then serve the file with

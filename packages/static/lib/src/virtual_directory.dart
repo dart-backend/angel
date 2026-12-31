@@ -431,6 +431,13 @@ class VirtualDirectory {
     return AngelHttpException.forbidden();
   }
 
+  /// Sets the headers of [res] that tell of the file, but for those that the
+  /// [callback] set: called once that has let the file be sent.
+  @protected
+  void addFileHeaders(RequestContext req, ResponseContext res) {
+    res.headers['accept-ranges'] ??= 'bytes';
+  }
+
   /// Whether the client has the file as it is, by the conditions of [req], so
   /// that a `304` is sent instead: called after the [callback], whose headers
   /// the `304` has too.
@@ -442,8 +449,8 @@ class VirtualDirectory {
   @protected
   void beforeWholeFile(RequestContext req, ResponseContext res) {}
 
-  /// Removes the headers of [res] that tell of the file, as something else is
-  /// sent instead: an error, or the result of the [callback].
+  /// Removes the headers of [res] that tell of the file, as an error is sent
+  /// instead.
   @protected
   void removeFileHeaders(ResponseContext res) {
     res.headers
@@ -467,7 +474,6 @@ class VirtualDirectory {
       return false;
     }
     if (result == null || result == true) return true;
-    removeFileHeaders(res);
     if (result != false) await res.serialize(result);
     return false;
   }
@@ -479,8 +485,6 @@ class VirtualDirectory {
     ResponseContext res, {
     required bool ignoreRange,
   }) async {
-    res.headers['accept-ranges'] = 'bytes';
-
     var isTypeSet = false;
     if (callback != null) {
       // A copy, to tell whether the callback set the type, even to the same.
@@ -492,6 +496,7 @@ class VirtualDirectory {
       if (!await _runCallback(file, req, res)) return false;
       isTypeSet = !identical(res.headers['content-type'], unset);
     }
+    addFileHeaders(req, res);
 
     var type =
         app.mimeTypeResolver.lookup(file.path) ?? 'application/octet-stream';

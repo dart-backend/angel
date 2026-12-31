@@ -11,6 +11,7 @@ import 'package:angel3_route/angel3_route.dart';
 import 'package:collection/collection.dart' show IterableExtension;
 import 'package:file/file.dart';
 import 'package:http_parser/http_parser.dart';
+import 'package:meta/meta.dart';
 import 'package:mime/mime.dart';
 
 import 'controller.dart';
@@ -229,6 +230,13 @@ abstract class ResponseContext<RawResponse>
   /// Whether this answers a `HEAD` request, so that it has the headers of the
   /// answer to a `GET` one, but no body.
   bool get isHead => correspondingRequest?.method == 'HEAD';
+
+  /// Whether [isHead] only by an `X-HTTP-Method-Override`: the client sent
+  /// another method, such as `POST`, so it takes a length for that of a body
+  /// that follows.
+  @internal
+  bool get isHeadByOverride =>
+      isHead && correspondingRequest?.originalMethod != 'HEAD';
 
   /// Completes once the response is closed (see [close]), or with the first
   /// error passed to [addError]. Never completes for a [detach]ed response.

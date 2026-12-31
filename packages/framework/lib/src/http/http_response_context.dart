@@ -117,6 +117,8 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
       // then add headers, status code, etc.
       validateHeaders();
       _omitsBody = statusCode == 204 || statusCode == 304;
+      // The server would drop the connection, for want of a body.
+      if (isHeadByOverride) headers.remove('content-length');
       var encoding = selectedEncoder;
       if (encoding != null) {
         // A Content-Length set beforehand (e.g. by streamFile) describes the

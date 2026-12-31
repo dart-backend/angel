@@ -87,8 +87,6 @@ class CachingVirtualDirectory extends VirtualDirectory {
     RequestContext req,
     ResponseContext res,
   ) {
-    res.headers['accept-ranges'] = 'bytes';
-
     if (onlyInProduction == true && req.app?.environment.isProduction != true) {
       return sendFile(file, stat, req, res);
     }
@@ -101,19 +99,17 @@ class CachingVirtualDirectory extends VirtualDirectory {
     var modified = _toSeconds(stat.modified);
     var etag = useEtags ? etagOf(stat) : null;
 
-    var before = {for (var name in _fileHeaders) name: res.headers[name]};
-    if (noCache) {
-      res.headers['cache-control'] = 'private, max-age=0, no-cache';
-    } else {
-      setCachedHeaders(modified, req, res);
-    }
-    if (etag != null) res.headers['etag'] = etag;
-    _headersOfFile[res] = (
-      before: before,
-      set: {for (var name in _fileHeaders) name: res.headers[name]},
-      modified: modified,
-      etag: etag,
-    );
+    // Copies, to tell which of them the callback sets, even to the same.
+    var before = {
+      for (var name in _fileHeaders)
+        if (res.headers[name] case var value?)
+          name: String.fromCharCodes(value.codeUnits),
+    };
+    res.headers.addAll(before);
+    _cachedFiles[res] = _CachedFile(before, modified, etag);
+    // Else once the callback has let the file be sent: what it sends itself,
+    // such as a redirect, is not to be cached as the file is.
+    if (callback == null) addFileHeaders(req, res);
 
     return sendFile(
       file,
@@ -132,21 +128,45 @@ class CachingVirtualDirectory extends VirtualDirectory {
     'etag',
   ];
 
-  /// The [_fileHeaders] of a response, before and after they were set, and what
-  /// the conditions of its request are compared to.
-  static final Expando<
-    ({
-      Map<String, String?> before,
-      Map<String, String?> set,
-      DateTime modified,
-      String? etag,
-    })
-  >
-  _headersOfFile = Expando();
+  /// The file that a response is about.
+  static final Expando<_CachedFile> _cachedFiles = Expando();
+
+  /// Also sets the caching headers, but for those that the [callback] set or
+  /// removed.
+  @override
+  void addFileHeaders(RequestContext req, ResponseContext res) {
+    super.addFileHeaders(req, res);
+    var file = _cachedFiles[res];
+    if (file == null || file.isAdded) return;
+
+    var current = {for (var name in _fileHeaders) name: res.headers[name]};
+    if (noCache) {
+      res.headers['cache-control'] = 'private, max-age=0, no-cache';
+    } else {
+      setCachedHeaders(file.modified, req, res);
+    }
+    if (file.etag case var etag?) res.headers['etag'] = etag;
+    for (var name in _fileHeaders) {
+      if (!identical(current[name], file.before[name])) {
+        _setOrRemove(res, name, current[name]);
+      }
+    }
+    file
+      ..before = current
+      ..isAdded = true;
+  }
+
+  static void _setOrRemove(ResponseContext res, String name, String? value) {
+    if (value == null) {
+      res.headers.remove(name);
+    } else {
+      res.headers[name] = value;
+    }
+  }
 
   @override
   bool isNotModified(RequestContext req, ResponseContext res) {
-    var file = _headersOfFile[res];
+    var file = _cachedFiles[res];
     if (file == null) return false;
     // A client asking to revalidate (`Cache-Control: no-cache`) gets the
     // file, not a 304.
@@ -162,20 +182,16 @@ class CachingVirtualDirectory extends VirtualDirectory {
   }
 
   /// Also restores the caching headers to what they were before the file's
-  /// were set, but for those that the [callback] changed since.
+  /// were set, which is after the [callback] ran.
   @override
   void removeFileHeaders(ResponseContext res) {
     super.removeFileHeaders(res);
-    var headers = _headersOfFile[res];
-    if (headers == null) return;
+    var file = _cachedFiles[res];
+    if (file == null || !file.isAdded) return;
     for (var name in _fileHeaders) {
-      if (res.headers[name] != headers.set[name]) continue;
-      if (headers.before[name] case var value?) {
-        res.headers[name] = value;
-      } else {
-        res.headers.remove(name);
-      }
+      _setOrRemove(res, name, file.before[name]);
     }
+    file.isAdded = false;
   }
 
   @override
@@ -264,6 +280,20 @@ class CachingVirtualDirectory extends VirtualDirectory {
     var expiry = DateTime.now().add(Duration(seconds: maxAge));
     res.headers['expires'] = HttpDate.format(expiry);
   }
+}
+
+/// The file that a response is about, for its caching headers.
+class _CachedFile {
+  _CachedFile(this.before, this.modified, this.etag);
+
+  /// The caching headers of the response before those of the file were set.
+  Map<String, String?> before;
+
+  /// Whether those of the file are set.
+  bool isAdded = false;
+
+  final DateTime modified;
+  final String? etag;
 }
 
 /// Who may cache a response.

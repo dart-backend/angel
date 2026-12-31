@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:angel3_framework/angel3_framework.dart';
 import 'package:angel3_framework/http.dart';
@@ -126,6 +127,59 @@ void main() {
           var response = await client.head(root);
           expect(response.headers['content-length'], '5');
         });
+      });
+
+      // The client waits for a body of the length that it is given.
+      group('HEAD by X-HTTP-Method-Override', () {
+        const fs = LocalFileSystem();
+        var file = fs.file('pubspec.yaml');
+
+        for (var (name, buffered, answer)
+            in <(String, bool, Future<void> Function(ResponseContext))>[
+              ('a file', false, (res) => res.streamFile(file)),
+              ('a buffered file', true, (res) => res.streamFile(file)),
+              ('a download', false, (res) => res.download(file)),
+              ('a buffered download', true, (res) => res.download(file)),
+              ('buffered text', true, (res) async => res.write('12345')),
+            ]) {
+          for (var encoded in [false, true]) {
+            test('of $name${encoded ? ', encoded' : ''}', () async {
+              if (encoded) app.encoders['gzip'] = gzip.encoder;
+              app
+                ..all('/', (req, res) async {
+                  if (buffered) res.useBuffer();
+                  res.headers['x-method'] = req.method;
+                  await answer(res);
+                })
+                ..get('/next', (req, res) => 'next');
+              for (var method in ['POST', 'GET']) {
+                var request = http.Request(method, root)
+                  ..headers['x-http-method-override'] = 'HEAD'
+                  ..headers['accept-encoding'] = encoded ? 'gzip' : 'identity';
+                var response = await http.Response.fromStream(
+                  await client.send(request),
+                ).timeout(const Duration(seconds: 5));
+                expect(response.statusCode, 200);
+                expect(response.headers['x-method'], 'HEAD');
+                expect(
+                  response.headers['content-length'],
+                  anyOf(isNull, '${response.bodyBytes.length}'),
+                );
+                var body = response.bodyBytes;
+                if (encoded && body.isNotEmpty) {
+                  body = Uint8List.fromList(gzip.decode(body));
+                }
+                expect(body, isEmpty);
+              }
+              // Nor is the connection broken.
+              var next = await client.get(
+                root.resolve('/next'),
+                headers: {'accept-encoding': 'identity'},
+              );
+              expect(next.body, contains('next'));
+            });
+          }
+        }
       });
     });
   }

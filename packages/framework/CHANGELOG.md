@@ -27,6 +27,7 @@
 * **`HEAD`:** The answer to a `HEAD` request for a file has the file's length with `useBuffer` too. It was `0`
 * **Repeated headers:** `@Header` gives the values of several headers of one name, joined with `, `, and `req.isXhr` reads them all. They were a `500`
 * **Method overrides:** `X-HTTP-Method-Override` works over HTTP/2
+* **Method overrides:** A `POST` with `X-HTTP-Method-Override: HEAD` to a route that sends a file is answered, without a body or its length. The connection was dropped
 * **`useBuffer`:** Calling it again keeps what was written to the buffer. That was lost
 * **Files:** `streamFile` and `download` of a file that cannot be read give an error page. The connection was dropped
 * **HTTP/2 headers:** `connection`, `transfer-encoding` and other headers that HTTP/2 forbids are left out of responses. Strict clients refused them

@@ -7,6 +7,7 @@ import 'dart:io';
 
 import 'package:angel3_framework/angel3_framework.dart';
 import 'package:angel3_shelf/angel3_shelf.dart';
+import 'package:file/local.dart';
 import 'package:logging/logging.dart';
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:shelf/shelf_io.dart' as shelf_io;
@@ -400,6 +401,40 @@ void main() {
         expect(headers, isNot(contains('content-length')), reason: line);
         if (line != 'HEAD /head') expect(body, isEmpty);
       }
+    });
+
+    test('a file is not sent for a HEAD, also by an override', () async {
+      var file = const LocalFileSystem().file('pubspec.yaml');
+      var length = file.lengthSync();
+      app
+        ..all('/file', (req, res) => res.streamFile(file))
+        ..all('/download', (req, res) => res.download(file))
+        ..all('/gzip', (req, res) {
+          res.encoders['gzip'] = gzip.encoder;
+          return res.streamFile(file);
+        });
+      await serve();
+      const override = 'Host: a\r\nX-HTTP-Method-Override: HEAD';
+      for (var path in ['/file', '/download']) {
+        var (headers, body) = await send('HEAD $path HTTP/1.1\r\nHost: a');
+        expect(headers, contains('content-length: $length'), reason: path);
+        expect(body, isEmpty);
+
+        // Which would wait for a body of that length.
+        for (var method in ['POST', 'GET']) {
+          (headers, body) = await send('$method $path HTTP/1.1\r\n$override');
+          expect(headers, contains(' 200 '), reason: '$method $path');
+          expect(headers, contains('content-length: 0'));
+          expect(body, isEmpty);
+        }
+      }
+
+      var (headers, body) = await send(
+        'POST /gzip HTTP/1.1\r\n$override\r\nAccept-Encoding: gzip',
+      );
+      expect(headers, contains('content-encoding: gzip'));
+      expect(headers, contains('content-length: ${body.length}'));
+      expect(gzip.decode(latin1.encode(body)), isEmpty);
     });
 
     test('a stream is sent as it comes, if the context asks for it', () async {

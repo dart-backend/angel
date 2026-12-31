@@ -215,6 +215,100 @@ void main() {
       }
     });
 
+    test('that answers itself has that sent, uncached', () async {
+      for (var buffered in [false, true]) {
+        for (var (answer, status) in [
+          ((ResponseContext res) => res.redirect('/login'), 302),
+          (
+            (ResponseContext res) => res
+              ..statusCode = 403
+              ..write('denied'),
+            403,
+          ),
+          (
+            (ResponseContext res) {
+              res.statusCode = 401;
+              return false;
+            },
+            401,
+          ),
+          ((ResponseContext res) => throw AngelHttpException.forbidden(), 403),
+        ]) {
+          app = Angel(logger: Logger.detached('serving'));
+          serveCached(
+            callback: (file, req, res) {
+              if (buffered) res.useBuffer();
+              res.headers['x-by'] = 'callback';
+              return answer(res);
+            },
+          );
+          var response = await send('/a.txt');
+          expect(response.status, status);
+          expect(response.headers.value('x-by'), 'callback');
+          for (var name in [
+            'accept-ranges',
+            'etag',
+            'cache-control',
+            'last-modified',
+            'expires',
+          ]) {
+            expect(
+              response.headers.value(name),
+              isNull,
+              reason: '$name of a $status, buffered: $buffered',
+            );
+          }
+        }
+      }
+    });
+
+    test('has its caching headers kept, also by a 304 and an error', () async {
+      app.fallback((req, res) {
+        res.headers['cache-control'] = 'no-store';
+        res.headers['expires'] = '0';
+        return true;
+      });
+      serveCached(
+        callback: (file, req, res) {
+          // The same as it was, but set for this file.
+          res.headers['cache-control'] = 'no-store';
+          res.headers['etag'] = '"mine"';
+          res.headers.remove('expires');
+          return true;
+        },
+      );
+      var modified = (await send('/a.txt')).headers.value('last-modified');
+      expect(modified, isNotNull);
+      for (var (headers, status) in [
+        (const <String, String>{}, 200),
+        ({'range': 'bytes=1-2'}, 206),
+        ({'if-modified-since': modified!}, 304),
+        ({'accept': 'image/png'}, 406),
+        ({'range': 'bytes=50-'}, 416),
+      ]) {
+        var response = await send('/a.txt', headers: headers);
+        expect(response.status, status);
+        expect(response.headers.value('cache-control'), 'no-store');
+        expect(response.headers.value('etag'), '"mine"');
+        expect(response.headers.value('expires'), isNull);
+        expect(
+          response.headers.value('last-modified'),
+          status < 400 ? modified : isNull,
+        );
+      }
+    });
+
+    test('does not keep the headers set before it', () async {
+      app.fallback((req, res) {
+        res.headers['cache-control'] = 'no-store';
+        return true;
+      });
+      serveCached(callback: (file, req, res) => true);
+      var response = await send('/a.txt');
+      expect(response.headers.value('cache-control'), 'public, max-age=60');
+      expect(response.headers.value('accept-ranges'), 'bytes');
+    });
+
     test('can set the caching headers', () async {
       serveCached(
         callback: (file, req, res) {

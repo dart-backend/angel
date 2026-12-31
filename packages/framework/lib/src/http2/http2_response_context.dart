@@ -170,7 +170,11 @@ class Http2ResponseContext extends ResponseContext<ServerTransportStream> {
       var name = key.toLowerCase();
       if (!DefaultResponseHeaders.isAllowed(name)) continue;
       // A cache may take that of a 304 for the length of the file.
-      if (_hasNoBody && name == 'content-length') continue;
+      // Nor does a body follow for a HEAD that is so by override.
+      if (name == 'content-length' &&
+          (_hasNoBody || (!_isPush && isHeadByOverride))) {
+        continue;
+      }
       headers.add(Header.ascii(name, this.headers[key]!));
     }
 

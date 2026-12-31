@@ -940,12 +940,15 @@ abstract class Driver<
       // A handler that writes no body for a HEAD request may have set the length
       // that the GET response has, as `streamFile` does.
       var isHead = req.method == 'HEAD' || req.originalMethod == 'HEAD';
-      var headLength = isHead && hasBody && (res.buffer?.isEmpty ?? true)
+      // A client that sent another method would wait for a body of that length.
+      var isOverride = isHead && req.originalMethod != 'HEAD';
+      var isEmpty = res.buffer?.isEmpty ?? true;
+      var headLength = isHead && !isOverride && hasBody && isEmpty
           ? int.tryParse(res.headers['content-length'] ?? '')
           : null;
       setContentLength(
         response,
-        headLength ?? (hasBody ? res.buffer?.length ?? 0 : 0),
+        headLength ?? (hasBody && !isOverride ? res.buffer?.length ?? 0 : 0),
       );
       if (!hasBody) removeHeader(response, 'content-length');
       // The length is known, so Content-Length is used unless chunked
@@ -959,7 +962,9 @@ abstract class Driver<
 
       if (encoding != null) {
         setHeader(response, 'content-encoding', encoding.name);
-        if (headLength == null) {
+        if (isOverride) {
+          // The length stays 0.
+        } else if (headLength == null) {
           outputBuffer = encoding.encoder.convert(outputBuffer);
           setContentLength(response, outputBuffer.length);
         } else {

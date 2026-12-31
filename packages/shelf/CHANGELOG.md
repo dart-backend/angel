@@ -21,6 +21,7 @@
 * **Sessions:** `req.session` works with `AngelShelf`. Sessions are kept in memory, until unused for `sessionTimeout` (20 minutes by default)
 * **Requests:** With `AngelShelf`, `req.uri` starts with a slash, and `req.hostname` works without a `Host` header
 * **HTTP/1.0:** HTTP/1.0 clients, such as some reverse proxies, get the responses of an `AngelShelf` that are not streamed
+* **Method overrides:** With `AngelShelf`, a `POST` with `X-HTTP-Method-Override: HEAD` to a route that sends a file is answered, without a body or its length. The connection was dropped
 * **Dependencies:** Requires `angel3_framework` 10.6.0
 
 ## 10.1.1
