@@ -549,10 +549,18 @@ class Proxy {
       if (!ResponseContext.isValidHeaderValue(value)) {
         // The whole response would fail.
         req.app?.logger.warning('Left out a proxied cookie that is not ASCII');
-      } else if (res is HttpResponseContext) {
-        res.rawResponse.headers.add(HttpHeaders.setCookieHeader, value);
       } else {
-        res.cookies.add(RawCookie(value));
+        // Not to the raw response: finalizers must see it, as that of a cache,
+        // which must not give it to others.
+        var cookie = RawCookie(value);
+        if (cookie.name.toUpperCase() == 'DARTSESSID' &&
+            !res.headers.containsKey(HttpHeaders.setCookieHeader)) {
+          // As a cookie, it would be taken for that of this app's session,
+          // which would replace it, or be left out. A header is sent too.
+          res.headers[HttpHeaders.setCookieHeader] = value;
+        } else {
+          res.cookies.add(cookie);
+        }
       }
     }
   }

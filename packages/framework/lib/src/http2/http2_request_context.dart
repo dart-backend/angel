@@ -21,7 +21,6 @@ class Http2RequestContext extends RequestContext<ServerTransportStream?> {
   List<Cookie> _cookies = <Cookie>[];
   HttpHeaders? _headers;
   String? _method, _override, _path;
-  late Socket _socket;
   ServerTransportStream? _stream;
   Uri? _uri;
   HttpSession? _session;
@@ -45,8 +44,12 @@ class Http2RequestContext extends RequestContext<ServerTransportStream?> {
     var c = Completer<Http2RequestContext>();
     var req = Http2RequestContext._(app.container.createChild())
       ..app = app
-      .._socket = socket
       .._stream = Http2ResponseContext.endNoting(stream);
+    try {
+      req._remoteAddress = socket.remoteAddress;
+    } catch (_) {
+      // The connection closed already.
+    }
     if (socket is SecureSocket) {
       try {
         req._clientCertificate = socket.peerCertificate;
@@ -302,7 +305,10 @@ class Http2RequestContext extends RequestContext<ServerTransportStream?> {
   bool get hasSession => _session != null;
 
   @override
-  InternetAddress get remoteAddress => _socket.remoteAddress;
+  InternetAddress get remoteAddress => _remoteAddress;
+
+  // Read once, in [from], as over HTTP/1: a closed socket throws.
+  InternetAddress _remoteAddress = InternetAddress.anyIPv4;
 
   X509Certificate? _clientCertificate;
 

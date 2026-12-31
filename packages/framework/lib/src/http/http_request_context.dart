@@ -61,9 +61,12 @@ class HttpRequestContext extends RequestContext<HttpRequest?> {
 
   @override
   InternetAddress get remoteAddress {
-    return rawRequest?.connectionInfo?.remoteAddress ??
-        InternetAddress("127.0.0.1");
+    return _remoteAddress;
   }
+
+  // Read once, in [from]: dart:io no longer tells it once the connection is
+  // closed. Not a local address if it is not known, which checks may trust.
+  InternetAddress _remoteAddress = InternetAddress.anyIPv4;
 
   X509Certificate? _clientCertificate;
 
@@ -114,6 +117,8 @@ class HttpRequestContext extends RequestContext<HttpRequest?> {
     ctx._override = override;
     ctx._path = path;
     ctx._io = request;
+    ctx._remoteAddress =
+        request.connectionInfo?.remoteAddress ?? ctx._remoteAddress;
     try {
       ctx._clientCertificate = request.certificate;
     } catch (_) {

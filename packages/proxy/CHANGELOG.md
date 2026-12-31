@@ -23,7 +23,8 @@
 * **URLs:** The user and password of `baseUrl` are decoded, so that a password may have a character such as `@`, written `%40`
 * **URLs:** The query and a trailing slash are kept, and the query also for WebSockets
 * **URLs:** A path such as `/http://example.com/x` or `/../x` stays under the path of `baseUrl`. One that may leave it by an encoded slash, as `/..%2Fx`, is a `400`
-* **Request headers:** The proxy adds the client's address to `X-Forwarded-For`, and sends the port and scheme that the client used, not `0` and the scheme of `baseUrl`
+* **Request headers:** The proxy adds the client's address to `X-Forwarded-For`, and sends the port and scheme that the client used, not `0` and the scheme of `baseUrl`. The scheme is left out if it is not known for sure, as with `angel3_shelf`
+* **HTTP/2:** A request with an invalid header name is a `400`, where the next handlers ran or it was a `500`
 * **Request headers:** `Host` has the port of the other server, and `Cookie` is sent as it came: values with a space were cut off
 * **Headers:** Those of one connection, such as `Connection` and `Proxy-Authorization`, are not sent on, in either direction
 * **Request bodies:** The next handlers can parse the body if the other server cannot be reached or answers with a `404`, and another proxy among them sends it as it came. If only part of it was read, the client gets a `502` or `504`

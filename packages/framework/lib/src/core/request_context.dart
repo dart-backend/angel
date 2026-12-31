@@ -132,6 +132,9 @@ abstract class RequestContext<RawRequest> {
   }
 
   /// The remote address requesting this resource.
+  ///
+  /// It is `0.0.0.0` if the client had left before the request
+  /// was handled, and the address is not known.
   InternetAddress get remoteAddress;
 
   /// The certificate that the client presented in the TLS handshake of this

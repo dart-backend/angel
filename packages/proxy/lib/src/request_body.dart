@@ -26,6 +26,10 @@ class RequestBody {
   int? get length => _bytes?.length ?? _length;
   int? _length;
 
+  /// The `Content-Length` of a request that is not of HTTP/1, whose body may
+  /// be of another length, as nothing has checked it.
+  int? _unchecked;
+
   /// The new `Content-Type`, if it is not that of the request.
   String? contentType;
 
@@ -45,7 +49,11 @@ class RequestBody {
   /// The body of [_req]. Throws a `413` if its `Content-Length` is too large.
   RequestBody(this._req, {required this.keep}) {
     var headers = _req.headers;
-    _length = int.tryParse(headers?.value('content-length') ?? '');
+    var declared = headers?.value('content-length') ?? '';
+    if (declared.isNotEmpty && !_digits.hasMatch(declared)) {
+      throw _wrongLength();
+    }
+    _length = int.tryParse(declared);
     // Of HTTP/1, a request without either header has no body.
     if (_req is HttpRequestContext &&
         headers?.value('transfer-encoding') == null) {
@@ -53,13 +61,35 @@ class RequestBody {
     }
 
     if (_req.hasParsedBody) {
+      if (_length == 0 && _req is! HttpRequestContext && _hasParsedContent) {
+        throw _wrongLength();
+      }
       _bytes = _length == 0 ? const [] : _bytesOfParsed();
     } else if (_length == 0) {
-      _bytes = const [];
+      if (_req is HttpRequestContext) {
+        _bytes = const [];
+      } else {
+        // Left to [prepare] to find out.
+        _unchecked = 0;
+        _length = null;
+      }
     } else if (_req.maxBodySize case var limit? when (_length ?? 0) > limit) {
       throw _tooLarge(limit);
+    } else if (_req is! HttpRequestContext) {
+      _unchecked = _length;
     }
   }
+
+  /// Whether the parsed JSON or form is not empty.
+  bool get _hasParsedContent =>
+      _describeParsed(_req) != null &&
+      (_req.bodyAsObject != null || _req.bodyAsMap.isNotEmpty);
+
+  static final RegExp _digits = RegExp(r'^\d+$');
+
+  static AngelHttpException _wrongLength() => AngelHttpException.badRequest(
+    message: 'The Content-Length is not that of the request body.',
+  );
 
   static AngelHttpException _tooLarge(int limit) => AngelHttpException(
     statusCode: HttpStatus.requestEntityTooLarge,
@@ -175,9 +205,15 @@ class RequestBody {
       await for (var chunk in _req.body ?? const Stream<List<int>>.empty()) {
         total += chunk.length;
         if (limit != null && total > limit) throw _tooLarge(limit);
+        if (_unchecked case var length? when total > length) {
+          throw _wrongLength();
+        }
         if (keep) _kept.add(chunk);
         onProgress?.call();
         yield chunk;
+      }
+      if (_unchecked case var length? when total != length) {
+        throw _wrongLength();
       }
     } on AngelHttpException catch (e) {
       _failure = e;

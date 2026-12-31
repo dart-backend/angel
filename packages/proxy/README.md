@@ -81,7 +81,7 @@ app.fallback(proxy.pushState('index.html', accepts: ['text/html']));
 
 ### Forwarded headers
 
-The remote server gets the address of the client in `X-Forwarded-For`, after any that the client sent, and the host, port and scheme it used in `X-Forwarded-Host`, `X-Forwarded-Port` and `X-Forwarded-Proto`. A client's own values of those three are not sent on, nor are `Forwarded`, `X-Real-IP` and other `X-Forwarded-*` headers. If the client sends an `X-Forwarded-Proto`, the scheme is left out, as it cannot be told.
+The remote server gets the address of the client in `X-Forwarded-For`, after any that the client sent, and the host, port and scheme it used in `X-Forwarded-Host`, `X-Forwarded-Port` and `X-Forwarded-Proto`. A client's own values of those three are not sent on, nor are `Forwarded`, `X-Real-IP` and other `X-Forwarded-*` headers. The scheme is left out if it cannot be told for sure: if the client sends an `X-Forwarded-Proto` or a whole URL in its request line, or with `angel3_shelf`.
 
 If your app is only reached through another proxy that sets these headers, such as one that ends TLS, keep them:
 
@@ -94,6 +94,10 @@ Headers and cookies that are not ASCII are left out, in both directions, with a 
 ### Responses
 
 Redirects are sent to the client, not followed. A `Location` under `baseUrl` is changed to the path that the proxy serves it at. Once the client has left, the rest of a response is not read; over HTTP/1, this is noticed when the remote server next sends something. Responses without a length, such as server-sent events, are sent as they come, unless the response is buffered with `res.useBuffer()`.
+
+Cookies are sent as they came, and response finalizers can change them in `res.cookies`.
+
+If the remote server is another Dart one, both may keep a session, in a cookie of the same name, `DARTSESSID`. Both cookies are sent, but a browser only keeps one if their paths are the same, as they are by default, so users lose their session of the other. Use `req.session` in only one of the two.
 
 ### WebSockets
 

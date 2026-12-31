@@ -155,6 +155,10 @@ void main() {
               ..set('content-range', 'bytes 5-9/40')
               ..contentLength = 5;
             rs.add(utf8.encode('slice'));
+          case '/session':
+            rs.headers
+              ..add('set-cookie', 'DARTSESSID=upstream; Path=/api')
+              ..add('set-cookie', 'a=1');
           case '/comma-cookie':
             rs.headers
               ..add('set-cookie', 'prefs=a=1,b=2; Path=/')
@@ -418,6 +422,15 @@ void main() {
       for (var name in names) {
         expect(headers, contains(name));
       }
+    });
+
+    test('do not take the scheme from the request line', () async {
+      var uri = await serve(Proxy(upstreamUri));
+      var echo = echoOf(await raw(uri, request('https://x/abs')));
+      expect(echo['uri'], '/abs');
+      var headers = echo['headers'] as Map;
+      expect(headers, isNot(contains('x-forwarded-proto')));
+      expect(headers['x-forwarded-port'], '8080');
     });
 
     test('keep those of a trusted proxy', () async {
@@ -919,6 +932,53 @@ void main() {
           }
         },
       );
+    }
+
+    test('has its cookies where finalizers see and change them', () async {
+      var seen = <String>[];
+      var uri = await serve(
+        Proxy(upstreamUri),
+        before: (app) => app.responseFinalizers.add((req, res) {
+          for (var cookie in res.cookies) {
+            seen.add('${cookie.name}=${cookie.value}');
+            if (cookie.name == 'b') cookie.secure = true;
+          }
+        }),
+      );
+      var response = await raw(uri, request('/cookies'));
+      expect(seen, ['a=1', 'b=2']);
+      expect(
+        response,
+        contains('set-cookie: a=1; Expires=Sun, 06 Nov 2094 08:49:37 GMT\r\n'),
+      );
+      expect(response, contains('set-cookie: b=2; Path=/; Secure\r\n'));
+    });
+
+    for (var isBuffered in [false, true]) {
+      test('has the sessions of both servers'
+          '${isBuffered ? ', if it is buffered' : ''}', () async {
+        var isVisible = false;
+        var uri = await serve(
+          Proxy(upstreamUri),
+          before: (app) => app
+            ..fallback((req, res) {
+              if (isBuffered) res.useBuffer();
+              req.session!['user'] = 1;
+              return true;
+            })
+            ..responseFinalizers.add((req, res) {
+              isVisible = res.headers.containsKey('set-cookie');
+            }),
+        );
+        var response = await raw(uri, request('/session'));
+        var cookies = [
+          for (var match in RegExp('set-cookie: (.*)\r').allMatches(response))
+            match[1],
+        ];
+        expect(cookies, hasLength(3));
+        expect(cookies, containsAll(['DARTSESSID=upstream; Path=/api', 'a=1']));
+        expect(isVisible, isTrue);
+      });
     }
 
     test('has a cookie with a comma and an equals sign', () async {

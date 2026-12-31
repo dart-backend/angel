@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:angel3_framework/angel3_framework.dart';
 import 'package:angel3_framework/http.dart';
+import 'package:angel3_framework/http2.dart';
 import 'package:http_parser/http_parser.dart';
 
 /// Headers of one connection, not of the message, which a proxy does not
@@ -32,13 +33,25 @@ void removeHopByHopHeaders(Map<String, String> headers) {
 /// The headers of [req] for another server, by their names in lower case,
 /// with the `X-Forwarded-*` ones. Those that the HTTP client sets itself are
 /// left out: `Host` and `Content-Length`.
+///
+/// Throws a `400` for a name that is not valid, which only HTTP/2 lets
+/// through, or if the address of the client is not known.
 Map<String, String> forwardedHeaders(
   RequestContext req, {
   required bool trustForwarded,
 }) {
+  var address = req.remoteAddress;
+  // The client has left. Its request must not pass for that of another.
+  if (address == InternetAddress.anyIPv4) {
+    throw AngelHttpException.badRequest(message: 'Unknown client address.');
+  }
+
   var headers = <String, String>{};
   req.headers?.forEach((name, values) {
     name = name.toLowerCase();
+    if (!ResponseContext.isValidHeaderName(name)) {
+      throw AngelHttpException.badRequest(message: 'Invalid header name.');
+    }
     headers[name] = values.join(name == 'cookie' ? '; ' : ',');
   });
 
@@ -95,7 +108,7 @@ Map<String, String> forwardedHeaders(
     'x-forwarded-for',
     [
       ?headers['x-forwarded-for'],
-      req.remoteAddress.address,
+      address.address,
     ].where((address) => address.trim().isNotEmpty).join(', '),
   );
   set('x-forwarded-host', host);
@@ -169,11 +182,17 @@ MediaType? parseContentType(String value) {
 /// The scheme that [req] was sent with, or `null` if it is not known.
 String? _schemeOf(RequestContext req) {
   // HTTP/2 is only served over TLS.
-  if (req is! HttpRequestContext) return 'https';
+  if (req is Http2RequestContext) return 'https';
+  // Others, such as that of `angel3_shelf`, cannot tell.
+  if (req is! HttpRequestContext) return null;
   var raw = req.rawRequest;
-  // dart:io takes the scheme from this header if the client sends it, and has
-  // no other way to tell that of the connection.
-  if (raw == null || raw.headers['x-forwarded-proto'] != null) return null;
+  // dart:io takes the scheme from this header, or from the request line, if
+  // the client sends it, and has no other way to tell that of the connection.
+  if (raw == null ||
+      raw.uri.hasScheme ||
+      raw.headers['x-forwarded-proto'] != null) {
+    return null;
+  }
   try {
     var scheme = raw.requestedUri.scheme;
     return scheme.isEmpty ? null : scheme;

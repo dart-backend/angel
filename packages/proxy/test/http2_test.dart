@@ -17,8 +17,16 @@ void main() {
     upstreamLeft = Completer<void>();
     upstream = await HttpServer.bind('127.0.0.1', 0);
     upstream.listen((rq) async {
-      var body = await utf8.decoder.bind(rq).join();
-      if (rq.uri.path == '/endless') {
+      String body;
+      try {
+        body = await utf8.decoder.bind(rq).join();
+      } on HttpException {
+        // The proxy gave up on a body that was not of its length.
+        return;
+      }
+      if (rq.uri.path == '/session') {
+        rq.response.headers.add('set-cookie', 'DARTSESSID=upstream; Path=/api');
+      } else if (rq.uri.path == '/endless') {
         rq.response.bufferOutput = false;
         try {
           while (rq.connectionInfo != null) {
@@ -48,6 +56,7 @@ void main() {
     var proxy = Proxy('http://127.0.0.1:${upstream.port}');
     app.fallback((req, res) async {
       if (req.path.startsWith('parsed')) await req.parseBody();
+      if (req.path == 'session') req.session!['user'] = 1;
       return true;
     });
     app.fallback(proxy.handleRequest);
@@ -137,6 +146,73 @@ void main() {
     });
   }
 
+  for (var (length, body) in [
+    ('10', 'abc'),
+    ('2', 'abc'),
+    ('0', 'abc'),
+    ('3', ''),
+    ('-3', 'abc'),
+  ]) {
+    test('is a 400 for a length of $length of "$body"', () async {
+      var (status, _, _) = await send(
+        'POST',
+        '/',
+        headers: {'content-length': length},
+        body: body,
+      );
+      expect(status, '400');
+    });
+  }
+
+  test('forwards a request with its length', () async {
+    var (_, _, body) = await send(
+      'POST',
+      '/',
+      headers: {'content-length': '3'},
+      body: 'abc',
+    );
+    expect(body, 'POST / null null [https] abc');
+    (_, _, body) = await send('POST', '/', headers: {'content-length': '0'});
+    expect(body, 'POST / null null [https] ');
+  });
+
+  test('is a 400 for a parsed body with a length of 0', () async {
+    for (var (type, body) in [
+      ('application/json', '{"a":1}'),
+      ('application/json', '[]'),
+      ('application/x-www-form-urlencoded', 'a=1'),
+    ]) {
+      var (status, _, _) = await send(
+        'POST',
+        '/parsed',
+        headers: {'content-length': '0', 'content-type': type},
+        body: body,
+      );
+      expect(status, '400', reason: body);
+    }
+    var (status, _, _) = await send(
+      'POST',
+      '/parsed',
+      headers: {
+        'content-length': '0',
+        'content-type': 'application/x-www-form-urlencoded',
+      },
+    );
+    expect(status, '200');
+  });
+
+  test('has the sessions of both servers', () async {
+    var (_, cookies, _) = await send('GET', '/session');
+    expect(cookies, hasLength(2));
+    expect(cookies.first, 'DARTSESSID=upstream; Path=/api');
+    expect(cookies.last, startsWith('DARTSESSID='));
+  });
+
+  test('is a 400 for an invalid header name', () async {
+    var (status, _, _) = await send('GET', '/', headers: {'foo bar': '1'});
+    expect(status, '400');
+  });
+
   test('sends the cookies of the upstream as they are', () async {
     var (_, cookies, _) = await send('GET', '/');
     expect(cookies, [
@@ -145,24 +221,31 @@ void main() {
     ]);
   });
 
-  test('lets go of the upstream once the client has left', () async {
-    var socket = await SecureSocket.connect(
-      '127.0.0.1',
-      server.uri.port,
-      onBadCertificate: (_) => true,
-      supportedProtocols: ['h2'],
-    );
-    var stream = ClientTransportConnection.viaSocket(socket).makeRequest([
-      Header.ascii(':method', 'GET'),
-      Header.ascii(':path', '/endless'),
-      Header.ascii(':scheme', 'https'),
-      Header.ascii(':authority', 'app.example'),
-    ], endStream: true);
-    await stream.incomingMessages.first;
-    stream.terminate();
-    await upstreamLeft.future.timeout(const Duration(seconds: 5));
-    socket.destroy();
-  });
+  for (var isDropped in [false, true]) {
+    test('lets go of the upstream once the client has left'
+        '${isDropped ? ', without a word' : ''}', () async {
+      var socket = await SecureSocket.connect(
+        '127.0.0.1',
+        server.uri.port,
+        onBadCertificate: (_) => true,
+        supportedProtocols: ['h2'],
+      );
+      var stream = ClientTransportConnection.viaSocket(socket).makeRequest([
+        Header.ascii(':method', 'GET'),
+        Header.ascii(':path', '/endless'),
+        Header.ascii(':scheme', 'https'),
+        Header.ascii(':authority', 'app.example'),
+      ], endStream: true);
+      await stream.incomingMessages.first;
+      if (isDropped) {
+        socket.destroy();
+      } else {
+        stream.terminate();
+      }
+      await upstreamLeft.future.timeout(const Duration(seconds: 5));
+      socket.destroy();
+    });
+  }
 
   test('sends a 204', () async {
     var (status, _, body) = await send('GET', '/none');

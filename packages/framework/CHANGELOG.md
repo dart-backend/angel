@@ -9,6 +9,7 @@
 
 ### Fixes in 10.7.0
 
+* **Security:** `req.ip` and `req.remoteAddress` keep the client's address once it has disconnected. Over HTTP/1, they became `127.0.0.1`, which passed checks for local clients; over HTTP/2, they threw. If the client had left before its request was handled, they are `0.0.0.0`
 * **`Content-Type`:** Removing the header from `res.headers` sends a response without it, over HTTP/1 as over HTTP/2. It was sent as `text/plain`
 
 ## 10.6.0
