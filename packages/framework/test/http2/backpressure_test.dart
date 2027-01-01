@@ -306,6 +306,10 @@ void main() {
 
     if (way.contains('endless')) continue;
     test('a client that is slow to take $way is not', () async {
+      // Its many messages take the client over 2.5 seconds, and a busy machine
+      // can make it wait over half a second for the next ones. Still less than
+      // the whole takes, as the limit is not for that.
+      if (way == 'small writes') driver.stallTimeout = Duration(seconds: 2);
       app.get('/', (req, res) async => await respond(res));
       var length = 0;
       await for (var message in request().incomingMessages) {

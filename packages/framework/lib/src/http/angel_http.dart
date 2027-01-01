@@ -257,16 +257,13 @@ class AngelHttp
   }
 
   @override
-  Future closeResponse(HttpResponse response) {
-    var sending = _sending[response];
-    if (sending == null) return response.close();
-    return sending.then<void>((sink) async {
-      if (!sink.isDropped) await response.close();
-    });
-  }
+  Future closeResponse(HttpResponse response) => _sinkOf(response).finish();
 
-  /// What sends a large body of a buffered response, once it has.
-  final Expando<Future<HttpResponseSink>> _sending = Expando();
+  /// What each response is sent through: that of its context, if it has one.
+  final Expando<HttpResponseSink> _sinks = Expando();
+
+  HttpResponseSink _sinkOf(HttpResponse response) =>
+      _sinks[response] ??= HttpResponseSink(response, () => stallTimeout);
 
   /// The headers of each response before its handler runs: the
   /// [HttpServer.defaultResponseHeaders], at the time, of the server it is
@@ -367,6 +364,12 @@ class AngelHttp
     HttpRequest request,
     HttpResponse response,
   ) {
+    // For a request that is refused below, before its response has a context.
+    _sinks[response] = HttpResponseSink(
+      response,
+      () => stallTimeout,
+      request is MockHttpRequest ? null : request,
+    );
     var uri = HttpRequestContext.uriOf(request);
     // The URI of a mock one was not parsed from a target.
     if (request is! MockHttpRequest && !isValidTarget(uri, request.method)) {
@@ -386,6 +389,7 @@ class AngelHttp
     var context = HttpResponseContext(response, app, correspondingRequest)
       ..defaultHeaders = defaults
       ..stallTimeout = stallTimeout;
+    _sinks[response] = context.sink;
     context.serializer = (app.serializer ?? json.encode);
     context.encoders.addAll(app.encoders);
     return Future<HttpResponseContext>.value(context);
@@ -448,13 +452,6 @@ class AngelHttp
       response.write(value);
 
   @override
-  void writeToResponse(HttpResponse response, List<int> data) {
-    // What is less, the system takes at once.
-    if (data.length <= 65536) return response.add(data);
-    var sink = HttpResponseSink(response, () => stallTimeout);
-    _sending[response] = sink
-        .addStream(Stream.value(data), null)
-        // If the client left, closing the response tells.
-        .then((_) => sink, onError: (_) => sink);
-  }
+  void writeToResponse(HttpResponse response, List<int> data) =>
+      _sinkOf(response).add(data);
 }

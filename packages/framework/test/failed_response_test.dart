@@ -608,6 +608,112 @@ void main() {
       });
     }
 
+    // Shared, as making them delays the tests that run beside these.
+    var large = Uint8List(20 << 20), small = Uint8List(64 << 10);
+    var text = 'x' * (20 << 20);
+
+    for (var way in [
+      'a value returned',
+      'an unbuffered write',
+      'many small writes',
+      'a compressed write',
+      'a small write before a large one',
+      'a write of a handler that reads the raw response',
+      'a write to the raw response',
+      'a flush of the raw response',
+    ]) {
+      test('is disconnected after $way', () async {
+        if (way.contains('compressed')) {
+          app.encoders['gzip'] = ZLibEncoder(gzip: true, level: 0);
+        }
+        app.get('/', (req, res) {
+          switch (way) {
+            case 'a value returned':
+              return text;
+            case 'many small writes':
+              for (var i = 0; i < 20 << 4; i++) {
+                res.add(small);
+              }
+            case 'a write of a handler that reads the raw response':
+              (res as HttpResponseContext).rawResponse.connectionInfo;
+              res.add(large);
+            case 'a write to the raw response':
+              (res as HttpResponseContext).rawResponse.add(large);
+            case 'a flush of the raw response':
+              return () async {
+                while (true) {
+                  res.add(Uint8List(32 << 10));
+                  await (res as HttpResponseContext).rawResponse.flush();
+                }
+              }();
+            case 'a small write before a large one':
+              res
+                ..write('a')
+                ..add(large);
+            default:
+              res.add(large);
+          }
+          return null;
+        });
+        var http = await startImpatient();
+        await stall(http);
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+        expect(http.server!.connectionsInfo().total, 1);
+        await connectionsEnd(http).timeout(limit);
+      });
+    }
+
+    for (var buffered in [true, false]) {
+      test('is disconnected from ${buffered ? 'buffered' : 'unbuffered'} '
+          'small responses to pipelined requests', () async {
+        var opened = 0, closed = 0;
+        app.get('/', (req, res) {
+          opened++;
+          req.shutdownHooks.add(() => closed++);
+          if (buffered) res.useBuffer();
+          res.add(Uint8List(60 << 10));
+        });
+        var http = await startImpatient();
+        var socket = await connect(
+          http,
+          'GET / HTTP/1.1\r\nHost: a\r\n\r\n' * 1000,
+        );
+        socket.listen(null, onError: (_) {}).pause();
+        await connectionsEnd(http).timeout(limit);
+        expect(opened, inExclusiveRange(0, 1000));
+        while (closed < opened) {
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+        }
+      });
+    }
+
+    test('is not one that is slow to take large writes', () async {
+      const size = 24 << 20;
+      app.get('/', (req, res) {
+        res
+          ..add(Uint8List(size ~/ 2))
+          ..add(Uint8List(size ~/ 2))
+          ..write('end');
+      });
+      var socket = await connect(
+        await startImpatient(),
+        'GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n',
+      );
+      var got = 0, since = 0;
+      var last = <int>[];
+      await for (var data in socket) {
+        got += data.length;
+        since += data.length;
+        last = [...last.skip(last.length > 20 ? last.length - 20 : 0), ...data];
+        if (since > 2 << 20) {
+          since = 0;
+          await Future<void>.delayed(const Duration(milliseconds: 150));
+        }
+      }
+      expect(got, greaterThan(size));
+      expect(latin1.decode(last), endsWith('end\r\n0\r\n\r\n'));
+    });
+
     test('is waited for without a stallTimeout', () async {
       var closed = false;
       app.get('/', (req, res) async {
@@ -672,6 +778,141 @@ void main() {
       }
       expect(got, greaterThan(size));
       expect(latin1.decode(last), endsWith('0\r\n\r\n'));
+    });
+  });
+
+  group('a large write', () {
+    test('is sent before a stream added after it, and what follows', () async {
+      app.get('/', (req, res) async {
+        res.add(Uint8List(1 << 20)..fillRange(0, 1 << 20, 97));
+        res.write('b');
+        await res.addStream(Stream.value('c'.codeUnits));
+        res.write('d');
+      });
+      var http = await start();
+      var client = HttpClient();
+      addTearDown(() => client.close(force: true));
+      var rs = await (await client.getUrl(http.uri)).close();
+      var body = await latin1.decodeStream(rs);
+      expect(body.length, (1 << 20) + 3);
+      expect(body, endsWith('abcd'));
+    });
+
+    for (var way in [
+      'flush',
+      'an unawaited flush',
+      'write',
+      'addStream',
+      'close',
+      'detach',
+      'detach and addStream',
+    ]) {
+      test('can be followed by $way of the raw response', () async {
+        app.get('/', (req, res) async {
+          res.add(Uint8List(1 << 20));
+          if (way.startsWith('detach')) {
+            var raw = await res.detach() as HttpResponse;
+            if (way == 'detach') {
+              raw.write('b');
+              await raw.flush();
+            } else {
+              await raw.addStream(Stream.value('b'.codeUnits));
+            }
+            raw.write('c');
+            await raw.close();
+            return;
+          }
+          var raw = (res as HttpResponseContext).rawResponse;
+          switch (way) {
+            case 'flush':
+              await raw.flush();
+              res.write('b');
+            case 'an unawaited flush':
+              unawaited(raw.flush());
+              res.write('b');
+            case 'write':
+              raw.write('b');
+            case 'addStream':
+              await raw.addStream(Stream.value('b'.codeUnits));
+            case 'close':
+              raw.write('bc');
+              return raw.close();
+          }
+          res.write('c');
+        });
+        var http = await start();
+        var client = HttpClient();
+        addTearDown(() => client.close(force: true));
+        var rs = await (await client.getUrl(http.uri)).close();
+        var body = await latin1.decodeStream(rs);
+        expect(body.length, (1 << 20) + 2);
+        expect(body, endsWith('bc'));
+        expect(logged.where((r) => r.level >= Level.WARNING), isEmpty);
+      });
+    }
+  });
+
+  group('a client that uploads for longer than the stallTimeout', () {
+    for (var way in ['unbuffered', 'buffered', 'large', 'stream', 'empty']) {
+      for (var chunked in [false, true]) {
+        test('gets an answer that is $way, '
+            '${chunked ? 'chunked' : 'of known length'}', () async {
+          app.post('/', (req, res) async {
+            res.statusCode = 401;
+            switch (way) {
+              case 'unbuffered':
+                res.write('no');
+              case 'buffered':
+                res
+                  ..useBuffer()
+                  ..write('no');
+              case 'large':
+                res.add(Uint8List(1 << 20));
+              case 'stream':
+                await res.addStream(Stream.value('no'.codeUnits));
+              case 'empty':
+                await res.close();
+            }
+          });
+          var http = await start();
+          http.stallTimeout = const Duration(milliseconds: 300);
+          var socket = await connect(
+            http,
+            'POST / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n'
+            '${chunked ? 'Transfer-Encoding: chunked' : 'Content-Length: 10'}'
+            '\r\n\r\n',
+          );
+          var got = socket.expand((data) => data).toList();
+          for (var i = 0; i < 10; i++) {
+            await Future<void>.delayed(const Duration(milliseconds: 100));
+            socket.write(chunked ? '1\r\na\r\n' : 'a');
+          }
+          if (chunked) socket.write('0\r\n\r\n');
+          var text = latin1.decode(await got);
+          expect(text, startsWith('HTTP/1.1 401 '));
+          if (way != 'empty' && way != 'large') expect(text, contains('no'));
+          if (way == 'large') expect(text.length, greaterThan(1 << 20));
+        });
+      }
+    }
+
+    test('is still disconnected if it then takes nothing', () async {
+      app.post('/', (req, res) => 'x' * (20 << 20));
+      var http = await start();
+      http.stallTimeout = const Duration(milliseconds: 300);
+      var socket = await connect(
+        http,
+        'POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 1\r\n\r\n',
+      );
+      socket.listen(null, onError: (_) {}).pause();
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+      expect(http.server!.connectionsInfo().total, 1);
+      socket.write('a');
+      var until = DateTime.now().add(const Duration(seconds: 5));
+      while (http.server!.connectionsInfo().total > 0) {
+        expect(DateTime.now().isBefore(until), isTrue);
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
     });
   });
 

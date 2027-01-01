@@ -3,20 +3,29 @@ import 'dart:io' hide BytesBuilder;
 import 'dart:typed_data' show BytesBuilder;
 
 import 'package:angel3_http_exception/angel3_http_exception.dart';
+import 'package:angel3_mock_request/angel3_mock_request.dart';
 import 'package:http_parser/http_parser.dart';
 import 'package:meta/meta.dart';
 
 import '../core/abort.dart';
 import '../core/core.dart';
 import '../core/queued_writes.dart';
+import 'http_raw_response.dart';
 import 'http_request_context.dart';
 import 'http_response_sink.dart';
 
 /// An implementation of [ResponseContext] that abstracts over an [HttpResponse].
 class HttpResponseContext extends ResponseContext<HttpResponse> {
+  final HttpResponse _raw;
+
   /// The underlying [HttpResponse] under this instance.
+  ///
+  /// What is written to it is sent in order with what is written to this, and
+  /// [stallTimeout] is for both, until [detach] is called. It is not the same
+  /// object as the `response` of the raw request, which may refuse writes while
+  /// this is sending.
   @override
-  final HttpResponse rawResponse;
+  late final HttpResponse rawResponse = HttpRawResponse(sink);
 
   LockableBytesBuilder? _buffer;
 
@@ -42,21 +51,21 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
 
   /// Wraps [rawResponse], a response of [app].
   HttpResponseContext(
-    this.rawResponse,
+    HttpResponse rawResponse,
     Angel? app, [
     this._correspondingRequest,
-  ]) {
+  ]) : _raw = rawResponse {
     this.app = app;
     // A default of the server, which the response has already, is sent unless
     // the handler sets its own.
-    if (rawResponse.headers[HttpHeaders.serverHeader] != null) {
+    if (_raw.headers[HttpHeaders.serverHeader] != null) {
       headers.remove(HttpHeaders.serverHeader);
     }
   }
 
   @override
   HttpResponse detach() {
-    _isDetached = true;
+    _isDetached = sink.isDetached = true;
     return rawResponse;
   }
 
@@ -107,17 +116,17 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
   void _fail(Object error, StackTrace? stackTrace) {
     // Its failure is this error, not another. Not to be waited for: it is one
     // of the zone of the server, which never reaches that of a handler.
-    void ended([_]) => rawResponse.deadline = null;
-    if (_sink.isAdding) {
+    void ended([_]) => _raw.deadline = null;
+    if (sink.isBusy || sink.isDropped) {
       // The raw response takes no error while a stream is added to it, and the
       // stream may never end: its client may have stopped reading.
-      _sink.drop();
-      rawResponse.done.then((_) {}, onError: (_) {});
+      sink.drop();
+      _raw.done.then((_) {}, onError: (_) {});
     } else {
-      rawResponse.addError(abortErrorOf(error), stackTrace);
+      _raw.addError(abortErrorOf(error), stackTrace);
       // The error comes after what was written, which such a client never takes.
-      rawResponse.deadline = _stallLimit;
-      rawResponse.done.then(ended, onError: ended);
+      _raw.deadline = _stallLimit;
+      _raw.done.then(ended, onError: ended);
     }
   }
 
@@ -138,7 +147,7 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
   set contentType(MediaType value) {
     super.contentType = value;
     if (!_streamInitialized) {
-      rawResponse.headers.contentType = ContentType(
+      _raw.headers.contentType = ContentType(
         value.type,
         value.subtype,
         parameters: value.parameters,
@@ -153,10 +162,15 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
   /// which many clients do not decode past the first.
   Sink<List<int>>? _encoderSink;
 
-  /// What the encoder writes to, and streams are added to.
-  late final HttpResponseSink _sink = HttpResponseSink(
-    rawResponse,
+  /// What everything is sent through.
+  @internal
+  late final HttpResponseSink sink = HttpResponseSink(
+    _raw,
     () => stallTimeout,
+    switch (_correspondingRequest?.rawRequest) {
+      MockHttpRequest() => null,
+      var request => request,
+    },
   );
 
   bool _openStream() {
@@ -177,26 +191,25 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
         headers['content-encoding'] = encoding.name;
       }
 
-      rawResponse.statusCode = statusCode;
+      _raw.statusCode = statusCode;
       headers.forEach(_setRawHeader);
-      rawResponse.cookies.addAll(cookies);
+      _raw.cookies.addAll(cookies);
 
-      rawResponse.headers.date = DateTime.now();
+      _raw.headers.date = DateTime.now();
 
       if (encoding != null) {
-        rawResponse.contentLength = -1;
+        _raw.contentLength = -1;
         // Of no body, not even the frame of an empty one is sent.
         if (!_omitsBody) {
-          _encoderSink = encoding.encoder.startChunkedConversion(_sink);
+          _encoderSink = encoding.encoder.startChunkedConversion(sink);
         }
       } else if (headers.containsKey('content-length')) {
-        rawResponse.contentLength =
-            int.tryParse(headers['content-length']!) ??
-            rawResponse.contentLength;
+        _raw.contentLength =
+            int.tryParse(headers['content-length']!) ?? _raw.contentLength;
       }
 
       if (headers.containsKey('content-type')) {
-        rawResponse.headers.contentType = ContentType(
+        _raw.headers.contentType = ContentType(
           contentType.type,
           contentType.subtype,
           charset: contentType.parameters['charset'],
@@ -204,7 +217,7 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
         );
       } else {
         // Else the default of the server would be sent.
-        rawResponse.headers.removeAll('content-type');
+        _raw.headers.removeAll('content-type');
       }
 
       return _streamInitialized = true;
@@ -238,15 +251,15 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
   /// so that an error can be answered.
   void _setRawHeader(String name, String value) {
     try {
-      rawResponse.headers.set(name, value);
+      _raw.headers.set(name, value);
     } on Exception catch (e) {
       headers.remove(name);
       // The answer to the error may have none of those set before it.
       for (var other in headers.keys) {
-        resetHeader(rawResponse.headers, other, defaultHeaders);
+        resetHeader(_raw.headers, other, defaultHeaders);
       }
-      if (rawResponse.headers.contentLength != -1) {
-        rawResponse.headers.contentLength = -1;
+      if (_raw.headers.contentLength != -1) {
+        _raw.headers.contentLength = -1;
       }
       throw AngelHttpException(
         message: 'Invalid response header "$name".',
@@ -319,11 +332,11 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
 
   void _write(List<int> data) {
     if (_omitsBody) return;
-    var sink = _encoderSink;
-    if (sink != null) {
-      sink.add(data);
-    } else if (!_sink.isDropped) {
-      rawResponse.add(data);
+    var encoder = _encoderSink;
+    if (encoder != null) {
+      encoder.add(data);
+    } else {
+      sink.addPlain(data);
     }
   }
 
@@ -362,7 +375,7 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
     if (discards != _discards) return stream.drop();
 
     if (_omitsBody) return stream.drop();
-    return _sink.addStream(stream, _encoderSink);
+    return sink.addStream(stream, _encoderSink);
   }
 
   @override
@@ -424,22 +437,22 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
   /// about, and cannot send another.
   void _leaveOutLength() {
     // In this order: dart:io still knows that the body is empty.
-    rawResponse.headers
+    _raw.headers
       ..contentLength = 0
       ..removeAll(HttpHeaders.contentLengthHeader);
   }
 
   /// Sends what is left of an unbuffered response, and closes it.
   Future<void> _closeStream() {
-    if (_sink.isAdding) {
+    if (sink.isAdding) {
       // A stream added is not waited for, as by a handler that did not.
       _isClosed = true;
-      return _sink.stop().then(
+      return sink.stop().then(
         // If not sent, the connection is closed.
         (sent) => sent ? _closeStream() : super.close(),
       );
     }
-    if (_sink.isDropped) {
+    if (sink.isDropped) {
       // The client took nothing for too long: the connection is closed.
       _isClosed = true;
       return super.close();
@@ -455,13 +468,13 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
         _leaveOutLength();
       } else if (_omitsBody) {
         // The client, which sent another method, waits for a body without it.
-        rawResponse.contentLength = 0;
+        _raw.contentLength = 0;
       }
       // Flushes the compression trailer, if any.
       _encoderSink?.close();
       // Observe the result: an unhandled failure here (e.g. the connection
       // dropped) would otherwise terminate the server.
-      rawResponse.close().catchError((Object e, StackTrace st) {
+      sink.finish().catchError((Object e, StackTrace st) {
         app?.logger.warning('Failed to send response', e, st);
       });
     } on AngelHttpException {
