@@ -4,13 +4,17 @@
 
 ### Fixes in 10.1.2
 
-* **Security:** `req.ip` of an `AngelShelf` is the client's address, not `127.0.0.1`, which let `enforceIp` of `angel3_auth` accept stolen JWTs. Users must sign in again. If the shelf adapter does not give the address, it stays `127.0.0.1`, with a warning
+* **Security:** `req.ip` of an `AngelShelf` is the client's address, not `127.0.0.1`, which let `enforceIp` of `angel3_auth` accept stolen JWTs. Users must sign in again. If the shelf adapter does not give the address, it is `0.0.0.0`, with a warning
+* **Security:** Without an address from the shelf adapter, a check that trusts local clients, such as of `req.ip == '127.0.0.1'`, lets no one in. It let everyone in
 * **Security:** With `angel3_auth` 10.4.0, a login that is refused after its `callback` wrote the JWT no longer sends that JWT
+* **Security:** With `AngelShelf`, a path that starts with `//` is a `404`, or is passed on by `AngelShelf.middleware`. `//admin/x` was routed to `/admin/x`, past a proxy that blocks paths under `/admin`
+* **Security:** With `AngelShelf`, `req.hostname` is of the full URL that a client may send as its target, also if the request has another `Host`. With both, a client could reach another app of a `HostnameRouter` than the one a proxy had checked
 * **Cookies:** `AngelShelf` sends the cookies of a response, so logins and logouts work. `embedShelf` sends each cookie in its own header, and keeps those Angel set
 * **Cookies:** With `embedShelf`, a handler gets all the cookies of a request, also over HTTP/2
 * **Streams:** `await res.addStream(...)` and `res.streamFile` work with `AngelShelf`. The status, headers and cookies cannot change after that. If the handler or stream fails, the connection fails
 * **Live streams:** `embedShelf` follows `shelf.io.buffer_output`, for server-sent events. With `AngelShelf`, set it in `res.properties['shelf_context']`
 * **Response finalizers:** `AngelShelf` runs the app's `responseFinalizers`. They do not see the body: `res.buffer` is `null`
+* **App settings:** `AngelShelf` uses the `serializer` and `encoders` of the app. They were ignored
 * **Compression:** Responses that `res.encoders` compress can be read by clients of an `AngelShelf`
 * **`embedShelf`:** Requests with a query string, over HTTP/2 or for an absolute URL work, as do `Stream<Uint8List>` and chunked responses. A malformed query is a `400`
 * **URLs:** `handlerPath` works, and `requestedUri` has the right scheme (it follows `X-Forwarded-Proto` over HTTP/1) and the path that an `AngelShelf` is mounted under
@@ -18,10 +22,12 @@
 * **Hijacking:** A handler embedded in an `AngelShelf` can hijack the request, if the shelf adapter supports it. If the hijack fails, the connection is closed
 * **Routes:** Routes added after `AngelShelf(app)` are answered, and `AngelShelf.middleware` passes on requests also after the app is optimized for production
 * **Shutdown:** `AngelShelf.close` waits for requests in progress, up to `closeTimeout`. Close the shelf server first
-* **Sessions:** `req.session` works with `AngelShelf`. Sessions are kept in memory, until unused for `sessionTimeout` (20 minutes by default)
+* **Sessions:** `req.session` works with `AngelShelf`. Sessions are kept in memory, until unused for `sessionTimeout` (20 minutes by default). If a browser also sends an old session cookie, the one of a session that exists counts
 * **Requests:** With `AngelShelf`, `req.uri` starts with a slash, and `req.hostname` works without a `Host` header
 * **HTTP/1.0:** HTTP/1.0 clients, such as some reverse proxies, get the responses of an `AngelShelf` that are not streamed
-* **Dependencies:** Requires `angel3_framework` 10.6.0
+* **Method overrides:** With `AngelShelf`, a `POST` with `X-HTTP-Method-Override: HEAD` to a route that sends a file is answered, without a body or its length. The connection was dropped
+* **Redirects:** `redirectTo` and `redirectToAction` lead to the route from any page, also if the `AngelShelf` is mounted under a path
+* **Dependencies:** Requires `angel3_framework` 10.7.0
 
 ## 10.1.1
 

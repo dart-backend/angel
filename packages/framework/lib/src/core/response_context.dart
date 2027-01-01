@@ -11,9 +11,11 @@ import 'package:angel3_route/angel3_route.dart';
 import 'package:collection/collection.dart' show IterableExtension;
 import 'package:file/file.dart';
 import 'package:http_parser/http_parser.dart';
+import 'package:meta/meta.dart';
 import 'package:mime/mime.dart';
 
 import 'controller.dart';
+import 'hosting.dart';
 import 'request_context.dart';
 import 'server.dart' show Angel;
 import 'quality_list.dart';
@@ -118,15 +120,24 @@ abstract class ResponseContext<RawResponse>
     );
   }
 
-  bool _finalizersStarted = false;
+  /// The apps whose finalizers ran for this response, or began to.
+  @internal
+  final Set<Angel> finalizedApps = Set.identity();
+
+  bool _isFinalizing = false;
 
   /// Whether [Angel.responseFinalizers] have yet to run for this response.
   bool get hasPendingFinalizers =>
-      !_finalizersStarted &&
-      correspondingRequest != null &&
-      (app?.responseFinalizers.isNotEmpty ?? false);
+      !_isFinalizing && correspondingRequest != null && _hasFinalizers;
 
-  /// Runs [Angel.responseFinalizers] for this response, at most once.
+  bool get _hasFinalizers => [...answeringApps, ?app].any(
+    (app) => app.responseFinalizers.isNotEmpty && !finalizedApps.contains(app),
+  );
+
+  /// Runs [Angel.responseFinalizers] for this response, at most once: those of
+  /// the app of a `HostnameRouter` that answers it, if any, and then those of
+  /// [app]. If one fails, those of the apps after its own run for the error
+  /// page instead.
   ///
   /// Buffered responses run them once the handler is done, so they can read
   /// and rewrite [buffer]. Unbuffered responses run them just before headers
@@ -136,18 +147,32 @@ abstract class ResponseContext<RawResponse>
   /// run on a [detach]ed response.
   Future<void> runFinalizers([RequestContext? request]) async {
     var req = request ?? correspondingRequest;
-    var finalizers = app?.responseFinalizers;
-    if (_finalizersStarted ||
-        req == null ||
-        finalizers == null ||
-        finalizers.isEmpty) {
+    if (_isFinalizing || req == null || app == null || !_hasFinalizers) {
       return;
     }
-    _finalizersStarted = true;
-    for (var finalizer in List.of(finalizers)) {
-      await finalizer(req, this);
+    _isFinalizing = true;
+    // Locked by a handler that closed this, as by returning a value.
+    var locked = switch (buffer) {
+      _LockableBytesBuilderImpl builder when builder._closed => builder,
+      _ => null,
+    };
+    locked?._closed = false;
+    try {
+      await finalizeInApps(req, this);
+    } catch (_) {
+      // Nothing is sent yet, so the client gets the error instead.
+      if (isBuffered) reopenBuffer();
+      rethrow;
+    } finally {
+      _isFinalizing = false;
+      locked?._closed = true;
     }
   }
+
+  /// Opens a buffered response again that is closed, but not sent, with an empty
+  /// buffer, so that an error can be answered. Does nothing to any other.
+  @internal
+  void reopenBuffer() {}
 
   ({String name, Converter<List<int>, List<int>> encoder})? _selectedEncoder;
   bool _encoderSelected = false;
@@ -174,7 +199,8 @@ abstract class ResponseContext<RawResponse>
           statusCode != 304) {
         _selectedEncoder = selectEncoder(
           encoders,
-          correspondingRequest?.headers?.value('accept-encoding'),
+          // There may be several, which are one list.
+          correspondingRequest?.headers?['accept-encoding']?.join(','),
         );
       }
     }
@@ -224,6 +250,55 @@ abstract class ResponseContext<RawResponse>
 
   /// Points to the [RequestContext] corresponding to this response.
   RequestContext? get correspondingRequest;
+
+  /// Whether this answers a `HEAD` request, so that it has the headers of the
+  /// answer to a `GET` one, but no body.
+  bool get isHead => correspondingRequest?.method == 'HEAD';
+
+  /// The apps whose handlers run for this response within those of [app], as of
+  /// a `HostnameRouter`, the innermost first. Their views, routes and
+  /// controllers come before those of [app].
+  @internal
+  List<Angel> hostedApps = const [];
+
+  /// Those of [hostedApps] whose handlers answered, or failed to, also once they
+  /// are done: their finalizers and error handlers are used.
+  @internal
+  List<Angel> answeringApps = const [];
+
+  List<Angel> get _apps => [...hostedApps, app!];
+
+  (Object, List<Angel>)? _failure;
+
+  /// Notes that [error] is of the code of [apps], the innermost first, or, if
+  /// there are none, of that of [app]. Passing through other code later does not
+  /// change that.
+  @internal
+  void noteFailure(Object error, List<Angel> apps) {
+    if (!identical(_failure?.$1, error)) _failure = (error, apps);
+  }
+
+  /// Those of [hostedApps] whose code threw [e], or the error it wraps.
+  @internal
+  List<Angel> appsOfFailure(AngelHttpException e) => switch (_failure) {
+    (var error, var apps)
+        when identical(error, e) || identical(error, e.error) =>
+      apps,
+    // Of what a handler left running, if it has not returned yet.
+    _ => hostedApps,
+  };
+
+  /// The path that the whole app is served under, such as `/app`, if it is one
+  /// of several on a server, or else empty. [redirectTo] and [redirectToAction]
+  /// put it before the path of a route.
+  String get mountPath => '';
+
+  /// Whether [isHead] only by an `X-HTTP-Method-Override`: the client sent
+  /// another method, such as `POST`, so it takes a length for that of a body
+  /// that follows.
+  @internal
+  bool get isHeadByOverride =>
+      isHead && correspondingRequest?.originalMethod != 'HEAD';
 
   /// Completes once the response is closed (see [close]), or with the first
   /// error passed to [addError]. Never completes for a [detach]ed response.
@@ -381,7 +456,7 @@ abstract class ResponseContext<RawResponse>
   /// Gets or sets the content type to send back to a client.
   ///
   /// It is the `content-type` header, parsed; `text/plain` if there is none,
-  /// or it does not parse.
+  /// or it does not parse. Remove the header to send none.
   MediaType get contentType {
     var header = headers['content-type'];
     if (header == null) return _textPlain;
@@ -428,6 +503,7 @@ abstract class ResponseContext<RawResponse>
   Future<void> download(File file, {String? filename}) async {
     if (!isOpen) throw closed();
     if (!await file.exists()) throw AngelHttpException.notFound();
+    await _checkReadable(file);
 
     headers['content-disposition'] = attachmentDisposition(
       filename ?? file.basename,
@@ -435,7 +511,7 @@ abstract class ResponseContext<RawResponse>
     contentType = _fileContentType(file);
     contentLength = await file.length();
 
-    if (correspondingRequest?.method != 'HEAD') {
+    if (!isHead) {
       if (!isBuffered) {
         await addStream(file.openRead());
       } else {
@@ -467,6 +543,11 @@ abstract class ResponseContext<RawResponse>
     }
     return header;
   }
+
+  /// Fails if [file] cannot be read, before the headers of the response are
+  /// sent, so that the client gets an error, not a response that breaks off.
+  static Future<void> _checkReadable(File file) async =>
+      (await file.open()).close();
 
   MediaType _fileContentType(File file) {
     var mimeType =
@@ -524,11 +605,14 @@ abstract class ResponseContext<RawResponse>
     if (!isOpen) throw closed();
     contentType = MediaType('text', 'html', {'charset': 'utf-8'});
     return Future<String>.sync(
-      () => app!.viewGenerator!(
-        view,
-        Map<String, dynamic>.from(renderParams)
-          ..addAll(data ?? <String, dynamic>{}),
-      ),
+      () =>
+          _apps
+              .firstWhere((app) => app.hasViewGenerator, orElse: () => app!)
+              .viewGenerator!(
+            view,
+            Map<String, dynamic>.from(renderParams)
+              ..addAll(data ?? <String, dynamic>{}),
+          ),
     ).then((content) {
       write(content);
       return close();
@@ -546,7 +630,7 @@ abstract class ResponseContext<RawResponse>
     if (!isOpen) throw closed();
     var location = (url is String || url is Uri)
         ? url.toString()
-        : app!.navigate(url as Iterable, absolute: absolute);
+        : _navigate(url as Iterable, absolute);
     headers
       ..['content-type'] = 'text/html'
       ..['location'] = location;
@@ -577,6 +661,34 @@ abstract class ResponseContext<RawResponse>
     return close();
   }
 
+  String _navigate(Iterable params, bool absolute) {
+    if (hostedApps.isEmpty) return app!.navigate(params, absolute: absolute);
+    var link = params.toList();
+    Iterable<Angel> withRoute(bool Function(Route route) test) =>
+        _apps.where((app) => app.routes.any(test));
+    // A router also takes a name for a path, which a fallback of one app
+    // matches, so an app that has the route itself comes first.
+    var candidates = {
+      if (link.firstOrNull case String first) ...[
+        ...withRoute((route) => route.name == first),
+        ...withRoute(
+          (route) =>
+              route.path.replaceAll(_straySlashes, '') ==
+              first.replaceAll(_straySlashes, ''),
+        ),
+      ],
+      ..._apps,
+    };
+    for (var candidate in candidates) {
+      try {
+        return candidate.navigate(link, absolute: absolute);
+      } on RoutingException {
+        // It may be a route of the next app.
+      }
+    }
+    return app!.navigate(link, absolute: absolute);
+  }
+
   /// Returns `true` if [url] uses a scheme that executes script when navigated to.
   ///
   /// Browsers ignore whitespace and control characters inside a scheme
@@ -588,7 +700,11 @@ abstract class ResponseContext<RawResponse>
         normalized.startsWith('data:');
   }
 
-  /// Redirects to the given named [Route].
+  /// Redirects to the given named [Route], of the app or of a router mounted
+  /// on it, by its path from the root of the site. The values of [params] are
+  /// encoded, so do not encode them. Throws an [ArgumentError] if one makes a
+  /// segment of the path empty, `.` or `..`, which would lead to another route.
+  /// An optional parameter that is empty is left out.
   Future<void> redirectTo(String name, [Map? params, int? code]) async {
     if (!isOpen) throw closed();
     Route? findRoute(Router r) {
@@ -605,23 +721,72 @@ abstract class ResponseContext<RawResponse>
       return null;
     }
 
-    var matched = findRoute(app!);
+    var matched = _apps.map(findRoute).nonNulls.firstOrNull;
 
     if (matched != null) {
-      await redirect(
-        matched.makeUri({
-          for (var MapEntry(:key, :value) in (params ?? const {}).entries)
-            key.toString(): value,
-        }),
-        code: code,
-      );
+      await redirect(_absolutePath([_pathOf(matched, params)]), code: code);
       return;
     }
 
     throw ArgumentError.notNull('Route to redirect to ($name)');
   }
 
-  /// Redirects to the given [Controller] action.
+  /// The path of [route] with [params], whose values are encoded as segments of
+  /// it. Fails if one makes a segment that leads to another path: a browser takes
+  /// `.` and `..` for a step to one, also if encoded, and an empty one is lost.
+  static String _pathOf(Route route, Map? params) {
+    // Which no encoded value has.
+    const empty = '\u0000';
+    var encoded = <String, dynamic>{
+      for (var MapEntry(:key, :value) in (params ?? const {}).entries)
+        if ('$value'.isNotEmpty)
+          '$key': Uri.encodeComponent('$value')
+        else if (!_isOptional(route, '$key'))
+          '$key': empty,
+    };
+    var path = route.makeUri(encoded);
+    for (var segment in path.split('/')) {
+      if (segment == empty || segment == '.' || segment == '..') {
+        throw ArgumentError.value(
+          params,
+          'params',
+          'A value makes a segment of the path "${route.path}" empty, "." or '
+              '".."',
+        );
+      }
+    }
+    return path.replaceAll(empty, '');
+  }
+
+  /// Whether [route] has [name] as an optional parameter, such as `:name?` or
+  /// `:name?([0-9]+)`.
+  static bool _isOptional(Route route, String name) =>
+      route.path.contains(':$name?');
+
+  /// The path of [parts], under the [mountPath], from the root of the site, as a
+  /// relative one would depend on the path of the request. What cannot be in
+  /// one is encoded.
+  String _absolutePath(Iterable<String> parts) {
+    var segments = [
+      for (var part in [mountPath, ...parts])
+        if (part.replaceAll(_straySlashes, '') case var stripped
+            when stripped.isNotEmpty)
+          stripped,
+    ];
+    var path = '/${segments.join('/')}';
+    // The root of an app under `/app/`, which may not answer `/app`.
+    if (path != '/' &&
+        mountPath.endsWith('/') &&
+        parts.every((part) => part.replaceAll(_straySlashes, '').isEmpty)) {
+      path += '/';
+    }
+    return Uri(scheme: 'http', host: 'localhost', path: path).path;
+  }
+
+  /// Redirects to the given [Controller] action, by its path from the root of
+  /// the site. Throws an [ArgumentError] if a parameter of its path is missing
+  /// from [params], whose values are encoded, so do not encode them, or makes a
+  /// segment of the path empty, `.` or `..`.
   Future<void> redirectToAction(String action, [Map? params, int? code]) {
     if (!isOpen) throw closed();
     // UserController@show
@@ -633,9 +798,13 @@ abstract class ResponseContext<RawResponse>
       );
     }
 
-    var controller = app!.controllers[split[0].replaceAll(_straySlashes, '')];
+    var name = split[0].replaceAll(_straySlashes, '');
+    var owner = _apps.firstWhereOrNull(
+      (app) => app.controllers.containsKey(name),
+    );
+    var controller = owner?.controllers[name];
 
-    if (controller == null) {
+    if (owner == null || controller == null) {
       throw Exception("Could not find a controller named '${split[0]}'");
     }
 
@@ -647,22 +816,17 @@ abstract class ResponseContext<RawResponse>
       );
     }
 
-    final head = controller
-        .findExpose(app!.container.reflector)!
-        .path
-        .toString()
-        .replaceAll(_straySlashes, '');
-    var tail = '';
-    if (params != null) {
-      tail = matched
-          .makeUri(
-            params.keys.fold<Map<String, dynamic>>({}, (out, k) {
-              return out..[k.toString()] = params[k];
-            }),
-          )
-          .replaceAll(_straySlashes, '');
-    }
-    return redirect('$head/$tail'.replaceAll(_straySlashes, ''), code: code);
+    // Which may have parameters too.
+    final head = _pathOf(
+      Route<Object>(
+        controller.findExpose(owner.container.reflector)!.path.toString(),
+        method: '*',
+        handlers: const [],
+      ),
+      params,
+    );
+    final tail = _pathOf(matched, params);
+    return redirect(_absolutePath([head, tail]), code: code);
   }
 
   /// Serializes data to the response.
@@ -703,10 +867,11 @@ abstract class ResponseContext<RawResponse>
     }
     // A 404 rather than a file system error, whose message names the path.
     if (!await file.exists()) throw AngelHttpException.notFound();
+    await _checkReadable(file);
     contentLength = await file.length();
     contentType = _fileContentType(file);
 
-    if (correspondingRequest!.method != 'HEAD') {
+    if (!isHead) {
       return addStream(file.openRead().cast<List<int>>()).then((_) => close());
     }
   }

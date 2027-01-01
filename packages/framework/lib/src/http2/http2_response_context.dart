@@ -7,8 +7,10 @@ import 'package:http2/transport.dart';
 import 'package:meta/meta.dart';
 
 import '../core/queued_writes.dart';
+import 'body_pump.dart';
 import 'default_headers.dart';
 import 'http2_request_context.dart';
+import 'http2_session.dart';
 
 /// A response sent over HTTP/2.
 class Http2ResponseContext extends ResponseContext<ServerTransportStream> {
@@ -44,16 +46,24 @@ class Http2ResponseContext extends ResponseContext<ServerTransportStream> {
   @internal
   final DefaultResponseHeaders? defaultHeaders;
 
+  /// How long the client may take nothing of what waits for it; see
+  /// `AngelHttp2.stallTimeout`.
+  final Duration? stallTimeout;
+
   /// Creates the response to be sent on [stream].
   Http2ResponseContext(
     Angel? app,
     ServerTransportStream stream,
     this._req, {
     @internal this.defaultHeaders,
+    this.stallTimeout = const Duration(seconds: 60),
   }) : _raw = stream is _EndNotingStream ? stream._stream : stream,
        stream = endNoting(stream) {
     this.app = app;
+    // A default of the driver is sent unless the handler sets its own.
+    if (defaultHeaders?.contains('server') ?? false) headers.remove('server');
     _targetUri = _req?.uri;
+    (this.stream as _EndNotingStream)._watch();
   }
 
   final List<Http2ResponseContext> _pushes = [];
@@ -95,6 +105,15 @@ class Http2ResponseContext extends ResponseContext<ServerTransportStream> {
   static bool endedByHandler(ServerTransportStream stream) =>
       _ended[stream] ?? false;
 
+  /// Whether the client of [stream] reset it, or disconnected, before its
+  /// response was ended, so that nothing can be sent on it: known once the
+  /// stream has a response context.
+  @internal
+  static bool clientLeft(ServerTransportStream stream) {
+    var noting = endNoting(stream) as _EndNotingStream;
+    return noting._isClosed && !endedByHandler(noting._stream);
+  }
+
   @override
   bool get isDetached => _isDetached;
 
@@ -122,14 +141,28 @@ class Http2ResponseContext extends ResponseContext<ServerTransportStream> {
   // }
 
   @override
-  void useBuffer() {
+  void reopenBuffer() {
+    if (!isBuffered || !_isClosed || _isDetached) return;
+    _isClosed = false;
     _buffer = LockableBytesBuilder();
+  }
+
+  @override
+  void useBuffer() {
+    // What was written to one stays.
+    _buffer ??= LockableBytesBuilder();
   }
 
   /// Write headers, status, etc. to the underlying [stream].
   bool _openStream() {
     if (_streamInitialized) return false;
     validateHeaders();
+    _hasNoBody = statusCode == 204 || statusCode == 304;
+    // As if they were sent: a failure would be of no one's concern.
+    if (clientLeft(_raw)) {
+      _sentHeaders[_raw] = true;
+      return _streamInitialized = true;
+    }
 
     var headers = <Header>[Header.ascii(':status', statusCode.toString())];
 
@@ -142,14 +175,22 @@ class Http2ResponseContext extends ResponseContext<ServerTransportStream> {
       // A HEAD response has no body, so it gets no compressed framing.
       if (!_omitBody) {
         _encoderSink = encoding.encoder.startChunkedConversion(
-          _StreamDataSink(stream),
+          _StreamDataSink(_send),
         );
       }
     }
 
     // Add all normal headers
     for (var key in this.headers.keys) {
-      headers.add(Header.ascii(key.toLowerCase(), this.headers[key]!));
+      var name = key.toLowerCase();
+      if (!DefaultResponseHeaders.isAllowed(name)) continue;
+      // A cache may take that of a 304 for the length of the file.
+      // Nor does a body follow for a HEAD that is so by override.
+      if (name == 'content-length' &&
+          (_hasNoBody || (!_isPush && isHeadByOverride))) {
+        continue;
+      }
+      headers.add(Header.ascii(name, this.headers[key]!));
     }
 
     // The defaults of the driver that the response has none of, kept out of
@@ -194,8 +235,12 @@ class Http2ResponseContext extends ResponseContext<ServerTransportStream> {
     var req = _req;
     if (req == null || !req.hasSession) return;
     if (cookies.any((c) => c.name == 'DARTSESSID')) return;
+    var session = req.session!;
+    if (session is Http2Session) session.markKnown();
     cookies.add(
-      Cookie('DARTSESSID', req.session!.id)
+      Cookie('DARTSESSID', session.id)
+        // Else it is only for the directory of this request.
+        ..path = '/'
         ..secure = true
         ..httpOnly = true,
     );
@@ -266,7 +311,18 @@ class Http2ResponseContext extends ResponseContext<ServerTransportStream> {
 
   /// A `HEAD` response carries the headers of the `GET` response but no body
   /// (RFC 9110); unlike dart:io, package:http2 does not drop it for us.
-  bool get _omitBody => (_isPush ? _pushMethod : _req?.method) == 'HEAD';
+  ///
+  /// Also one whose method an override made another: the client expects none.
+  bool get _omitBody =>
+      _hasNoBody || isHead || (!_isPush && _req?.originalMethod == 'HEAD');
+
+  /// Whether the status that was sent is one without a body.
+  bool _hasNoBody = false;
+
+  /// Of a pushed response, whether the pushed request is one, whichever that of
+  /// the page is.
+  @override
+  bool get isHead => _isPush ? _pushMethod == 'HEAD' : super.isHead;
 
   void _write(List<int> data) {
     if (_omitBody) return;
@@ -274,9 +330,33 @@ class Http2ResponseContext extends ResponseContext<ServerTransportStream> {
     if (sink != null) {
       sink.add(data);
     } else {
-      stream.sendData(data);
+      _send(data);
     }
   }
+
+  /// How much was sent without a [_pump].
+  int _sentDirectly = 0;
+
+  /// Sends [data], encoded if it is to be: through the [_pump], if streams are
+  /// being added, or much is written.
+  void _send(List<int> data) {
+    var pump = _pump;
+    if (pump != null) return pump.add(data);
+    if (clientLeft(_raw)) return;
+    _sentDirectly += data.length;
+    if (_sentDirectly <= BodyPump.threshold) {
+      stream.sendData(data);
+    } else {
+      (_pump = BodyPump(stream, stallTimeout)).add(data);
+    }
+  }
+
+  /// What sends the body while streams are added (see [addStream]), or once more
+  /// than a little is written, and after
+  /// that if the client left meanwhile, to drop what is written.
+  BodyPump? get _pump => (stream as _EndNotingStream)._pump;
+
+  set _pump(BodyPump? pump) => (stream as _EndNotingStream)._pump = pump;
 
   @override
   int get unsentLength => _queued.byteLength + super.unsentLength;
@@ -307,9 +387,58 @@ class Http2ResponseContext extends ResponseContext<ServerTransportStream> {
     if (!isBuffered) {
       var discards = _discards;
       await _commitOrThrow();
-      if (discards != _discards) return stream.drop();
+      if (discards != _discards || _isClosed) return stream.drop();
+      _openStream();
+      if (_omitBody || clientLeft(_raw)) return stream.drop();
+      return _pipe(stream);
     }
     await stream.forEach(add);
+  }
+
+  /// Sends [source] as fast as the client takes it: it is paused while the
+  /// flow control window of the client is full, rather than read into memory.
+  /// What is written meanwhile, by [add] or another [addStream], is sent
+  /// between its chunks.
+  ///
+  /// It is cancelled if the client resets the stream, or this is closed.
+  Future<void> _pipe(Stream<List<int>> source) async {
+    var pump = _pump;
+    // One whose streams are done sends the rest, then ends. If the client left
+    // meanwhile, it stays, and drops this one too.
+    while (pump != null && pump.isEnding && !pump.isGone) {
+      await pump.sent;
+      pump = _pump;
+      if (_isClosed) return source.drop();
+    }
+    if (pump == null) {
+      try {
+        pump = _pump = BodyPump(stream, stallTimeout);
+      } catch (_) {
+        source.drop();
+        rethrow;
+      }
+    }
+    // A failure is not held back until the client takes the rest.
+    await pump.addStream(source, _write);
+    if (!pump.isIdle) return;
+    // Then writes reach the stream itself again.
+    await pump.finish();
+    _endPump(pump);
+  }
+
+  /// Sends what was written while [pump], which is done, sent the rest. If the
+  /// client left, it stays, to drop what is written.
+  void _endPump(BodyPump pump) {
+    if (!identical(_pump, pump) || pump.isGone) return;
+    _pump = null;
+    _sentDirectly = 0;
+    for (var message in pump.late) {
+      if (message is DataStreamMessage && !message.endStream) {
+        _send(message.bytes);
+      } else {
+        stream.outgoingMessages.add(message);
+      }
+    }
   }
 
   @override
@@ -352,7 +481,17 @@ class Http2ResponseContext extends ResponseContext<ServerTransportStream> {
       _flushQueued();
       // Flushes the compression trailer, if any.
       _encoderSink?.close();
-      await stream.outgoingMessages.close();
+      // A stream added is not waited for, as by a handler that did not.
+      if (_pump != null) {
+        _isClosed = true;
+        // Though the stream is only once all is sent.
+        _ended[_raw] = true;
+      }
+      for (var pump = _pump; pump != null && !pump.isGone; pump = _pump) {
+        await pump.finish();
+        _endPump(pump);
+      }
+      await BodyPump.end(stream, stallTimeout);
     }
 
     _isClosed = true;
@@ -371,18 +510,32 @@ class Http2ResponseContext extends ResponseContext<ServerTransportStream> {
     await super.close();
   }
 
-  /// Pushes a resource to the client.
+  /// Pushes the resource at [path], which may have a query, to the client.
   Http2ResponseContext push(
     String path, {
     Map<String, String> headers = const {},
     String method = 'GET',
   }) {
-    var targetUri = _req!.uri!.replace(path: path);
+    // Of the query of the request, nothing is kept.
+    var queryAt = path.indexOf('?');
+    var requested = _req!.uri!;
+    var targetUri = Uri(
+      scheme: requested.scheme,
+      host: requested.host,
+      port: requested.hasPort ? requested.port : null,
+      path: queryAt == -1 ? path : path.substring(0, queryAt),
+      query: queryAt == -1 ? null : path.substring(queryAt + 1),
+    );
 
     var h = <Header>[
       Header.ascii(':authority', targetUri.authority),
       Header.ascii(':method', method),
-      Header.ascii(':path', targetUri.path),
+      Header.ascii(
+        ':path',
+        targetUri.hasQuery
+            ? '${targetUri.path}?${targetUri.query}'
+            : targetUri.path,
+      ),
       Header.ascii(':scheme', targetUri.scheme),
     ];
 
@@ -396,23 +549,30 @@ class Http2ResponseContext extends ResponseContext<ServerTransportStream> {
     }
 
     var s = stream.push(h);
-    var r = Http2ResponseContext(app, s, _req, defaultHeaders: defaultHeaders)
-      .._isPush = true
-      .._pushMethod = method
-      .._targetUri = targetUri;
+    var r =
+        Http2ResponseContext(
+            app,
+            s,
+            _req,
+            defaultHeaders: defaultHeaders,
+            stallTimeout: stallTimeout,
+          )
+          .._isPush = true
+          .._pushMethod = method
+          .._targetUri = targetUri;
     _pushes.add(r);
     return r;
   }
 }
 
-/// Writes encoder output to an HTTP/2 stream as DATA frames.
+/// Gives encoder output to [_send].
 class _StreamDataSink implements Sink<List<int>> {
-  final ServerTransportStream stream;
+  final void Function(List<int> data) _send;
 
-  _StreamDataSink(this.stream);
+  _StreamDataSink(this._send);
 
   @override
-  void add(List<int> data) => stream.sendData(data);
+  void add(List<int> data) => _send(data);
 
   @override
   void close() {}
@@ -426,10 +586,30 @@ class _EndNotingStream extends ServerTransportStream {
   @override
   late final StreamSink<StreamMessage> outgoingMessages = _EndingSink(
     _stream.outgoingMessages,
+    () => _pump,
     () => Http2ResponseContext._ended[_stream] = true,
   );
 
+  /// What sends the body of the response, if that is large or a stream: what is
+  /// added to this goes through it too, as [_stream] takes nothing else then.
+  BodyPump? _pump;
+
+  /// Whether [_stream] takes no more, as it was ended, or its client left.
+  bool _isClosed = false;
+
+  bool _isWatched = false;
+
   _EndNotingStream(this._stream);
+
+  /// Notes from now on when [_isClosed].
+  void _watch() {
+    if (_isWatched) return;
+    _isWatched = true;
+    _stream.outgoingMessages.done.then(
+      (_) => _isClosed = true,
+      onError: (_) => _isClosed = true,
+    );
+  }
 
   @override
   int get id => _stream.id;
@@ -456,9 +636,10 @@ class _EndNotingStream extends ServerTransportStream {
 /// added. Of a stream added, a message is noted as [_sink] takes it.
 class _EndingSink implements StreamSink<StreamMessage> {
   final StreamSink<StreamMessage> _sink;
+  final BodyPump? Function() _pump;
   final void Function() _onEnd;
 
-  _EndingSink(this._sink, this._onEnd);
+  _EndingSink(this._sink, this._pump, this._onEnd);
 
   StreamMessage _noted(StreamMessage message) {
     if (message.endStream) _onEnd();
@@ -467,21 +648,29 @@ class _EndingSink implements StreamSink<StreamMessage> {
 
   @override
   void add(StreamMessage event) {
-    _sink.add(event);
+    if (_pump() case var pump?) {
+      pump.addMessage(event);
+    } else {
+      _sink.add(event);
+    }
     _noted(event);
   }
 
   @override
-  void addError(Object error, [StackTrace? stackTrace]) =>
-      _sink.addError(error, stackTrace);
+  void addError(Object error, [StackTrace? stackTrace]) => _pump() == null
+      ? _sink.addError(error, stackTrace)
+      : _pump()!.addError(error, stackTrace);
 
   @override
   Future addStream(Stream<StreamMessage> stream) =>
-      _sink.addStream(stream.map(_noted));
+      _pump()?.addStream(stream, add) ?? _sink.addStream(stream.map(_noted));
 
   @override
   Future close() {
-    var closed = _sink.close();
+    var pump = _pump();
+    var closed = pump == null || pump.isGone
+        ? _sink.close()
+        : pump.finish().then((_) => _sink.close());
     _onEnd();
     return closed;
   }

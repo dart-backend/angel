@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:angel3_framework/angel3_framework.dart';
@@ -48,7 +49,11 @@ class AngelShelf
     Angel app, {
     FutureOr<shelf.Response> Function()? notFound,
     Duration sessionTimeout = const Duration(minutes: 20),
-  }) : _sessions = ShelfSessions(sessionTimeout),
+  }) : _sessions = ShelfSessions(
+         sessionTimeout,
+         onTimeoutFailed: (e, st) =>
+             app.logger.severe('The onTimeout of a session failed', e, st),
+       ),
        notFound = notFound ?? (() => shelf.Response.notFound('Not Found')),
        super(app, process, useZone: false);
 
@@ -253,7 +258,13 @@ class AngelShelf
     ShelfResponseContext? response,
   ) {
     var path = request.url.path.replaceAll(_straySlashes, '');
-    if (path.isEmpty) path = '/';
+    if (path.isEmpty) {
+      path = '/';
+    } else if (request.url.path.startsWith('/')) {
+      // It has the slashes after the first, so this is of `//a`, which is not
+      // `/a`: the framework gives it to no route.
+      path = '/${request.url.path}';
+    }
     var rq = ShelfRequestContext(
       app,
       app.container.createChild(),
@@ -270,7 +281,12 @@ class AngelShelf
     ShelfRequestContext? correspondingRequest,
   ]) {
     // Return the original response.
-    return Future.value(response!..correspondingRequest = correspondingRequest);
+    return Future.value(
+      response!
+        ..correspondingRequest = correspondingRequest
+        ..serializer = app.serializer ?? json.encode
+        ..encoders.addAll(app.encoders),
+    );
   }
 
   @override

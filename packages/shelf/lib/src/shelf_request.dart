@@ -114,11 +114,35 @@ class ShelfRequestContext extends RequestContext {
     return _cookies!;
   }
 
+  /// The host, and the port if it is given, that the request is for: that of its
+  /// target, if that is a full URL, whatever its `Host` header is (RFC 9112,
+  /// section 3.2.2), as a proxy in front of the app may have checked it.
+  ///
+  /// One of an `X-Forwarded-Host` header, which any client can send, and which
+  /// `dart:io` puts into the [shelf.Request.requestedUri], does not count. If it
+  /// is the same as that of the target, the two cannot be told apart, and the
+  /// `Host` header counts.
   @override
   String get hostname {
-    if (rawRequest.headers['host'] case var host?) return host;
-    var authority = rawRequest.requestedUri.authority;
-    return authority.isEmpty ? 'localhost' : authority;
+    var uri = rawRequest.requestedUri, host = rawRequest.headers['host'];
+    if (host != null) {
+      var forwarded = rawRequest.headersAll['x-forwarded-host']?.first;
+      if (uri.host.isEmpty ||
+          _isHostOf(uri, host) ||
+          (forwarded != null && _isHostOf(uri, forwarded))) {
+        return host;
+      }
+    }
+    if (uri.host.isEmpty) return 'localhost';
+    var name = uri.host.contains(':') ? '[${uri.host}]' : uri.host;
+    return uri.hasPort ? '$name:${uri.port}' : name;
+  }
+
+  /// Whether [uri] is of [host], a value of a header. One that is invalid is
+  /// not: no URI was made of it.
+  static bool _isHostOf(Uri uri, String host) {
+    var other = Uri.tryParse('${uri.scheme}://$host');
+    return other != null && other.host == uri.host && other.port == uri.port;
   }
 
   @override
@@ -137,9 +161,9 @@ class ShelfRequestContext extends RequestContext {
   /// The address of the client, as `shelf_io` gives it, or as the request has
   /// it that `embedShelf` made this one of.
   ///
-  /// Other shelf adapters may not tell: it is `127.0.0.1` then, of every client,
-  /// so a check of it, as `enforceIp` of `angel3_auth`, lets all pass. That is
-  /// logged, once for each app.
+  /// Other shelf adapters may not tell: it is `0.0.0.0` then, of every client,
+  /// so `enforceIp` of `angel3_auth` lets all pass, while a check for a local
+  /// address lets none. That is logged, once for each app.
   @override
   InternetAddress get remoteAddress {
     if (rawRequest.context['shelf.io.connection_info']
@@ -153,11 +177,12 @@ class ShelfRequestContext extends RequestContext {
       _isWarned[angelApp] = true;
       angelApp.logger.warning(
         'The shelf adapter does not tell the address of the client: req.ip is '
-        '127.0.0.1 for every client, so checks of it, as enforceIp of '
+        '0.0.0.0 for every client, so checks of it, as enforceIp of '
         'angel3_auth, do nothing.',
       );
     }
-    return InternetAddress.loopbackIPv4;
+    // Not a local address, which checks may trust.
+    return InternetAddress.anyIPv4;
   }
 
   static final Expando<bool> _isWarned = Expando('isWarned');
@@ -179,12 +204,15 @@ class ShelfRequestContext extends RequestContext {
     if (sessions == null) return null;
     if (_session case var session? when !session.isDestroyed) return session;
 
-    var id = cookies
-        .where((cookie) => cookie.name == ShelfSessions.cookieName)
-        .firstOrNull
-        ?.value;
-    if (id == null) return _session = _createSession(sessions);
-    return _session = sessions.find(id) ?? _createSession(sessions);
+    // A browser may send several, as an old one for a path such as `/auth`,
+    // which comes first: the first of a session counts.
+    return _session =
+        cookies
+            .where((cookie) => cookie.name == ShelfSessions.cookieName)
+            .map((cookie) => sessions.find(cookie.value))
+            .nonNulls
+            .firstOrNull ??
+        _createSession(sessions);
   }
 
   ShelfSession _createSession(ShelfSessions sessions) {
@@ -227,11 +255,9 @@ class ShelfRequestContext extends RequestContext {
   }
 
   /// The URL that is requested, without a host. As with the other drivers, its
-  /// path starts with a slash.
+  /// path starts with a slash, and with all of those that the client sent.
   @override
-  late final Uri uri = rawRequest.url.replace(
-    path: '/${rawRequest.url.path.replaceFirst(RegExp('^/+'), '')}',
-  );
+  late final Uri uri = rawRequest.url.replace(path: '/${rawRequest.url.path}');
 }
 
 /// Checks [request]'s message framing headers, as RFC 9112 §6 asks of a

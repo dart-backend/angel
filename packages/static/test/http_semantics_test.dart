@@ -127,6 +127,19 @@ void main() {
       expect((got.status, got.body), (206, '012345'));
     });
 
+    test('many ranges are answered quickly, with the whole file', () async {
+      String ranges(int count) =>
+          'bytes=${[for (var i = 0; i < count; i++) '${i % 5 * 2}-${i % 5 * 2}'].join(',')}';
+      expect((await plain().get('/a.txt', {'range': ranges(200)})).status, 206);
+      expect((await plain().get('/a.txt', {'range': ranges(201)})).status, 200);
+      var watch = Stopwatch()..start();
+      var spread =
+          'bytes=${[for (var i = 0; i < 10000; i++) '${i * 4}-${i * 4}'].join(',')}';
+      expect((await plain().get('/a.txt', {'range': spread})).status, 200);
+      // It was a 206, of a time that grows with the square of their number.
+      expect(watch.elapsed, lessThan(const Duration(seconds: 1)));
+    });
+
     test('a range is not encoded', () async {
       var got = await plain(encoders: ['gzip'])
           .get('/a.txt', {'range': 'bytes=2-4', 'accept-encoding': 'gzip'});
@@ -210,6 +223,82 @@ void main() {
       index.setLastModifiedSync(DateTime.utc(2001, 2, 3, 4, 5, 6));
       var got = await caching().get('/docs/');
       expect(got.headers['last-modified'], 'Sat, 03 Feb 2001 04:05:06 GMT');
+    });
+  });
+
+  // Over a socket: a mock request joins the values of some headers.
+  group('several headers of a name', () {
+    /// The status and body of a response to [headers], in which `ETAG` is
+    /// that of the file.
+    Future<(int, String)> send(Site site, List<String> headers) async {
+      var etag = (await site.get('/a.txt')).headers['etag'];
+      if (site.http.server == null) {
+        await site.http.startServer('127.0.0.1', 0);
+        addTearDown(site.http.close);
+      }
+      var socket = await io.Socket.connect('127.0.0.1', site.http.uri.port);
+      socket.write(
+        [
+          'GET /a.txt HTTP/1.1',
+          'Host: x',
+          'Connection: close',
+          for (var header in headers) header.replaceAll('ETAG', '$etag'),
+          '\r\n',
+        ].join('\r\n'),
+      );
+      var response = await latin1.decoder.bind(socket).join();
+      socket.destroy();
+      return (
+        int.parse(response.split(' ')[1]),
+        response.substring(response.indexOf('\r\n\r\n') + 4),
+      );
+    }
+
+    for (var name in ['Cache-Control', 'Pragma']) {
+      test('$name: no-cache in one of them gets the file', () async {
+        var site = caching();
+        for (var (values, status) in [
+          (['x', 'No-Cache'], 200),
+          (['no-cache', 'x'], 200),
+          (['x', 'y'], 304),
+        ]) {
+          var (got, _) = await send(site, [
+            'If-None-Match: ETAG',
+            for (var value in values) '$name: $value',
+          ]);
+          expect(got, status, reason: '$values');
+        }
+      });
+    }
+
+    test('Accept is one list', () async {
+      expect(await send(plain(), ['Accept: image/png', 'Accept: text/plain']), (
+        200,
+        '0123456789',
+      ));
+      var (status, _) = await send(plain(), [
+        'Accept: image/png',
+        'Accept: image/gif',
+      ]);
+      expect(status, 406);
+    });
+
+    test('Range is ignored', () async {
+      expect(await send(plain(), ['Range: bytes=0-2', 'Range: bytes=4-5']), (
+        200,
+        '0123456789',
+      ));
+    });
+
+    test('If-Range sends the file whole', () async {
+      expect(
+        await send(caching(), [
+          'Range: bytes=0-2',
+          'If-Range: ETAG',
+          'If-Range: ETAG',
+        ]),
+        (200, '0123456789'),
+      );
     });
   });
 

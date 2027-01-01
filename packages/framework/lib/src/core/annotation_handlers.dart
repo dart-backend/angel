@@ -153,6 +153,31 @@ final Expando<List<Reflector>> _hostedReflectors = Expando('hosted');
 /// returned, as the actions of a WebSocket.
 void hostFor(RequestContext req, List<Reflector> reflectors) {
   _hostedReflectors[req] = [...reflectors, ...?_hostedReflectors[req]];
+  reflectWith(req, reflectors);
+}
+
+/// Has the container of [req] construct the types that only [reflectors], of
+/// the apps that serve it, describe.
+void reflectWith(RequestContext req, List<Reflector> reflectors) {
+  var container = req.container;
+  if (container == null) return;
+  for (var reflector in reflectors) {
+    if (!identical(reflector, container.reflector)) {
+      container.addReflector(reflector);
+    }
+  }
+}
+
+/// How the first of [reflectors] that can describes [function], if any. An
+/// [EmptyReflector] cannot: it gives one without parameters for each.
+ReflectedFunction? describe(Function function, List<Reflector> reflectors) {
+  for (var reflector in reflectors) {
+    if (reflector is EmptyReflector) continue;
+    if (tryReflect(() => reflector.reflectFunction(function)) case var found?) {
+      return found;
+    }
+  }
+  return null;
 }
 
 /// The reflectors that may describe a function that runs for [req]: those of

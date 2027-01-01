@@ -14,16 +14,18 @@ import 'dart:io'
         SecurityContext;
 
 import 'package:angel3_framework/angel3_framework.dart';
-import 'package:angel3_route/string_util.dart';
+import 'package:angel3_mock_request/angel3_mock_request.dart';
+
 import 'package:path/path.dart' as p;
 
 import '../core/abort.dart';
-import '../core/core.dart';
+import '../util.dart';
 import 'bind_secure.dart';
 import 'connections.dart';
 import 'headers.dart';
 import 'http_request_context.dart';
 import 'http_response_context.dart';
+import 'http_response_sink.dart';
 
 /// Binds an [HttpServer] to an address and a port, as [HttpServer.bind] does.
 typedef ServerGeneratorType = Future<HttpServer> Function(dynamic, int);
@@ -49,11 +51,26 @@ class AngelHttp
 
   final bool _secure;
 
+  /// How long a client may take nothing of a response that waits for it, before
+  /// its connection is closed, so that it cannot keep the request open, and what
+  /// its `shutdownHooks` release in use. `null` waits for as long as it is
+  /// connected.
+  ///
+  /// The time that a handler, or a stream that it sends, has nothing to send does
+  /// not count. The system buffers up to several megabytes for a client, and
+  /// takes more only once it has read a part of that: raise this if clients that
+  /// are slow download much.
+  Duration? stallTimeout = const Duration(seconds: 60);
+
+  /// The default headers that [AngelHttp.custom] was given.
+  final Map<String, String> _headers;
+
   AngelHttp._(
     super.app,
     super.serverGenerator,
     bool useZone, [
     this._secure = false,
+    this._headers = const {},
   ]) : super(useZone: useZone);
 
   /// Serves [app] over HTTP/1.1.
@@ -62,13 +79,31 @@ class AngelHttp
   }
 
   /// An instance mounted on a server started by the [serverGenerator].
+  ///
+  /// The [headers] are default headers of the server's responses, in place of
+  /// those of the same names, `Server: Angel3` included. A header that a
+  /// handler sets replaces one of the same name. One that cannot be sent
+  /// throws an [ArgumentError].
+  ///
+  /// A `content-type` has no effect on the responses of handlers: each has
+  /// its own, [ResponseContext.contentType], of its body.
   factory AngelHttp.custom(
     Angel app,
     ServerGeneratorType serverGenerator, {
     bool useZone = true,
     Map<String, String> headers = const {},
   }) {
-    return AngelHttp._(app, serverGenerator, useZone);
+    checkHeaders(headers);
+    return AngelHttp._(app, serverGenerator, useZone, false, {...headers});
+  }
+
+  @override
+  Future<HttpServer> generateServer(Object? address, int port) async {
+    var server = await super.generateServer(address, port);
+    if (_headers.isNotEmpty) {
+      _headers.forEach(server.defaultResponseHeaders.set);
+    }
+    return server;
   }
 
   /// An HTTPS server of [context].
@@ -200,6 +235,8 @@ class AngelHttp
   /// Adds default headers to the server's responses, as
   /// [HttpHeadersValues.addValues] does: each value of a list, skipping a
   /// `null`. A header that a handler sets replaces one of the same name.
+  /// A `server` is sent in place of `Angel3`, and a `content-type` has no
+  /// effect on the responses of handlers, as of [AngelHttp.custom].
   ///
   /// A header that cannot be sent throws an [ArgumentError], and none of
   /// [headers] is added.
@@ -220,7 +257,13 @@ class AngelHttp
   }
 
   @override
-  Future closeResponse(HttpResponse response) => response.close();
+  Future closeResponse(HttpResponse response) => _sinkOf(response).finish();
+
+  /// What each response is sent through: that of its context, if it has one.
+  final Expando<HttpResponseSink> _sinks = Expando();
+
+  HttpResponseSink _sinkOf(HttpResponse response) =>
+      _sinks[response] ??= HttpResponseSink(response, () => stallTimeout);
 
   /// The headers of each response before its handler runs: the
   /// [HttpServer.defaultResponseHeaders], at the time, of the server it is
@@ -321,8 +364,18 @@ class AngelHttp
     HttpRequest request,
     HttpResponse response,
   ) {
-    var path = stripStraySlashes(request.uri.path);
-    if (path.isEmpty) path = '/';
+    // For a request that is refused below, before its response has a context.
+    _sinks[response] = HttpResponseSink(
+      response,
+      () => stallTimeout,
+      request is MockHttpRequest ? null : request,
+    );
+    var uri = HttpRequestContext.uriOf(request);
+    // The URI of a mock one was not parsed from a target.
+    if (request is! MockHttpRequest && !isValidTarget(uri, request.method)) {
+      throw AngelHttpException.badRequest(message: 'Invalid request target.');
+    }
+    var path = routedPath(uri.path);
     return HttpRequestContext.from(request, app, path);
   }
 
@@ -332,8 +385,11 @@ class AngelHttp
     HttpResponse response, [
     HttpRequestContext? correspondingRequest,
   ]) {
-    _defaultHeaders[response] = _headersOf(response.headers);
-    var context = HttpResponseContext(response, app, correspondingRequest);
+    var defaults = _defaultHeaders[response] = _headersOf(response.headers);
+    var context = HttpResponseContext(response, app, correspondingRequest)
+      ..defaultHeaders = defaults
+      ..stallTimeout = stallTimeout;
+    _sinks[response] = context.sink;
     context.serializer = (app.serializer ?? json.encode);
     context.encoders.addAll(app.encoders);
     return Future<HttpResponseContext>.value(context);
@@ -376,6 +432,18 @@ class AngelHttp
       response.headers.set(key, value);
 
   @override
+  void removeHeader(HttpResponse response, String key) =>
+      response.headers.removeAll(key);
+
+  @override
+  void resetHeader(HttpResponse response, String key) =>
+      HttpResponseContext.resetHeader(
+        response.headers,
+        key,
+        _defaultHeaders[response] ?? const [],
+      );
+
+  @override
   void setStatusCode(HttpResponse response, int value) =>
       response.statusCode = value;
 
@@ -385,5 +453,5 @@ class AngelHttp
 
   @override
   void writeToResponse(HttpResponse response, List<int> data) =>
-      response.add(data);
+      _sinkOf(response).add(data);
 }

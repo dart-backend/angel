@@ -9,9 +9,11 @@ import 'package:stack_trace/stack_trace.dart';
 import 'package:tuple/tuple.dart';
 
 import '../util.dart';
+import 'annotation_handlers.dart' show reflectWith, reflectorsOf;
 import 'abort.dart';
 import 'around.dart' show PipelineHandlers, runHandlers;
 import 'core.dart';
+import 'hosting.dart';
 
 /// Base driver class for Angel implementations.
 ///
@@ -197,7 +199,7 @@ abstract class Driver<
           },
         ),
       );
-      _sub = zone.run(() => server.listen(_serve));
+      _sub = zone.run(() => Angel.runOutsideStart(() => server.listen(_serve)));
     } catch (e, st) {
       app.logger.severe('Failed to serve once started; closing', e, st);
       this.server = null;
@@ -283,7 +285,7 @@ abstract class Driver<
     // server is closed, so the port is free, and the start stops itself
     // once they are done.
     if (_starting case var starting?) {
-      var fromHook = _isStarting && app.isInStartupHook;
+      var fromHook = _isStarting && app.mayBeAwaitedByStartupHook;
       var done =
           !fromHook &&
           await starting
@@ -369,6 +371,16 @@ abstract class Driver<
 
   /// Sets the header [key] of [response] to [value].
   void setHeader(Response response, String key, String value);
+
+  /// Leaves out a header that [response] has by default, or the
+  /// `content-length` of [setContentLength], for a response without it. Does
+  /// nothing by default.
+  void removeHeader(Response response, String key) {}
+
+  /// Undoes [setHeader] for [key]: [response] has its default again, if any.
+  @internal
+  void resetHeader(Response response, String key) =>
+      removeHeader(response, key);
 
   /// Sets the content length of [response], in bytes.
   void setContentLength(Response response, int length);
@@ -484,6 +496,7 @@ abstract class Driver<
     return Future.sync(() => createRequestContext(request, response)).then((
       req,
     ) {
+      reflectWith(req, reflectorsOf(app));
       return createResponseContext(request, response, req).then((res) {
         Future handle() {
           var path = req.path;
@@ -524,7 +537,9 @@ abstract class Driver<
           // which a method override can ask for. Otherwise a request could
           // cache its routes, as a fallback, for another's.
           var cacheKey = '${req.method.length}:${req.method}$path';
-          var tuple = app.environment.isProduction
+          var tuple = isUnroutable(path)
+              ? null
+              : app.environment.isProduction
               ? _cachedResolve(cacheKey, resolveTuple)
               : resolveTuple();
           if (tuple == null) {
@@ -605,6 +620,10 @@ abstract class Driver<
                   request,
                   response,
                 );
+              })
+              .onError<Object>((e, st) async {
+                await _closeUnanswered(req);
+                Error.throwWithStackTrace(e, st);
               });
         } else {
           // Completed explicitly once the request is done: an error inside
@@ -667,6 +686,11 @@ abstract class Driver<
                 })
                 .catchError((e, StackTrace st) {
                   var trace = Trace.from(st).terse;
+                  try {
+                    setStatusCode(response, 500);
+                  } catch (_) {
+                    // The headers are sent already.
+                  }
                   closeResponse(response);
                   // Ideally, we won't be in a position where an absolutely fatal error occurs,
                   // but if so, we'll need to log it.
@@ -675,6 +699,7 @@ abstract class Driver<
                     e,
                     trace,
                   );
+                  return _closeUnanswered(req);
                 })
                 .whenComplete(() {
                   if (!left) finish();
@@ -728,6 +753,17 @@ abstract class Driver<
         }
       });
     });
+  }
+
+  /// Closes [req], as sending its response failed, which would have: its
+  /// shutdown hooks release what the handlers hold for it. One that fails is
+  /// logged.
+  Future<void> _closeUnanswered(RequestContext req) async {
+    try {
+      await req.close();
+    } catch (e, st) {
+      app.logger.severe('Failed to close a request', e, st);
+    }
   }
 
   /// The `500` an unexpected [error] of a request is answered with: of its
@@ -830,12 +866,28 @@ abstract class Driver<
       res.headers
         ..remove('content-length')
         ..remove('content-encoding');
+      // Nor is what it wrote of that body, but did not send, part of the
+      // error page.
+      res.discardUnsent(reopen: true);
       res.statusCode = e.statusCode;
-      handleError = Future.sync(() => app.errorHandler(e, req, res)).then((
-        result,
-      ) {
-        return app.executeHandler(result, req, res).then((_) => res.close());
-      });
+      Future answer(Angel app) =>
+          Future.sync(() => app.errorHandler(e, req, res)).then((result) {
+            return app
+                .executeHandler(result, req, res)
+                .then((_) => res.close());
+          });
+
+      // Of an app of a HostnameRouter, if its handler failed.
+      var failed = res.answeringApps = res.appsOfFailure(e);
+      var hosted = failed.indexWhere((app) => app.hasErrorHandler);
+      handleError = hosted == -1
+          ? answer(app)
+          : runInApps(
+              failed.sublist(hosted),
+              req,
+              res,
+              () => answer(failed[hosted]),
+            );
     }
 
     return handleError.then(
@@ -883,7 +935,14 @@ abstract class Driver<
 
     if (!res.isBuffered) {
       //if (res.isOpen) {
-      return res.close().then(cleanup);
+      var closed = res.close();
+      if (res.answeringApps.isNotEmpty) {
+        closed = closed.onError<Object>((e, st) {
+          res.noteFailure(e, res.answeringApps);
+          Error.throwWithStackTrace(e, st);
+        });
+      }
+      return closed.then(cleanup);
       //}
       //return Future.value();
     }
@@ -897,34 +956,88 @@ abstract class Driver<
     return finalizers.then((_) {
       //if (res.isOpen) res.close();
 
-      // Chosen before headers are sent, since choosing can add a header.
-      var encoding = res.selectedEncoder;
-      res.validateHeaders();
-      for (var key in res.headers.keys) {
-        app.logger.fine("Response header key: $key");
-        setHeader(response, key, res.headers[key] ?? '');
-      }
+      late List<int> outputBuffer;
+      late bool hasBody, isHead;
+      try {
+        // Chosen before headers are sent, since choosing can add a header.
+        var encoding = res.selectedEncoder;
+        res.validateHeaders();
+        for (var key in res.headers.keys) {
+          app.logger.fine("Response header key: $key");
+          try {
+            setHeader(response, key, res.headers[key] ?? '');
+          } on Exception catch (e) {
+            // Else the error page would fail as well.
+            res.headers.remove(key);
+            throw AngelHttpException(
+              message: 'Invalid response header "$key".',
+              error: e,
+            );
+          }
+        }
+        if (!res.headers.containsKey('content-type')) {
+          removeHeader(response, 'content-type');
+        }
 
-      setContentLength(response, res.buffer?.length ?? 0);
-      // The length is known, so Content-Length is used unless chunked
-      // encoding is asked for (HTTP/1.0 clients do not support it).
-      setChunkedEncoding(
-        response,
-        (res.chunked ?? false) && supportsChunkedEncoding(request),
-      );
+        // Of a status without a body, nor is a length sent: a cache may take it
+        // for that of the file that a 304 is about.
+        hasBody = res.statusCode != 204 && res.statusCode != 304;
+        // A handler that writes no body for a HEAD request may have set the length
+        // that the GET response has, as `streamFile` does.
+        isHead = req.method == 'HEAD' || req.originalMethod == 'HEAD';
+        // A client that sent another method would wait for a body of that length.
+        var isOverride = isHead && req.originalMethod != 'HEAD';
+        var isEmpty = res.buffer?.isEmpty ?? true;
+        var headLength = isHead && !isOverride && hasBody && isEmpty
+            ? int.tryParse(res.headers['content-length'] ?? '')
+            : null;
+        setContentLength(
+          response,
+          headLength ?? (hasBody && !isOverride ? res.buffer?.length ?? 0 : 0),
+        );
+        if (!hasBody) removeHeader(response, 'content-length');
+        // The length is known, so Content-Length is used unless chunked
+        // encoding is asked for (HTTP/1.0 clients do not support it).
+        setChunkedEncoding(
+          response,
+          hasBody && (res.chunked ?? false) && supportsChunkedEncoding(request),
+        );
 
-      var outputBuffer = res.buffer?.toBytes() ?? <int>[];
+        outputBuffer = res.buffer?.toBytes() ?? <int>[];
 
-      if (encoding != null) {
-        setHeader(response, 'content-encoding', encoding.name);
-        outputBuffer = encoding.encoder.convert(outputBuffer);
-        setContentLength(response, outputBuffer.length);
+        if (encoding != null) {
+          setHeader(response, 'content-encoding', encoding.name);
+          if (isOverride) {
+            // The length stays 0.
+          } else if (headLength == null) {
+            outputBuffer = encoding.encoder.convert(outputBuffer);
+            setContentLength(response, outputBuffer.length);
+          } else {
+            // The length is of the body before it is encoded; what it is once
+            // encoded is not known.
+            setContentLength(response, 0);
+            removeHeader(response, 'content-length');
+          }
+        }
+      } catch (e) {
+        res.noteFailure(e, res.answeringApps);
+        // Nothing is sent yet, so the client gets the error instead, also if the
+        // handler has closed the response. That may have none of the headers
+        // that were set, and is not encoded as the body was.
+        for (var key in res.headers.keys) {
+          resetHeader(response, key);
+        }
+        resetHeader(response, 'content-encoding');
+        res.reopenBuffer();
+        rethrow;
       }
 
       setStatusCode(response, res.statusCode);
       addCookies(response, res.cookies);
       // HEAD responses carry headers only.
-      if (req.method != 'HEAD') writeToResponse(response, outputBuffer);
+      if (hasBody && !isHead) {
+        writeToResponse(response, outputBuffer);
+      }
       return closeResponse(response).then(cleanup);
     });
   }

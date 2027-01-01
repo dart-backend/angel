@@ -19,6 +19,7 @@ import 'annotation_handlers.dart';
 import 'controller.dart';
 import 'env.dart';
 import 'hooked_service.dart';
+import 'hostname_router.dart';
 import 'request_context.dart';
 import 'response_context.dart';
 import 'routable.dart';
@@ -157,6 +158,13 @@ class Angel extends Routable {
 
   final Map<dynamic, InjectionRequest> _preContained = {};
 
+  /// The entries of [_preContained] that [runReflected] made, the oldest first.
+  /// There are at most [_maxReflected]: a function that a handler makes is
+  /// another one for each request. The app may have replaced one since.
+  final Map<Function, InjectionRequest> _reflected = {};
+
+  static const int _maxReflected = 1024;
+
   /// A [MimeTypeResolver] that can be used to specify the MIME types of files not known by `package:mime`.
   final MimeTypeResolver mimeTypeResolver = MimeTypeResolver();
 
@@ -166,6 +174,7 @@ class Angel extends Routable {
   /// A [Map] of dependency data obtained via reflection.
   ///
   /// You may modify this [Map] yourself if you intend to avoid reflection entirely.
+  /// What the app adds to it itself is kept of its last 1024 functions.
   Map<dynamic, InjectionRequest> get preContained => _preContained;
 
   /// Returns the [flatten]ed version of this router in production.
@@ -345,6 +354,9 @@ class Angel extends Routable {
     var start = _AppStart(this);
     var started = Set<Angel>.identity();
     try {
+      // Before the hooks run too, so that an app that closes meanwhile leaves
+      // open what this one is to use.
+      HostnameRouter.attachRouters(this, this);
       while (true) {
         var fresh = [
           for (var app in _withMounted)
@@ -362,6 +374,9 @@ class Angel extends Routable {
             app._hasStarted = true;
             app._runs.clear();
           }
+          // Those of routes that the hooks added.
+          HostnameRouter.attachRouters(this, this);
+          start.ended.complete();
           return start;
         }
         await Future.wait([for (var app in fresh) app._start(start)]);
@@ -371,6 +386,7 @@ class Angel extends Routable {
         app._undoStart(start);
       }
       start._apps.clear();
+      start.ended.complete();
       rethrow;
     }
   }
@@ -394,16 +410,79 @@ class Angel extends Routable {
   @internal
   bool get isInStartupHook => _withMounted.any((app) => app._isStartingAround);
 
+  /// Whether the caller [isInStartupHook], or handles a request to a server that
+  /// such a hook started (see [runOutsideStart]), which the hook may wait for.
+  @internal
+  bool get mayBeAwaitedByStartupHook {
+    var run = _HookRun.current ?? Zone.current[_servedFromZoneKey] as _HookRun?;
+    return _withMounted.any((app) => app._isStartingIn(run));
+  }
+
+  /// Whether this app is in a start, as of a driver, that no stop has ended.
+  @internal
+  bool get isStarted => _startsIn.isNotEmpty;
+
+  /// How many starts this app is in, as [isStarted].
+  @internal
+  int get startCount => _startsIn.length;
+
+  /// What completes, without an error, once the first start of this app is done
+  /// or has failed, if none is done yet. Not for the caller to wait for if that
+  /// is part of a start this app is in, as a startup hook is, also one of an
+  /// app that this is mounted on: then there is none.
+  @internal
+  Future<void>? get startInProgress {
+    if (_startsIn.isEmpty ||
+        _startsIn.any((start) => start.ended.isCompleted) ||
+        isInStartupHook ||
+        _isInStartAround) {
+      return null;
+    }
+    return _startsIn.first.ended.future;
+  }
+
+  /// Whether a stop or a [close] closes this app, or has closed it.
+  @internal
+  bool get isClosing => _closing;
+
   /// The zone value of the [_HookRun] whose startup hooks run in the zone.
   static final Object _startingZoneKey = Object();
+
+  /// Runs [body], which serves requests, as no part of the startup hook that may
+  /// have called it: they wait for the start of an app, as others do.
+  @internal
+  static T runOutsideStart<T>(T Function() body) => runZoned(
+    body,
+    zoneValues: {
+      _startingZoneKey: null,
+      _servedFromZoneKey: _HookRun.current ?? Zone.current[_servedFromZoneKey],
+    },
+  );
+
+  /// The zone value of the [_HookRun] that [runOutsideStart] was called in.
+  static final Object _servedFromZoneKey = Object();
 
   /// Whether the caller is part of the start that runs the hooks of this app
   /// now, as a hook of it is: then it cannot wait for them, as they, or
   /// those run with them, wait for it.
-  bool get _isStartingAround {
-    var start = _HookRun.current?.start;
+  bool get _isStartingAround => _isStartingIn(_HookRun.current);
+
+  /// Whether [run] is part of the start that runs the hooks of this app now.
+  bool _isStartingIn(_HookRun? run) {
+    var start = run?.start;
     while (start != null) {
       if (identical(start, _startingBy)) return true;
+      start = start.outer;
+    }
+    return false;
+  }
+
+  /// Whether the caller is part of a start that this app is in, though the
+  /// hooks of this app may be done: that start waits for the caller.
+  bool get _isInStartAround {
+    var start = _HookRun.current?.start;
+    while (start != null) {
+      if (_startsIn.contains(start)) return true;
       start = start.outer;
     }
     return false;
@@ -674,8 +753,17 @@ class Angel extends Routable {
   /// Called by [ResponseContext]@`render`.
   ViewGenerator? viewGenerator = _noViewEngineConfigured;
 
+  /// Whether a [viewGenerator] is set.
+  @internal
+  bool get hasViewGenerator =>
+      viewGenerator != null && viewGenerator != _noViewEngineConfigured;
+
   /// The handler currently configured to run on [AngelHttpException]s.
   AngelErrorHandler errorHandler = _defaultErrorHandler;
+
+  /// Whether an [errorHandler] is set.
+  @internal
+  bool get hasErrorHandler => errorHandler != _defaultErrorHandler;
 
   @override
   Route<RequestHandler> addRoute(
@@ -761,7 +849,8 @@ class Angel extends Routable {
   /// resource, as a database pool. One that fails is logged, and the first
   /// error fails the returned future, once all are closed and this app's
   /// state is cleared. It does not run the [shutdownHooks]: a driver runs
-  /// them first, with [runShutdownHooks].
+  /// them first, with [runShutdownHooks]. Those of an app that only a
+  /// `HostnameRouter` of this one has do run, as that app is stopped.
   ///
   /// An app, and a service, closes once in a call, though it is mounted, or
   /// used, at several paths or by several apps, and its failure is logged
@@ -972,6 +1061,11 @@ class Angel extends Routable {
     Object? error;
     StackTrace? errorTrace;
     await Future.wait([
+      // Of a close that no shutdown hooks ran before.
+      HostnameRouter.release(this).catchError((Object e, StackTrace st) {
+        error ??= e;
+        errorTrace ??= st;
+      }),
       for (var service in List.of(services.values))
         run.closeService(service, logger, serviceCloseTimeout).catchError((
           Object e,
@@ -985,6 +1079,7 @@ class Angel extends Routable {
     super.close();
     viewGenerator = _noViewEngineConfigured;
     _preContained.clear();
+    _reflected.clear();
     handlerCache.clear();
     encoders.clear();
     //_parent = null;
@@ -1157,17 +1252,32 @@ class Angel extends Routable {
     ResponseContext res, [
     Container? container,
   ]) {
+    // Of an app mounted on that of the request, or of a `HostnameRouter`, only
+    // its own reflector may describe the handler.
+    var function = container == null && req.app != null
+        ? describe(handler, reflectorsOfRequest(req))
+        : null;
     container ??=
         req.container ?? res.app?.container ?? Container(EmptyReflector());
 
-    if (container.reflector is EmptyReflector) {
+    if (function == null && container.reflector is EmptyReflector) {
       throw ArgumentError("No `reflector` passed");
     }
-    var h = handleContained(
-      handler,
-      _preContained[handler] = preInject(handler, container.reflector),
-      container,
-    );
+    var injection = function == null
+        ? preInject(handler, container.reflector)
+        : injectionFor(function);
+    var known = _preContained[handler];
+    if (known == null || identical(known, _reflected[handler])) {
+      _reflected[handler] = injection;
+    }
+    _preContained[handler] = injection;
+    if (_reflected.length > _maxReflected) {
+      var oldest = _reflected.keys.first;
+      if (identical(_reflected.remove(oldest), _preContained[oldest])) {
+        _preContained.remove(oldest);
+      }
+    }
+    var h = handleContained(handler, injection, container);
     return Future.sync(() => h(req, res));
     // return   closureMirror.apply(args).reflectee;
   }
@@ -1271,6 +1381,9 @@ final class _AppStart extends AppStart {
 
   /// The apps it is in, until a stop ends it.
   final Set<Angel> _apps = Set.identity();
+
+  /// Completed once its startup hooks are done, or it has failed and is undone.
+  final Completer<void> ended = Completer();
 
   /// The start whose startup hooks this one was made in, if any.
   final _AppStart? outer = _HookRun.current?.start;

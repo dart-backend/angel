@@ -1818,4 +1818,26 @@ void main() {
       ]);
     });
   });
+
+  test('a driver closed by a request that a startup hook of its app waits for '
+      'does not wait for that hook', () async {
+    var app = Angel(logger: Logger.detached('app'));
+    var driver = AngelHttp(app)..closeTimeout = const Duration(seconds: 20);
+    var admin = AngelHttp(
+      Angel(logger: Logger.detached('admin'))..get('/close', (req, res) async {
+        await driver.close();
+        return 'closed';
+      }),
+    );
+    addTearDown(admin.close);
+    app.startupHooks.add((app) async {
+      await admin.startServer();
+      var answer = await http.get(admin.uri.resolve('/close'));
+      expect(answer.body, '"closed"');
+    });
+    await expectLater(
+      driver.startServer().timeout(const Duration(seconds: 5)),
+      throwsStateError,
+    );
+  });
 }

@@ -198,4 +198,43 @@ void main() {
       expect(await bytesOf(rs), isEmpty);
     });
   });
+
+  for (var (path, buffered) in [('/writes', false), ('/several', true)]) {
+    test('takes several Accept-Encoding headers as one list'
+        '${buffered ? ', buffered' : ''}', () async {
+      app.get('/several', (req, res) {
+        res
+          ..useBuffer()
+          ..write('Hello, world');
+      });
+      for (var (accepts, encoding) in [
+        (['br', 'gzip'], 'gzip'),
+        (['deflate', 'gzip'], 'deflate'),
+        (['gzip;q=0', '*'], 'deflate'),
+        (['br', 'zstd'], null),
+      ]) {
+        var socket = await Socket.connect('127.0.0.1', http.uri.port);
+        socket.write(
+          [
+            'GET $path HTTP/1.1',
+            'Host: x',
+            for (var accept in accepts) 'Accept-Encoding: $accept',
+            'Connection: close',
+            '\r\n',
+          ].join('\r\n'),
+        );
+        var response = await latin1.decoder.bind(socket).join();
+        socket.destroy();
+        var head = response.split('\r\n\r\n').first;
+        expect(head, startsWith('HTTP/1.1 200'), reason: '$accepts');
+        expect(
+          head,
+          encoding == null
+              ? isNot(contains('content-encoding'))
+              : contains('content-encoding: $encoding'),
+          reason: '$accepts',
+        );
+      }
+    });
+  }
 }

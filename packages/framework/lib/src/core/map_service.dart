@@ -262,6 +262,9 @@ class MapService extends Service<String?, Map<String, dynamic>>
           result[createdAtKey] = item[createdAtKey];
         }
         result[updatedAtKey] = DateTime.now().toIso8601String();
+      } else {
+        // Nor its id, which could be that of another record.
+        result['id'] = item['id'];
       }
       items[idx] = result;
       return _copy(result);
@@ -293,8 +296,9 @@ class MapService extends Service<String?, Map<String, dynamic>>
         }
         result[updatedAtKey] = DateTime.now().toIso8601String();
       } else {
-        // Keep the record findable by the id it was replaced at.
-        result.putIfAbsent('id', () => old['id']);
+        // The id it was replaced at, not one of the data, which could be that
+        // of another record.
+        result['id'] = old['id'];
       }
       // In place, as modify does, so the order of records is kept.
       items[idx] = result;
@@ -316,9 +320,9 @@ class MapService extends Service<String?, Map<String, dynamic>>
         ..[createdAtKey] = now
         ..[updatedAtKey] = now;
     } else {
-      // Like create(), leave the client's fields alone; only make sure the
-      // record can be found again.
-      result.putIfAbsent('id', () => id);
+      // Like create(), leave the client's fields alone, but for an id that is
+      // not the one asked for: the data may have it as a number.
+      if (!_matchesId(id)(result)) result['id'] = id;
     }
     items.add(result);
     return result;

@@ -77,6 +77,18 @@ restore();
 
 `unregisterSingleton` removes a singleton, and `hasSingleton` tells whether the container itself has one.
 
+### Overlays
+
+`overlay` has a container look in another one before its own parents, until you call the function it returns:
+
+```dart
+var end = child.overlay(other);
+child.make<Truck>(); // That of `other`, if it has one.
+end();
+```
+
+Lazy singletons that `child` made before are set aside until then, and those made meanwhile are dropped, as they may depend on what only one of the containers has. Use `registerSingleton` for an object to share. `child.runWithoutOverlays` runs a function that does not see `other`.
+
 ### Scopes
 
 `runScoped` runs a function for which what it registers in the container is temporary: it is gone once the function is done, and other scopes that run at the same time don't see it.
@@ -95,6 +107,8 @@ This package does not use `dart:mirrors`. Pick a `Reflector` backend:
 * `MirrorsReflector`, from [`angel3_container_mirrors`](https://pub.dev/packages/angel3_container_mirrors), for apps run on the Dart VM
 * `StaticReflector.combine([...])`, from this package, with the data that [`angel3_container_generator`](https://pub.dev/packages/angel3_container_generator) generates for `@injectable` classes, for apps compiled ahead of time
 * `EmptyReflector` or `ThrowingReflector`, from this package, when everything is registered explicitly
+
+`container.addReflector(other)` adds another one, for the types that the container's own does not describe.
 
 Before 10.0.0, `MirrorsReflector` was imported from `package:angel3_container/mirrors.dart`. Add `angel3_container_mirrors` to your dependencies and import `package:angel3_container_mirrors/angel3_container_mirrors.dart` instead.
 

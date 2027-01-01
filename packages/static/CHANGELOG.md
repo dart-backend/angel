@@ -1,5 +1,37 @@
 # Change Log
 
+## 10.1.2
+
+### Changes in 10.1.2
+
+* **Dependencies:** Requires `angel3_framework` 10.6.0
+
+### Fixes in 10.1.2
+
+* **Security:** An index file that is a symbolic link out of `source` is not served, unless `followLinksOutsideSource` is `true`
+* **Security:** A path with an encoded NUL (`%00`) is not found. `/upload.txt%00.html` served `upload.txt` as HTML, so a script in an uploaded text file could run
+* **Security:** A `304` runs the `callback` first, and has the headers that it sets, such as `Cache-Control: no-store`. A client that it refuses gets no `304`
+* **Security:** A path that starts with `//` is not found. `//x/a.txt` served `/a.txt`, past a proxy that blocks that path
+* **Security:** On Linux and macOS, an encoded backslash (`%5C`) is not read as a `/`. `/private%5Cx.txt` got past rules for `/private/`, and with `followLinksOutsideSource`, `/..%5Cx.txt` served a file outside `source`
+* **Security:** A `Range` header with more than 200 ranges is ignored, and the whole file sent. One with thousands kept the server busy for seconds, in which it answered no one else
+* **Security:** What a `callback` sends instead of the file, such as a redirect to a login page, does not have the caching headers of the file. A cache could keep it, and send it to other clients
+* **`callback`:** A `Content-Type` that it sets is kept. It was replaced by that of the file's extension
+* **`callback`:** If it returns `null` or `true`, the file is sent, as the README says. No file was ever sent
+* **Caching:** A `406` or `416` does not have the caching headers of the file, so a cache does not keep the error for other clients. Nor does an error have those that a `callback` set, except that `no-store`, `no-cache` and `private` are kept. A `406` has `Vary: Accept`
+* **Caching:** The ETag of a file sent with gzip, or another encoding, is weak (`W/"..."`). It was that of the plain file, so a client that resumed a download could mix the two
+* **Caching:** A `304` has the `Content-Type` of the file. It was `text/plain`, which a cache could then serve the file with
+* **Symbolic links:** If `source` is a link, it can be pointed at another directory while the server runs, as by a deployment. Every file was then a `404` until the server restarted
+* **Unreadable files:** A file or directory that the server has no permission to read is a `403`, and one that it cannot open for another reason, such as too many open files, is a `500`. The connection was dropped
+* **Ranges:** A file sent with a status other than `200`, such as the page of a `404`, ignores `Range`. The status became `206`
+* **`pushState`:** With `accepts`, responses have `Vary: Accept`. A cache could send the page to clients that asked for something else, such as JSON
+* **`pushState`:** Only `GET` and `HEAD` requests are answered. A `POST` to a path that does not exist got the page with a `200`
+* **Listings:** Links include the `publicPath`, and work for names with spaces, `#`, `?` or `%`
+* **`publicPath`:** One with spaces or other characters that URLs encode works, as does one with characters such as `+`
+* **Paths:** A path that is not valid UTF-8, such as `/%FF`, is not found. It was a `500`
+* **Paths:** A file at the root with a colon in its name, such as `a:b.txt`, is served
+* **Requests:** Several `Cache-Control`, `Pragma` or `Accept` headers, which HTTP allows, are read as one with all their values. They could be a `500`
+* **Ranges:** Several `Range` or `If-Range` headers, which are invalid, get the whole file. They were a `500`
+
 ## 10.1.1
 
 ### Fixes in 10.1.1

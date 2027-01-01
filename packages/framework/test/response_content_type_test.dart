@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:angel3_framework/angel3_framework.dart';
 import 'package:angel3_framework/http.dart';
 import 'package:angel3_mock_request/angel3_mock_request.dart';
@@ -35,6 +37,36 @@ void main() {
     var sent = await send((res) => seen = res.contentType);
     expect(seen.mimeType, 'text/plain');
     expect(sent, 'text/plain');
+  });
+
+  test('is not sent without the header', () async {
+    await http.startServer('127.0.0.1', 0);
+    addTearDown(http.close);
+    app
+      ..get('/stream', (req, res) {
+        res.headers.remove('content-type');
+        res.write('x');
+      })
+      ..get('/buffer', (req, res) {
+        res
+          ..useBuffer()
+          ..headers.remove('content-type')
+          ..write('x');
+      })
+      ..get('/default', (req, res) => res.write('x'));
+
+    var client = HttpClient();
+    addTearDown(client.close);
+    for (var (path, type) in [
+      ('/stream', null),
+      ('/buffer', null),
+      ('/default', 'text/plain'),
+    ]) {
+      var rs = await (await client.getUrl(http.uri.replace(path: path)))
+          .close();
+      expect(rs.headers.contentType?.mimeType, type, reason: path);
+      await rs.drain<void>();
+    }
   });
 
   test('follows the header as it is set, changed and removed', () async {

@@ -49,6 +49,8 @@ void main() {
 
     app.all('/method', (req, res) => req.method);
 
+    app.get('/cookie-header', (req, res) => req.headers!.value('cookie'));
+
     app.get('/json', (_, _) => {'foo': 'bar'});
 
     app.get('/stream', (req, res) => jfkStream().pipe(res));
@@ -554,7 +556,7 @@ void main() {
       );
       expect(
         response.headers['set-cookie'],
-        'DARTSESSID=${response.headers['x-session']}; Secure; HttpOnly',
+        'DARTSESSID=${response.headers['x-session']}; Path=/; Secure; HttpOnly',
       );
     });
 
@@ -564,7 +566,7 @@ void main() {
       );
       expect(
         response.headers['set-cookie'],
-        'DARTSESSID=${response.body}; Secure; HttpOnly',
+        'DARTSESSID=${response.body}; Path=/; Secure; HttpOnly',
       );
     });
   });
@@ -595,6 +597,14 @@ void main() {
       var response = await client.get(serverRoot.replace(path: '/hostname'));
       expect(json.decode(response.body), serverRoot.authority);
     });
+  });
+
+  test('has the cookie header as it was sent', () async {
+    var response = await client.get(
+      serverRoot.replace(path: '/cookie-header'),
+      headers: {'cookie': 'a=1; b=x y; c={"k":1,"z":2}'},
+    );
+    expect(json.decode(response.body), 'a=1; b=x y; c={"k":1,"z":2}');
   });
 
   group('sessions', () {

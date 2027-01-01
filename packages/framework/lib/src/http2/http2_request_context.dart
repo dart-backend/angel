@@ -7,11 +7,12 @@ import 'package:angel3_framework/angel3_framework.dart' hide Header;
 import 'package:collection/collection.dart' show IterableExtension;
 import 'package:http2/transport.dart';
 import 'package:angel3_mock_request/angel3_mock_request.dart';
-import 'package:angel3_route/string_util.dart';
 import 'package:uuid/uuid.dart';
 import 'package:meta/meta.dart';
 
+import '../util.dart';
 import 'http2_response_context.dart';
+import 'http2_session.dart';
 
 /// A request received over HTTP/2.
 class Http2RequestContext extends RequestContext<ServerTransportStream?> {
@@ -21,7 +22,6 @@ class Http2RequestContext extends RequestContext<ServerTransportStream?> {
   List<Cookie> _cookies = <Cookie>[];
   HttpHeaders? _headers;
   String? _method, _override, _path;
-  late Socket _socket;
   ServerTransportStream? _stream;
   Uri? _uri;
   HttpSession? _session;
@@ -34,6 +34,9 @@ class Http2RequestContext extends RequestContext<ServerTransportStream?> {
   Stream<List<int>> get body => _body.stream;
 
   /// Reads a request from [stream], whose session is one of [sessions].
+  ///
+  /// [onSessionCreated] is called with a session added to them, and
+  /// [onSessionDestroyed] with one that was destroyed, and so removed.
   static Future<Http2RequestContext> from(
     ServerTransportStream stream,
     Socket socket,
@@ -41,12 +44,17 @@ class Http2RequestContext extends RequestContext<ServerTransportStream?> {
     Map<String, MockHttpSession> sessions,
     Uuid uuid, {
     void Function(MockHttpSession session)? onSessionCreated,
+    void Function(MockHttpSession session)? onSessionDestroyed,
   }) {
     var c = Completer<Http2RequestContext>();
     var req = Http2RequestContext._(app.container.createChild())
       ..app = app
-      .._socket = socket
       .._stream = Http2ResponseContext.endNoting(stream);
+    try {
+      req._remoteAddress = socket.remoteAddress;
+    } catch (_) {
+      // The connection closed already.
+    }
     if (socket is SecureSocket) {
       try {
         req._clientCertificate = socket.peerCertificate;
@@ -65,6 +73,8 @@ class Http2RequestContext extends RequestContext<ServerTransportStream?> {
       port: socket.port,
     );
     var cookies = <Cookie>[];
+    // Whether the path is that of the server as a whole, not of `/*`.
+    var isAsterisk = false;
 
     void finalize() {
       if (c.isCompleted) return;
@@ -73,6 +83,24 @@ class Http2RequestContext extends RequestContext<ServerTransportStream?> {
           message: 'Missing :method or :path pseudo-header.',
         );
       }
+      if (isAsterisk && req._method != 'OPTIONS') {
+        throw AngelHttpException.badRequest(message: 'Invalid :path.');
+      }
+      if (app.allowMethodOverrides) {
+        var overrides = headers['x-http-method-override'];
+        if (overrides != null && overrides.length > 1) {
+          throw AngelHttpException.badRequest(
+            message: 'Several X-HTTP-Method-Override headers.',
+          );
+        }
+        req._override = overrides?.first.toUpperCase();
+      }
+      try {
+        // Which parses it, and fails as dart:io does for an HTTP/1 request.
+        headers.contentType;
+      } on HttpException {
+        throw AngelHttpException.badRequest(message: 'Invalid Content-Type.');
+      }
       req
         .._cookies = List.unmodifiable(cookies)
         .._uri = uri;
@@ -80,16 +108,27 @@ class Http2RequestContext extends RequestContext<ServerTransportStream?> {
       // Apply the session only now that the cookie headers have been read.
       // An unknown id gets a fresh session rather than adopting the
       // client-chosen id, which would allow session fixation.
-      var sessionId = cookies
-          .firstWhereOrNull((c) => c.name == 'DARTSESSID')
-          ?.value;
-      req._session = sessionId == null ? null : sessions[sessionId];
+      // A browser may send several, as one of an older version for a path such
+      // as `/auth`, which comes first: the first of a session counts.
+      var session = cookies
+          .where((c) => c.name == 'DARTSESSID')
+          .map((c) => sessions[c.value])
+          .firstWhereOrNull((session) => session != null);
+      if (session is Http2Session) session.markKnown();
+      req._session = session;
       // A new session is only created once `session` is read, like dart:io:
       // creating one per cookie-less request would let any client fill the
       // session store until the sessions expire.
       req._createSession = ({bool store = true}) {
         var id = uuid.v4();
-        var session = MockHttpSession(id: id);
+        var session = Http2Session(
+          id: id,
+          onDestroy: (session) {
+            if (!identical(sessions[id], session)) return;
+            sessions.remove(id);
+            onSessionDestroyed?.call(session);
+          },
+        );
         if (store) {
           sessions[id] = session;
           onSessionCreated?.call(session);
@@ -109,6 +148,7 @@ class Http2RequestContext extends RequestContext<ServerTransportStream?> {
       if (inUri.hasPort) uri = uri.replace(port: inUri.port);
     }
 
+    var hasAuthority = false;
     void handleHeader(Header header) {
       // Header bytes come straight from the client: decode them without
       // throwing (Latin-1 accepts every byte, matching dart:io), and do not
@@ -121,25 +161,38 @@ class Http2RequestContext extends RequestContext<ServerTransportStream?> {
           req._method = value;
           break;
         case ':path':
-          var inUri = Uri.tryParse(value);
+          // Of a host, so that a path of `//a/b` is not taken for one. Nor is
+          // `admin` one of `/admin`, past what a proxy allows or denies.
+          // An empty one, which some clients send, is the root.
+          var inUri =
+              value.isEmpty || value.startsWith('/') || value.startsWith('?')
+              ? Uri.tryParse('https://localhost$value')
+              : value == '*'
+              ? Uri(path: '*')
+              : null;
           if (inUri == null) {
             throw AngelHttpException.badRequest(message: 'Invalid :path.');
           }
+          isAsterisk = value == '*';
           uri = uri.replace(path: inUri.path);
           if (inUri.hasQuery) uri = uri.replace(query: inUri.query);
-          var path = stripStraySlashes(uri.path);
-          req._path = path;
-          if (path.isEmpty) req._path = '/';
+          req._path = routedPath(uri.path);
           break;
         case ':scheme':
           uri = uri.replace(scheme: value);
           break;
         case ':authority':
           // HTTP/2 clients send :authority instead of Host.
+          if (value.isEmpty) break;
+          hasAuthority = true;
           parseHost(value);
-          if (headers.value('host') == null) headers.set('host', value);
+          headers.set('host', value);
           break;
         case 'cookie':
+          // One value, as HTTP/1 has: a client may split it into several
+          // headers (RFC 9113, section 8.2.3).
+          var previous = headers.value('cookie');
+          headers.set('cookie', previous == null ? value : '$previous; $value');
           var cookieStrings = value.split(';').map((s) => s.trim());
 
           for (var cookieString in cookieStrings) {
@@ -151,6 +204,9 @@ class Http2RequestContext extends RequestContext<ServerTransportStream?> {
           }
           break;
         case 'host':
+          // Not the target of the request then (RFC 9113, section 8.3.1), which
+          // a proxy in front of the app may have checked.
+          if (hasAuthority) break;
           parseHost(value);
           headers.set('host', value);
           break;
@@ -206,7 +262,10 @@ class Http2RequestContext extends RequestContext<ServerTransportStream?> {
         req._body.close();
         stopReading();
       } else if (!req._body.isClosed) {
-        req._body.addError(error, stackTrace);
+        // The subscription is cancelled, so nothing else ends it.
+        req._body
+          ..addError(error, stackTrace)
+          ..close();
       }
     }
 
@@ -234,7 +293,9 @@ class Http2RequestContext extends RequestContext<ServerTransportStream?> {
               return;
             }
             msg.headers.forEach(handleHeader);
-            if (msg.endStream) finalize();
+            // Without waiting for the body, as over HTTP/1: the client may wait
+            // for an answer before it sends any.
+            finalize();
           }
         } catch (e, st) {
           fail(e, st);
@@ -272,8 +333,11 @@ class Http2RequestContext extends RequestContext<ServerTransportStream?> {
   /// A new session's id reaches the client in a `DARTSESSID` cookie, which
   /// can only go out with the response headers: read this before an
   /// unbuffered response starts its body, or the session is lost.
+  ///
+  /// Once a session is destroyed, as to log a user out, this is a new one.
   @override
   HttpSession? get session {
+    if (_isDestroyed(_session)) _session = null;
     if (_session == null && _createSession != null && _headersSent) {
       app?.logger.warning(
         'A session was created after the response headers were sent, so the '
@@ -295,10 +359,16 @@ class Http2RequestContext extends RequestContext<ServerTransportStream?> {
   void markHeadersSent() => _headersSent = true;
 
   /// Whether this request has a session, without creating one.
-  bool get hasSession => _session != null;
+  bool get hasSession => _session != null && !_isDestroyed(_session);
+
+  static bool _isDestroyed(HttpSession? session) =>
+      session is Http2Session && session.isDestroyed;
 
   @override
-  InternetAddress get remoteAddress => _socket.remoteAddress;
+  InternetAddress get remoteAddress => _remoteAddress;
+
+  // Read once, in [from], as over HTTP/1: a closed socket throws.
+  InternetAddress _remoteAddress = InternetAddress.anyIPv4;
 
   X509Certificate? _clientCertificate;
 

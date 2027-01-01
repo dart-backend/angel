@@ -9,9 +9,11 @@ import 'package:angel3_mock_request/angel3_mock_request.dart';
 
 import '../http/connections.dart';
 import '../http/headers.dart';
+import 'body_pump.dart';
 import 'default_headers.dart';
 import 'http2_request_context.dart';
 import 'http2_response_context.dart';
+import 'http2_session.dart';
 
 import 'package:uuid/uuid.dart';
 
@@ -73,6 +75,27 @@ class AngelHttp2
   /// without bound. Defaults to 20 minutes, like `dart:io`'s `HttpServer`.
   final Duration sessionTimeout;
 
+  /// How long a client may take nothing of a response that waits for it, before
+  /// its stream is reset, so that it cannot keep the request open, and what its
+  /// `shutdownHooks` release in use. `null` waits for as long as it is connected.
+  ///
+  /// The time that a handler, or a stream that it sends, has nothing to send does
+  /// not count. Each 64 KB that the client takes starts it again, so the default
+  /// of a minute is enough at about 1 KB per second. A client may have a much
+  /// larger flow control window, which it may open again only once half of it is
+  /// read: raise this if such clients are slow.
+  ///
+  /// It is that of the HTTP/1 connections of `allowHttp1` too: see
+  /// [AngelHttp.stallTimeout].
+  Duration? get stallTimeout => _stallTimeout;
+
+  set stallTimeout(Duration? value) {
+    _stallTimeout = value;
+    _http?.stallTimeout = value;
+  }
+
+  Duration? _stallTimeout = const Duration(seconds: 60);
+
   static const Duration _maxPruneInterval = Duration(minutes: 1);
 
   /// The socket the server listens on, or `null` before it has started.
@@ -88,7 +111,7 @@ class AngelHttp2
   ) : super(app, serverGenerator, useZone: useZone) {
     if (allowHttp1) {
       final http = _http = AngelHttp(app, useZone: useZone);
-      onHttp1.listen(http.handleRequest);
+      Angel.runOutsideStart(() => onHttp1.listen(http.handleRequest));
     }
   }
 
@@ -148,11 +171,13 @@ class AngelHttp2
   }) {
     return AngelHttp2._(
       app,
-      (address, port) {
+      (address, port) async {
         var addr = address is InternetAddress
             ? address
-            : InternetAddress(address.toString());
-        return Future.sync(() => serverGenerator(addr, port, ctx));
+            : InternetAddress.tryParse('$address') ??
+                  // As `HttpServer.bind` does with a name, such as `localhost`.
+                  (await InternetAddress.lookup('$address')).first;
+        return serverGenerator(addr, port, ctx);
       },
       useZone,
       allowHttp1,
@@ -308,6 +333,7 @@ class AngelHttp2
   /// the driver (e.g. an error fallback after a response started streaming).
   @override
   Future closeResponse(ServerTransportStream response) {
+    if (Http2ResponseContext.clientLeft(response)) return Future.value();
     var pending = _pending[response];
     if (pending == null ||
         (!pending.sent && Http2ResponseContext.sentHeaders(response))) {
@@ -315,7 +341,7 @@ class AngelHttp2
     } else if (!pending.closed) {
       pending.closed = true;
       if (pending.sent) {
-        return response.outgoingMessages.close();
+        return _endBody(response, pending.pump);
       }
       pending.sent = true;
       response.sendHeaders(_headersOf(pending), endStream: true);
@@ -389,6 +415,7 @@ class AngelHttp2
       _uuid,
       onSessionCreated: (session) =>
           _sessionLastSeen[session.id] = DateTime.now(),
+      onSessionDestroyed: (session) => _sessionLastSeen.remove(session.id),
     );
     // Reading `req.session` here would create a session for every request.
     if (req.hasSession) _sessionLastSeen[req.session!.id] = DateTime.now();
@@ -404,11 +431,20 @@ class AngelHttp2
     if (now.difference(_lastSessionPrune) < interval) return;
     _lastSessionPrune = now;
 
-    _sessionLastSeen.removeWhere((id, lastSeen) {
-      var expired = now.difference(lastSeen) > sessionTimeout;
-      if (expired) _sessions.remove(id);
-      return expired;
-    });
+    var expired = [
+      for (var MapEntry(key: id, value: lastSeen) in _sessionLastSeen.entries)
+        if (now.difference(lastSeen) > sessionTimeout) id,
+    ];
+    for (var id in expired) {
+      _sessionLastSeen.remove(id);
+      var session = _sessions.remove(id);
+      try {
+        if (session is Http2Session) session.timeOut();
+      } catch (e, st) {
+        // Of the app's callback, not of the request that this is run for.
+        app.logger.severe('The onTimeout of a session failed', e, st);
+      }
+    }
   }
 
   @override
@@ -422,6 +458,7 @@ class AngelHttp2
         response,
         correspondingRequest,
         defaultHeaders: _http2Defaults,
+        stallTimeout: stallTimeout,
       )
       ..serializer = (app.serializer ?? json.encode)
       ..encoders.addAll(app.encoders);
@@ -459,6 +496,11 @@ class AngelHttp2
   }
 
   @override
+  void removeHeader(ServerTransportStream response, String key) {
+    _pendingFor(response).headers.remove(key.toLowerCase());
+  }
+
+  @override
   void setStatusCode(ServerTransportStream response, int value) {
     _pendingFor(response).statusCode = value;
   }
@@ -482,12 +524,22 @@ class AngelHttp2
 
   @override
   void writeToResponse(ServerTransportStream response, List<int> data) {
+    if (Http2ResponseContext.clientLeft(response)) return;
     var pending = _pendingFor(response);
     if (!pending.sent) {
       pending.sent = true;
       response.sendHeaders(_headersOf(pending));
     }
-    response.sendData(data);
+    var pump = pending.pump;
+    if (pump == null && data.length > BodyPump.threshold) {
+      pump = pending.pump = BodyPump(response, stallTimeout);
+    }
+    pump == null ? response.sendData(data) : pump.add(data);
+  }
+
+  Future<void> _endBody(ServerTransportStream response, BodyPump? pump) async {
+    await pump?.finish();
+    await BodyPump.end(response, stallTimeout);
   }
 }
 
@@ -497,9 +549,14 @@ class _PendingHeaders {
   final List<Cookie> cookies = [];
   bool sent = false, closed = false;
 
+  /// What sends the body, if that is large.
+  BodyPump? pump;
+
   List<Header> toHeaders(DefaultResponseHeaders defaults) => [
     Header.ascii(':status', statusCode.toString()),
-    for (var entry in headers.entries) Header.ascii(entry.key, entry.value),
+    for (var entry in headers.entries)
+      if (DefaultResponseHeaders.isAllowed(entry.key))
+        Header.ascii(entry.key, entry.value),
     ...defaults.headersFor({for (var name in headers.keys) name.toLowerCase()}),
     for (var cookie in cookies) Header.ascii('set-cookie', cookie.toString()),
   ];
@@ -558,9 +615,10 @@ class _AngelHttp2ServerSocket extends Stream<SecureSocket>
     http1.listen(driver._forwardHttp1);
     _sub = socket.listen(
       (socket) {
-        if (socket.selectedProtocol == null ||
-            socket.selectedProtocol == 'http/1.0' ||
-            socket.selectedProtocol == 'http/1.1') {
+        var protocol = socket.selectedProtocol;
+        if (protocol == null ||
+            protocol == 'http/1.0' ||
+            protocol == 'http/1.1') {
           // Without allowHttp1 (or a listener on onHttp1), nothing would
           // ever answer the connection, and it would be buffered forever.
           if (driver._onHttp1.hasListener) {
@@ -568,13 +626,13 @@ class _AngelHttp2ServerSocket extends Stream<SecureSocket>
           } else {
             socket.destroy();
           }
-        } else if (socket.selectedProtocol == 'h2' ||
-            socket.selectedProtocol == 'h2-14') {
+        } else if (protocol == 'h2' || protocol == 'h2-14') {
           _ctrl.add(socket);
         } else {
           socket.destroy();
-          throw Exception(
-            'AngelHttp2 does not support ${socket.selectedProtocol} as an ALPN protocol.',
+          // Not thrown: nothing would catch it, which ends the process.
+          driver.app.logger.warning(
+            'AngelHttp2 does not support $protocol as an ALPN protocol.',
           );
         }
       },

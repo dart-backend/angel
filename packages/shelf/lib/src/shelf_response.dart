@@ -103,6 +103,10 @@ class ShelfResponseContext extends ResponseContext<ShelfResponseContext> {
   @override
   ShelfRequestContext? get correspondingRequest => _correspondingRequest;
 
+  /// The path that the `AngelShelf` is mounted under in shelf.
+  @override
+  String get mountPath => _correspondingRequest?.rawRequest.handlerPath ?? '';
+
   set correspondingRequest(ShelfRequestContext? value) {
     if (_correspondingRequest == null) {
       _correspondingRequest = value;
@@ -195,6 +199,8 @@ class ShelfResponseContext extends ResponseContext<ShelfResponseContext> {
         headers['content-encoding'] = name;
         _encoder = encoder;
       }
+      // The server would drop the connection, for want of a body.
+      if (_isHeadByOverride) headers.remove('content-length');
       _setLength();
     }
     var cookieHeader = headers.keys
@@ -231,6 +237,13 @@ class ShelfResponseContext extends ResponseContext<ShelfResponseContext> {
     }
   }
 
+  /// Whether this answers a `HEAD` request only by an `X-HTTP-Method-Override`:
+  /// the client sent another method, such as `POST`, so it takes the length that
+  /// `streamFile` sets for that of a body that follows.
+  bool get _isHeadByOverride =>
+      _correspondingRequest?.method == 'HEAD' &&
+      _correspondingRequest?.originalMethod != 'HEAD';
+
   /// Sends the length of a body that is complete, which spares it the chunked
   /// encoding, that HTTP/1.0 clients cannot read.
   void _setLength() {
@@ -238,7 +251,7 @@ class ShelfResponseContext extends ResponseContext<ShelfResponseContext> {
       if (_encoder case var encoder?) _complete = body = encoder.convert(body);
       // Those have no body, or none of the length of this one.
       if (statusCode < 200 || statusCode == 204 || statusCode == 304) return;
-      if (_correspondingRequest?.method == 'HEAD') return;
+      if (_correspondingRequest?.method == 'HEAD' && !_isHeadByOverride) return;
       if (headers.keys.any((key) => key.toLowerCase() == 'content-length')) {
         return;
       }

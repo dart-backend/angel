@@ -10,13 +10,15 @@ import 'package:test/test.dart';
 import 'package:uuid/uuid.dart';
 
 /// Request paths, and the path a request context gives for each: leading and
-/// trailing slashes are removed, and a path of none but slashes is `/`.
+/// trailing slashes are removed, and a path of none but slashes is `/`. One that
+/// starts with several is kept, as it is not that of the route without them.
 const paths = {
   '/': '/',
   '//': '/',
   '/a': 'a',
   '/a/': 'a',
-  '///a///': 'a',
+  '///a///': '///a///',
+  '//a/b': '//a/b',
   '/users//1//': 'users//1',
   '/a/b/c': 'a/b/c',
 };

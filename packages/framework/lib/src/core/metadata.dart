@@ -178,7 +178,8 @@ class Parameter {
   /// Inject the value of a request cookie.
   final String? cookie;
 
-  /// Inject the value of a request header.
+  /// Inject the value of a request header: of several of the name, their
+  /// values joined with `, `.
   final String? header;
 
   /// Inject the value of a key from the session.
@@ -243,7 +244,8 @@ class Parameter {
       return defaultValue;
     }
     if (header?.isNotEmpty == true) {
-      return req.headers?.value(header ?? '') ?? defaultValue;
+      // There may be several, which are one list.
+      return req.headers?[header!]?.join(', ') ?? defaultValue;
     }
     if (session?.isNotEmpty == true) {
       return req.session?[session] ?? defaultValue;

@@ -1,5 +1,69 @@
 # Change Log
 
+## 10.7.0
+
+### Breaking changes in 10.7.0
+
+* **Breaking:** The apps of a `HostnameRouter` start on the first request for their hostname, and stop with the app that uses the router. Remove any code that does this itself, unless it starts the app before the first request. A request gets a `503` if its app takes over 10 seconds to start, or is closed
+* **Breaking:** The apps of a `HostnameRouter` no longer share the lazy singletons that a request made in the main app's container. To share an object, register it in `req.container` with `registerSingleton`
+* **Breaking:** `redirectTo` and `redirectToAction` encode the values of `params`. Do not encode them yourself
+* **Breaking:** `redirectTo` and `redirectToAction` throw an `ArgumentError` if a value of `params` makes a part of the path empty, `.` or `..`, which could lead users to another route
+* **Breaking:** A handler parameter gets the object registered for its type before a configuration value of its name. Strings, numbers, booleans, maps and lists still come from the configuration
+* **Breaking:** `HttpResponseContext.rawResponse` and `detach()` return a wrapper, not the `response` of the raw request. Write to the wrapper, as the other may refuse writes while a large response is sent
+
+### Changes in 10.7.0
+
+* **Dependencies:** Requires `angel3_container` 10.4.0
+
+### New in 10.7.0
+
+* **Slow clients:** `stallTimeout` of `AngelHttp` and `AngelHttp2` sets how long a client may take nothing of a response before it is cut off. The default is a minute; `null` means no limit
+* **`HostnameRouter.start`:** Add it to an app's `startupHooks` to start the router's `apps` before the server accepts requests
+* **`HostnameRouter`:** A router with `creators`, or made by `HostnameRouter.configure`, can be used again once its app has closed. Its creators may then run more than once
+* **`ResponseContext.isHead`:** Tells whether a response answers a `HEAD` request
+* **HTTP/2:** `req.headers` has the `cookie` header, as over HTTP/1
+* **Custom drivers:** Override `ResponseContext.mountPath` if the whole app is served under a path, and `Driver.removeHeader` to leave out a default header
+
+### Fixes in 10.7.0
+
+* **Security:** A path that starts with `//` is a `404`, and one without its first `/` a `400`. Both could get past a proxy that blocks some paths
+* **Security:** `req.hostname` is of the `:authority` over HTTP/2, and of a full URL in the request over HTTP/1, even if `Host` differs. A client could reach another app of a `HostnameRouter` than a proxy had checked
+* **Security:** `req.ip` and `req.remoteAddress` keep the client's address once it disconnects. Over HTTP/1, they became `127.0.0.1`. If it left before its request was handled, they are `0.0.0.0`
+* **Security:** A client that stops reading a response is cut off after the `stallTimeout`. It could hold the connection, and what `shutdownHooks` release, for ever
+* **Security:** Over HTTP/2, a stream is read as fast as the client takes it, not all into memory. A stream is cancelled if the client leaves, also if compressed over HTTP/1
+* **Security:** All `shutdownHooks` of a request run, even if one fails or the response cannot be sent
+* **Security:** Over HTTP/2, a client that picks an unsupported ALPN protocol is disconnected. It could end the server's process
+* **Security:** Over HTTP/2, `req.session.destroy()` ends the session, so users are logged out. `isNew` and `onTimeout` work too
+* **Security:** With `autoIdAndDateFields: false`, `modify` and `update` of `MapService` ignore an `id` in the data. A client could give a record the id of another
+* **Security:** A response with a header that cannot be sent is a `500`, even if the handler has closed it. The error page has none of the headers that your `errorHandler` removes
+* **Security:** If a response finalizer fails after a handler with `useBuffer` returned a value, the client gets the error, not the value
+* **Security:** The `headers` of `AngelHttp.custom`, and a `server` header given to `addResponseHeader`, replace the defaults. They were ignored
+* **`HostnameRouter`:** The handlers of an app use its own views, serializer, encoders, controllers, named routes, `container` and `configuration`, and the main app's for what it does not have. They always used the main app's
+* **`HostnameRouter`:** The `responseFinalizers` and `errorHandler` of an app are used for its requests. They were ignored
+* **`HostnameRouter`:** If creating an app fails, every request that waits for it is answered
+* **Injection:** The handlers of a mounted app, or of one of a `HostnameRouter`, are injected if only that app has a `reflector`
+* **Injection:** Returning a new function with injected parameters for each request no longer leaks memory
+* **Streams:** Over HTTP/1, a response ends if its handler did not wait for `res.addStream`, or gave it a stream that was listened to already. The client waited for ever
+* **Failing a response:** Over HTTP/1, `res.addError` and `res.abort` close the connection also while a stream is sent
+* **Error pages:** If the `errorHandler` itself fails, the client gets a `500`, not an empty `200`
+* **Error pages:** If the handler of a buffered response fails, what it wrote is dropped
+* **Files:** `streamFile` and `download` of a file that cannot be read give an error page
+* **`useBuffer`:** Calling it again keeps what was written
+* **Response finalizers:** They can rewrite `res.buffer` after a handler returned a value or closed the response
+* **Redirects:** `redirectTo` and `redirectToAction` send a path that starts with `/`. Without it, they could lead to the wrong page
+* **Redirects:** `redirectToAction` without `params` leads to the action, and fills in parameters of the controller's own path. It throws an `ArgumentError` if one is missing
+* **`HEAD`:** The answer for a file has the file's length with `useBuffer` too
+* **`204` and `304`:** They are sent without a body or `Content-Length`
+* **`Content-Type`:** Removing it from `res.headers` sends a response without it, also over HTTP/1
+* **Repeated headers:** `@Header`, `req.isXhr` and compression accept several headers of one name. They were a `500`
+* **Method overrides:** `X-HTTP-Method-Override` works over HTTP/2, and an override to `HEAD` is answered without a body
+* **HTTP/2 sessions:** The session cookie is for all paths. Users who logged in at `/auth/login` looked logged out elsewhere
+* **HTTP/2 requests:** A handler runs once the headers have come, so it can refuse an upload before the body
+* **HTTP/2 requests:** `req.body` ends with an error if the client cancels an upload, and a malformed `Content-Type` is a `400`
+* **HTTP/2 responses:** Headers that HTTP/2 forbids, such as `connection`, are left out
+* **HTTP/2 push:** `push` accepts a path with a query, and sends the body also while answering a `HEAD` request
+* **HTTP/2 server:** `AngelHttp2` starts on a hostname, such as `localhost`
+
 ## 10.6.0
 
 ### Breaking changes in 10.6.0

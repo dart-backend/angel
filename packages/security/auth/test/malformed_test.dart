@@ -375,19 +375,27 @@ void main() {
     ]) {
       test('gives no JWT to the client in its $name', () async {
         late String issued;
+        String? buffered;
         var isQueued = name.contains('finalizer');
+        var logIn = auth.authenticate(
+          'local',
+          AngelAuthOptions(
+            callback: (req, res, jwt) async {
+              issued = jwt;
+              await write(req, res, jwt);
+              refuse();
+            },
+          ),
+        );
         app.post(
           '/written',
-          auth.authenticate(
-            'local',
-            AngelAuthOptions(
-              callback: (req, res, jwt) async {
-                issued = jwt;
-                await write(req, res, jwt);
-                refuse();
-              },
-            ),
-          ),
+          (RequestContext req, ResponseContext res) async {
+            try {
+              return await logIn(req, res);
+            } finally {
+              if (!isQueued) buffered = utf8.decode(res.buffer!.toBytes());
+            }
+          },
           middleware: [
             (req, ResponseContext res) {
               res.headers['x-before'] = 'kept';
@@ -404,8 +412,10 @@ void main() {
         var got = await send('POST', '/written', body: right);
         expect(got.status, 403);
         expect('${got.body}\n${got.headers}', isNot(contains(issued)));
-        // What was written before the login, and the error.
-        expect(got.body, startsWith(isQueued ? '{' : ' {'));
+        // The login leaves what was written before it. The error page then
+        // takes its place.
+        expect(buffered, isQueued ? isNull : ' ');
+        expect(got.body, startsWith('{'));
         expect((json.decode(got.body) as Map)['status_code'], 403);
         // As before the callback, and no more.
         expect(got.headers.value('x-before'), 'kept');

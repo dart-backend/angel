@@ -199,6 +199,16 @@ void main() {
     });
   });
 
+  test('a server header replaces that of Angel3 until removed', () async {
+    expect((await h2('/'))['server'], ['Angel3']);
+    http2.addResponseHeader({'Server': 'custom'});
+    expect((await h2('/'))['server'], ['custom']);
+    expect((await h1('/'))['server'], ['custom']);
+    http2.removeResponseHeader({'server': null});
+    expect((await h2('/'))['server'], ['Angel3']);
+    expect((await h1('/'))['server'], ['Angel3']);
+  });
+
   test('a header dart:io keeps one value of gets the last one', () async {
     http2
       ..addResponseHeader({'expires': 'Sun, 25 Oct 2026 00:00:00 GMT'})

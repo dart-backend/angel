@@ -227,8 +227,9 @@ void main() {
     });
 
     test('is warned about once if it is not known', () async {
-      expect(await ip({}), '"127.0.0.1"');
-      expect(await ip({}), '"127.0.0.1"');
+      // No local one, which a check may trust.
+      expect(await ip({}), '"0.0.0.0"');
+      expect(await ip({}), '"0.0.0.0"');
       expect(warnings, [contains('enforceIp')]);
     });
   });

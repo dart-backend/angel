@@ -7,10 +7,20 @@ import 'dart:io';
 
 import 'package:angel3_framework/angel3_framework.dart';
 import 'package:angel3_shelf/angel3_shelf.dart';
+import 'package:file/local.dart';
 import 'package:logging/logging.dart';
 import 'package:shelf/shelf.dart' as shelf;
 import 'package:shelf/shelf_io.dart' as shelf_io;
 import 'package:test/test.dart';
+
+class _Pages extends Controller {
+  _Pages() : super(expose: const Expose('/pages', as: 'pages'));
+
+  @override
+  Future<void> configureRoutes(Router<RequestHandler> router) async {
+    routeMappings['show'] = router.get('/:id', (req, res) => 'page');
+  }
+}
 
 /// The routes, the shutdown and the connections of an [AngelShelf].
 void main() {
@@ -186,10 +196,106 @@ void main() {
       ('/a/b?q=1', '/a/b?q=1'),
       ('/a%20b/', '/a%20b/'),
       ('/', '/'),
-      ('//a', '/a'),
     ]) {
       expect(await read(driver.handler(get(path))), uri);
     }
+  });
+
+  test('a path of several slashes at its start is not found', () async {
+    app
+      ..get('/admin/x', (req, res) => 'admin')
+      ..fallback((req, res) => 'fallback ${req.uri!.path}');
+    var driver = AngelShelf(app);
+    var middleware = driver.middleware((_) => shelf.Response.ok('inner'));
+    for (var path in ['//admin/x', '///admin/x', '//x/admin/x', '//admin/x/']) {
+      expect((await driver.handler(get(path))).statusCode, 404, reason: path);
+      expect(await read(middleware(get(path))), 'inner', reason: path);
+    }
+    expect(await read(driver.handler(get('/admin/x'))), '"admin"');
+    expect(await read(driver.handler(get('/a//b'))), '"fallback /a//b"');
+    expect((await driver.handler(get('//'))).statusCode, 200);
+
+    // Nor of what follows the path that the driver is mounted under.
+    Future<shelf.Response> mounted(String path) async =>
+        driver.handler(get(path).change(path: 'app'));
+    expect((await mounted('/app//admin/x')).statusCode, 404);
+    expect(await read(mounted('/app/admin/x')), '"admin"');
+    for (var path in ['/app', '/app/']) {
+      expect(await read(mounted(path)), '"fallback /"');
+    }
+  });
+
+  test('redirects to routes are under the path of the driver', () async {
+    await app.configure(_Pages().configureServer);
+    app
+      ..get('/', (req, res) => 'home').name = 'home'
+      ..get('/users/:id', (req, res) => 'user').name = 'user'
+      ..get('/go/home', (req, res) => res.redirectTo('home'))
+      ..get('/go/user', (req, res) => res.redirectTo('user', {'id': 'é/1'}))
+      ..get(
+        '/go/page',
+        (req, res) => res.redirectToAction('pages@show', {'id': 1}),
+      )
+      ..get('/go/login', (req, res) => res.redirect('/login'));
+    var handler = AngelShelf(app).handler;
+    for (var (mount, prefix) in [
+      (null, ''),
+      ('app', '/app'),
+      ('a/b%20c/', '/a/b%20c'),
+    ]) {
+      for (var (path, location) in [
+        ('/go/home', '$prefix/'),
+        ('/go/user', '$prefix/users/%C3%A9%2F1'),
+        ('/go/page', '$prefix/pages/1'),
+        // Any other is as it is given.
+        ('/go/login', '/login'),
+      ]) {
+        var request = get('$prefix$path');
+        if (mount != null) request = request.change(path: mount);
+        var response = await handler(request);
+        expect(response.statusCode, 302);
+        expect(response.headers['location'], location, reason: '$mount $path');
+      }
+    }
+  });
+
+  test('responses use the serializer and encoders of the app', () async {
+    app
+      ..serializer = ((value) => 'custom $value')
+      ..encoders['gzip'] = gzip.encoder
+      ..get('/', (req, res) => 1);
+    var handler = AngelShelf(app).handler;
+    expect(await read(handler(get('/'))), 'custom 1');
+    var response = await handler(
+      get('/').change(headers: {'accept-encoding': 'gzip'}),
+    );
+    expect(response.headers['content-encoding'], 'gzip');
+    var bytes = await response.read().expand((data) => data).toList();
+    expect(utf8.decode(gzip.decode(bytes)), 'custom 1');
+  });
+
+  test('an onTimeout that fails is not of the next request', () async {
+    var errors = <Object?>[];
+    app.logger.onRecord.listen((record) => errors.add(record.error));
+    var timedOut = 0;
+    app
+      ..get('/fail', (req, res) {
+        req.session!.onTimeout = () => throw StateError('timeout');
+      })
+      ..get('/count', (req, res) {
+        req.session!.onTimeout = () => timedOut++;
+      })
+      ..get('/', (req, res) => '${req.session!.isNew}');
+    var driver = AngelShelf(
+      app,
+      sessionTimeout: const Duration(milliseconds: 50),
+    );
+    await driver.handler(get('/fail'));
+    await driver.handler(get('/count'));
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+    expect(await read(driver.handler(get('/'))), '"true"');
+    expect(timedOut, 1);
+    expect(errors, [isStateError]);
   });
 
   group('session', () {
@@ -229,6 +335,15 @@ void main() {
       expect((await visit('/get', id)).$1, '{"a":1}');
       expect((await visit('/set', id)).$1, '"new: false"');
       expect((await visit('/get')).$1, '{"a":null}');
+    });
+
+    test('is found after a cookie of an unknown one', () async {
+      var id = (await visit('/set')).$2!.split(';').first;
+      for (var cookie in ['DARTSESSID=old; $id', '$id; DARTSESSID=old']) {
+        var (body, sent) = await visit('/get', cookie);
+        expect(body, '{"a":1}');
+        expect(sent, startsWith(id));
+      }
     });
 
     test('has a secure cookie over HTTPS', () async {
@@ -402,6 +517,40 @@ void main() {
       }
     });
 
+    test('a file is not sent for a HEAD, also by an override', () async {
+      var file = const LocalFileSystem().file('pubspec.yaml');
+      var length = file.lengthSync();
+      app
+        ..all('/file', (req, res) => res.streamFile(file))
+        ..all('/download', (req, res) => res.download(file))
+        ..all('/gzip', (req, res) {
+          res.encoders['gzip'] = gzip.encoder;
+          return res.streamFile(file);
+        });
+      await serve();
+      const override = 'Host: a\r\nX-HTTP-Method-Override: HEAD';
+      for (var path in ['/file', '/download']) {
+        var (headers, body) = await send('HEAD $path HTTP/1.1\r\nHost: a');
+        expect(headers, contains('content-length: $length'), reason: path);
+        expect(body, isEmpty);
+
+        // Which would wait for a body of that length.
+        for (var method in ['POST', 'GET']) {
+          (headers, body) = await send('$method $path HTTP/1.1\r\n$override');
+          expect(headers, contains(' 200 '), reason: '$method $path');
+          expect(headers, contains('content-length: 0'));
+          expect(body, isEmpty);
+        }
+      }
+
+      var (headers, body) = await send(
+        'POST /gzip HTTP/1.1\r\n$override\r\nAccept-Encoding: gzip',
+      );
+      expect(headers, contains('content-encoding: gzip'));
+      expect(headers, contains('content-length: ${body.length}'));
+      expect(gzip.decode(latin1.encode(body)), isEmpty);
+    });
+
     test('a stream is sent as it comes, if the context asks for it', () async {
       var parts = StreamController<List<int>>();
       app.get('/', (req, res) {
@@ -429,6 +578,58 @@ void main() {
       var (headers, body) = await send('GET / HTTP/1.0');
       expect(headers, contains(' 200 '));
       expect(json.decode(body), startsWith('127.0.0.1'));
+    });
+
+    group('the hostname is', () {
+      Future<Object?> hostname(String request) async {
+        app.get('/', (req, res) => req.hostname);
+        await serve();
+        var (headers, body) = await send(request);
+        expect(headers, contains(' 200 '));
+        return json.decode(body);
+      }
+
+      for (var (name, request, host) in [
+        ('of a full URL', 'GET http://a.b/ HTTP/1.0\r\nHost: x.y', 'a.b'),
+        (
+          'of a full URL with a port',
+          'GET http://u@[::1]:81/ HTTP/1.0\r\nHost: x.y',
+          '[::1]:81',
+        ),
+        (
+          'of a full URL, not X-Forwarded-Host',
+          'GET http://a.b/ HTTP/1.0\r\nHost: x.y\r\nX-Forwarded-Host: c.d',
+          'a.b',
+        ),
+        (
+          'of a full URL, with an invalid X-Forwarded-Host',
+          'GET http://a.b/ HTTP/1.0\r\nHost: x.y\r\nX-Forwarded-Host: [',
+          'a.b',
+        ),
+        ('else the Host', 'GET / HTTP/1.0\r\nHost: X.y:80', 'X.y:80'),
+        (
+          'the Host, not X-Forwarded-Host',
+          'GET / HTTP/1.0\r\nHost: x.y\r\nX-Forwarded-Host: c.d:443\r\n'
+              'X-Forwarded-Proto: https',
+          'x.y',
+        ),
+      ]) {
+        test(name, () async => expect(await hostname(request), host));
+      }
+    });
+
+    test('a full URL leads to the app of its host', () async {
+      Angel named(String name) => Angel()..get('/', (req, res) => name);
+      app.fallback(
+        HostnameRouter(
+          apps: {'public.test': named('public'), 'admin.test': named('admin')},
+        ).handleRequest,
+      );
+      await serve();
+      var (_, body) = await send(
+        'GET http://public.test/ HTTP/1.0\r\nHost: admin.test',
+      );
+      expect(json.decode(body), 'public');
     });
   });
 }

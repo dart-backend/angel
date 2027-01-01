@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert' show HtmlEscape, HtmlEscapeMode;
+import 'dart:io' show PathAccessException;
 import 'dart:math' show max, min;
 
 import 'package:angel3_framework/angel3_framework.dart';
@@ -10,41 +11,30 @@ import 'package:logging/logging.dart';
 import 'package:meta/meta.dart';
 import 'package:belatuk_range_header/belatuk_range_header.dart';
 
-final RegExp _param = RegExp(r':([A-Za-z0-9_]+)(\((.+)\))?');
 final RegExp _straySlashes = RegExp(r'(^/+)|(/+$)');
 
 const HtmlEscape _escapeText = HtmlEscape(HtmlEscapeMode.element);
 const HtmlEscape _escapeAttribute = HtmlEscape(HtmlEscapeMode.attribute);
 
-String _pathify(String path) {
-  var p = path.replaceAll(_straySlashes, '');
-
-  var replace = {};
-
-  for (Match match in _param.allMatches(p)) {
-    if (match[3] != null) replace[match[0]] = ':${match[1]}';
-  }
-
-  replace.forEach((k, v) {
-    if (k is String && v is String) {
-      p = p.replaceAll(k, v);
-    }
-  });
-
-  return p;
-}
-
 /// A static server plug-in.
 class VirtualDirectory {
   final _log = Logger('VirtualDirectory');
 
-  late String _prefix;
+  /// The [publicPath] without its slashes at the ends, encoded as the path of
+  /// a request is.
+  late final String _prefix = _encodePath(
+    publicPath.replaceAll(_straySlashes, ''),
+  );
   late Directory _source;
 
   /// The directory to serve files from.
   Directory get source => _source;
 
-  /// An optional callback to run before serving files.
+  /// An optional callback to run before serving files, as to set headers.
+  ///
+  /// If it returns `null` or `true`, the file is sent, unless it wrote to the
+  /// response, or closed or detached it. Anything else is sent instead of the
+  /// file, but `false`, after which nothing more is.
   final Function(File file, RequestContext req, ResponseContext res)? callback;
 
   /// The application that serves the files.
@@ -84,7 +74,6 @@ class VirtualDirectory {
     this.useBuffer = false,
     this.followLinksOutsideSource = false,
   }) {
-    _prefix = publicPath.replaceAll(_straySlashes, '');
     if (source != null) {
       _source = source;
     } else {
@@ -92,6 +81,11 @@ class VirtualDirectory {
       _source = fileSystem.directory(dirPath);
     }
   }
+
+  /// [path], which has no leading slash, with the characters encoded that
+  /// cannot be in the path of a URI; what is encoded already is kept.
+  static String _encodePath(String path) =>
+      Uri(scheme: 'http', host: 'x', path: '/$path').path.substring(1);
 
   /// Whether [path], without its leading and trailing slashes, is in the
   /// [publicPath]: the same path, or one under it, segment by segment.
@@ -103,7 +97,13 @@ class VirtualDirectory {
     if (req.method != 'GET' && req.method != 'HEAD') {
       return Future<bool>.value(true);
     }
-    var path = req.uri!.path.replaceAll(_straySlashes, '');
+    var uri = req.uri!;
+    // Of `//a/b`, which is not `/a/b`, nor, as some versions of the framework
+    // parse it, `/b` of the host `a`.
+    if (uri.path.startsWith('//') || (!uri.hasScheme && uri.host.isNotEmpty)) {
+      return Future<bool>.value(true);
+    }
+    var path = uri.path.replaceAll(_straySlashes, '');
 
     if (!_isUnderPrefix(path)) {
       return Future<bool>.value(true);
@@ -114,6 +114,8 @@ class VirtualDirectory {
 
   /// A handler that serves the file at the given path, unless the user has requested that path.
   ///
+  /// It answers `GET` and `HEAD` requests only, as [handleRequest] does.
+  ///
   /// You can also limit this functionality to specific values of the `Accept` header, ex. `text/html`.
   /// If [accepts] is `null`, OR at least one of the content types in [accepts] is present,
   /// the view will be served.
@@ -122,10 +124,15 @@ class VirtualDirectory {
     if (_prefix.isNotEmpty == true) vPath = '$_prefix/$vPath';
 
     return (RequestContext req, ResponseContext res) {
+      if (req.method != 'GET' && req.method != 'HEAD') {
+        return Future<bool>.value(true);
+      }
       var path = req.path.replaceAll(_straySlashes, '');
       if (path == vPath) return Future<bool>.value(true);
 
       if (accepts?.isNotEmpty == true) {
+        // Also of what a later handler answers other clients with.
+        _varyByAccept(res);
         if (!accepts!.any((x) => req.accepts(x, strict: true))) {
           return Future<bool>.value(true);
         }
@@ -145,36 +152,53 @@ class VirtualDirectory {
     RequestContext req,
     ResponseContext res,
   ) async {
-    if (_prefix.isNotEmpty) {
-      // Only replace the *first* incidence, of a whole segment.
-      // Resolve: https://github.com/angel-dart/angel/issues/41
-      path = path.replaceFirst(RegExp('^${_pathify(_prefix)}(?=/|\$)'), '');
+    // Only the *first* incidence, of whole segments, encoded or not.
+    // Resolve: https://github.com/angel-dart/angel/issues/41
+    for (var prefix in {_prefix, publicPath.replaceAll(_straySlashes, '')}) {
+      if (prefix.isEmpty) continue;
+      if (path == prefix || path.startsWith('$prefix/')) {
+        path = path.substring(prefix.length);
+        break;
+      }
     }
 
-    if (path.isEmpty) path = '.';
     path = path.replaceAll(_straySlashes, '');
+    if (path.isEmpty) path = '.';
 
     String absolute, parent;
     try {
-      absolute = source.absolute.uri.resolve(path).toFilePath();
+      // Of `./`, as the start of `a:b.txt` would be taken for a scheme.
+      absolute = source.absolute.uri.resolve('./$path').toFilePath();
       parent = source.absolute.uri.toFilePath();
     } on UnsupportedError {
       // A path that cannot be a file path here, e.g. with an (encoded)
       // backslash on Windows.
       return true;
+    } on FormatException {
+      // Encoded bytes that are not UTF-8.
+      return true;
     }
+
+    // The system would take the path to end there, though its extension, of
+    // which the content type is, comes after.
+    if (absolute.contains('\u0000')) return true;
 
     if (!p.isWithin(parent, absolute) && !p.equals(parent, absolute)) {
       return true;
     }
 
-    // Update to the correct file separator based on file system
-    if (absolute.contains('\\') && fileSystem.path.separator == '/') {
+    // Update to the correct file separator based on file system. Elsewhere than
+    // on Windows, a backslash is not one, but a character of a name, which the
+    // client may have sent as `%5C`: it is not to become one after the check.
+    if (p.separator == '\\' &&
+        absolute.contains('\\') &&
+        fileSystem.path.separator == '/') {
       absolute = absolute.replaceAll('\\', '/');
       _log.warning(
         'Incompatible file system type is used. Changed file separator from "\\" to "/".',
       );
     } else if (absolute.contains('/') && fileSystem.path.separator == '\\') {
+      if (absolute.contains('\\')) return true;
       absolute = absolute.replaceAll('/', '\\');
       _log.warning(
         'Incompatible file system type. Changed file separator from "/" to "\\".',
@@ -190,9 +214,6 @@ class VirtualDirectory {
     return await serveStat(absolute, path, stat, req, res);
   }
 
-  /// The [source], with its symbolic links resolved.
-  Future<String>? _realSource;
-
   /// Whether [absolute], with its symbolic links resolved, is in [source],
   /// or does not exist.
   Future<bool> _resolvesInSource(String absolute) async {
@@ -204,7 +225,8 @@ class VirtualDirectory {
       return true;
     }
     try {
-      root = await (_realSource ??= source.resolveSymbolicLinks());
+      // Each time, as a deployment may point a link at another directory.
+      root = await source.resolveSymbolicLinks();
     } on FileSystemException {
       return false;
     }
@@ -247,7 +269,8 @@ class VirtualDirectory {
       final index = fileSystem.file(
         directory.absolute.uri.resolve(indexFileName),
       );
-      if (await index.exists()) {
+      if (await index.exists() &&
+          (followLinksOutsideSource || await _resolvesInSource(index.path))) {
         // Of the index file itself, whose changes its directory's
         // modification time does not show.
         return await serveFile(index, await index.stat(), req, res);
@@ -255,6 +278,14 @@ class VirtualDirectory {
     }
 
     if (allowDirectoryListing == true) {
+      List<FileSystemEntity> entities;
+      try {
+        // Before anything is written, which an error could not take back.
+        entities = await directory.list(followLinks: false).toList();
+      } on PathAccessException catch (e, st) {
+        throw _unreadable(directory, e, st);
+      }
+
       res.contentType = MediaType('text', 'html', {'charset': 'utf-8'});
       res
         ..write('<!DOCTYPE html>')
@@ -267,10 +298,6 @@ class VirtualDirectory {
 
       res.write('<li><a href="..">..</a></li>');
 
-      var entities = await directory
-          .list(followLinks: false)
-          .toList()
-          .then((l) => List.from(l));
       entities.sort((a, b) {
         if (a is Directory) {
           if (b is Directory) {
@@ -314,22 +341,17 @@ class VirtualDirectory {
           type = '[]';
           stub = '';
         }
-        var href = stub;
-
-        if (relative.isNotEmpty) {
-          href = '/$relative/$stub';
-        }
-
-        if (entity is Directory) {
-          if (href == '') {
-            href = '/';
-          } else {
-            href += '/';
-          }
-        }
+        // The path of the directory is encoded already.
+        var href = [
+          '',
+          if (_prefix.isNotEmpty) _prefix,
+          if (relative.isNotEmpty && relative != '.') _encodePath(relative),
+          Uri.encodeComponent(stub),
+          if (entity is Directory) '',
+        ].join('/');
         // A name may hold markup, so it is escaped, as text and as an
         // attribute.
-        href = _escapeAttribute.convert(Uri.encodeFull(href));
+        href = _escapeAttribute.convert(href);
 
         res.write(
           '<li><a href="$href">$type ${_escapeText.convert(stub)}</a></li>',
@@ -343,9 +365,21 @@ class VirtualDirectory {
     return true;
   }
 
+  /// Notes that [res] is only for requests of the same `Accept`.
+  static void _varyByAccept(ResponseContext res) {
+    var names = [
+      for (var name in (res.headers['vary'] ?? '').split(','))
+        if (name.trim().isNotEmpty) name.trim(),
+    ];
+    if (names.any((name) => name == '*' || name.toLowerCase() == 'accept')) {
+      return;
+    }
+    res.headers['vary'] = [...names, 'Accept'].join(', ');
+  }
+
   void _ensureContentTypeAllowed(String mimeType, RequestContext req) {
     if (!req.accepts(mimeType)) {
-      var value = req.headers?.value('accept');
+      var value = req.headers?['accept']?.join(', ');
       _log.fine('Accept [$value] does not allow $mimeType');
       throw AngelHttpException(
         errors: [
@@ -378,39 +412,213 @@ class VirtualDirectory {
     ResponseContext res, {
     bool ignoreRange = false,
   }) async {
-    res.headers['accept-ranges'] = 'bytes';
-
-    if (callback != null) {
-      return await req.app?.executeHandler(
-            (RequestContext req, ResponseContext res) =>
-                callback!(file, req, res),
-            req,
-            res,
-          ) ??
-          true;
+    var before = {for (var name in cachingHeaders) name: res.headers[name]};
+    try {
+      return await _sendFile(file, stat, req, res, ignoreRange: ignoreRange);
+    } catch (e) {
+      // The error is not to be cached as the file is.
+      if (res.isOpen && !res.headersSent) {
+        var range = res.headers['content-range'];
+        removeFileHeaders(res);
+        if (callback != null) _uncache(res, before);
+        // Of which a 416 tells the size of the file.
+        if (range != null && e is AngelHttpException && e.statusCode == 416) {
+          res.headers['content-range'] = range;
+        }
+      }
+      rethrow;
     }
+  }
+
+  /// The headers that say how a file may be cached.
+  @internal
+  static const List<String> cachingHeaders = [
+    'cache-control',
+    'last-modified',
+    'expires',
+    'etag',
+  ];
+
+  /// Restores the [cachingHeaders] of [res] to those of [before], as what the
+  /// [callback] set was for the file, not for an error. A `Cache-Control` that
+  /// it set still forbids what it did, but allows nothing.
+  static void _uncache(ResponseContext res, Map<String, String?> before) {
+    var control = res.headers['cache-control'];
+    if (control != null && control != before['cache-control']) {
+      var directives = {
+        for (var directive in control.toLowerCase().split(','))
+          directive.split('=').first.trim(),
+      };
+      var kept = [
+        for (var name in ['no-store', 'no-cache', 'private'])
+          if (directives.contains(name)) name,
+      ];
+      if (kept.isNotEmpty) {
+        before = {...before, 'cache-control': kept.join(', ')};
+      }
+    }
+    for (var MapEntry(key: name, :value) in before.entries) {
+      setOrRemoveHeader(res, name, value);
+    }
+  }
+
+  /// Sets the header [name] of [res] to [value], or removes it for `null`.
+  @internal
+  static void setOrRemoveHeader(
+    ResponseContext res,
+    String name,
+    String? value,
+  ) {
+    if (value == null) {
+      res.headers.remove(name);
+    } else {
+      res.headers[name] = value;
+    }
+  }
+
+  /// The error of a file or directory that the server has no permission to read.
+  AngelHttpException _unreadable(
+    FileSystemEntity entity,
+    FileSystemException error,
+    StackTrace stackTrace,
+  ) {
+    _log.warning('Cannot read "${entity.path}"', error, stackTrace);
+    return AngelHttpException.forbidden();
+  }
+
+  /// Sets the headers of [res] that tell of the file, but for those that the
+  /// [callback] set: called once that has let the file be sent.
+  @protected
+  void addFileHeaders(RequestContext req, ResponseContext res) {
+    res.headers['accept-ranges'] ??= 'bytes';
+  }
+
+  /// Whether the client has the file as it is, by the conditions of [req], so
+  /// that a `304` is sent instead: called after the [callback], whose headers
+  /// the `304` has too.
+  @protected
+  bool isNotModified(RequestContext req, ResponseContext res) => false;
+
+  /// Called before the whole file is sent, not a range of it, after the
+  /// [callback]: to set headers that depend on how it is encoded.
+  @protected
+  void beforeWholeFile(RequestContext req, ResponseContext res) {}
+
+  /// Removes the headers of [res] that tell of the file, as an error is sent
+  /// instead.
+  @protected
+  void removeFileHeaders(ResponseContext res) {
+    res.headers
+      ..remove('accept-ranges')
+      ..remove('content-range');
+  }
+
+  /// Runs the [callback]. Whether the file is still to be sent.
+  Future<bool> _runCallback(
+    File file,
+    RequestContext req,
+    ResponseContext res,
+  ) async {
+    var unsent = res.unsentLength;
+    var result = await app.getHandlerResult(
+      (RequestContext req, ResponseContext res) => callback!(file, req, res),
+      req,
+      res,
+    );
+    if (!res.isOpen || res.headersSent || res.unsentLength != unsent) {
+      return false;
+    }
+    if (result == null || result == true) return true;
+    if (result != false) await res.serialize(result);
+    return false;
+  }
+
+  Future<bool> _sendFile(
+    File file,
+    FileStat stat,
+    RequestContext req,
+    ResponseContext res, {
+    required bool ignoreRange,
+  }) async {
+    var isTypeSet = false;
+    if (callback != null) {
+      // A copy, to tell whether the callback set the type, even to the same.
+      var unset = switch (res.headers['content-type']) {
+        var type? => String.fromCharCodes(type.codeUnits),
+        null => null,
+      };
+      if (unset != null) res.headers['content-type'] = unset;
+      if (!await _runCallback(file, req, res)) return false;
+      isTypeSet = !identical(res.headers['content-type'], unset);
+    }
+    addFileHeaders(req, res);
 
     var type =
         app.mimeTypeResolver.lookup(file.path) ?? 'application/octet-stream';
-    _ensureContentTypeAllowed(type, req);
-    res.contentType = MediaType.parse(type);
+    if (isTypeSet) {
+      type = res.headers['content-type'] ?? type;
+    } else {
+      res.contentType = MediaType.parse(type);
+    }
+
+    if (res.statusCode == 200 && isNotModified(req, res)) {
+      res.statusCode = 304;
+      return false;
+    }
+
+    try {
+      _ensureContentTypeAllowed(type, req);
+    } on AngelHttpException {
+      _varyByAccept(res);
+      rethrow;
+    }
+
+    try {
+      // Before the headers are sent, which an error could not take back.
+      await (await file.open()).close();
+    } on PathAccessException catch (e, st) {
+      throw _unreadable(file, e, st);
+    } on FileSystemException {
+      if (!await file.exists()) throw AngelHttpException.notFound();
+      // Another fault, such as too many open files, which may pass: a 500.
+      rethrow;
+    }
     if (useBuffer == true) res.useBuffer();
 
     if (req.headers == null) {
       _log.severe('Missing headers in the RequestContext');
       throw ArgumentError('Missing headers in the RequestContext');
     }
-    var range = req.headers!.value('range');
+    // Several are invalid, and ignored, as RFC 9110 lets a server do.
+    var ranges = req.headers!['range'] ?? const <String>[];
+    var range = ranges.length == 1 ? ranges.single : null;
+    // So is one of more ranges than any client needs, which would take long to
+    // read and to send.
+    if (range != null && ','.allMatches(range).length >= _maxRanges) {
+      range = null;
+    }
 
-    if (ignoreRange || range?.startsWith('bytes=') != true) {
-      await res.streamFile(file);
+    // Nor is one of a file that is sent with another status, as an error page.
+    if (ignoreRange ||
+        res.statusCode != 200 ||
+        range?.startsWith('bytes=') != true) {
+      beforeWholeFile(req, res);
+      if (isTypeSet) {
+        // As `streamFile`, which sets the type by the name of the file. The body
+        // is left out of the answer to a `HEAD` request.
+        res.contentLength = await file.length();
+        await res.addStream(file.openRead().cast<List<int>>());
+        await res.close();
+      } else {
+        await res.streamFile(file);
+      }
       return false;
     }
 
     var totalFileSize = await file.length();
     RangeHeader header;
     try {
-      header = RangeHeader.parse(range!);
+      header = RangeHeader.parse(range!, fold: false);
     } on RangeHeaderParseException {
       // Such as an end before its start, which the parser refuses.
       throw _invalidRange();
@@ -453,6 +661,9 @@ class VirtualDirectory {
     await file.openRead().cast<List<int>>().transform(transformer).pipe(res);
     return false;
   }
+
+  /// The most ranges that a request can ask for.
+  static const int _maxRanges = 200;
 
   /// The ranges of [header] in a file of [size] bytes, as inclusive
   /// `(from, to)` byte indices, in order and merged where they overlap or

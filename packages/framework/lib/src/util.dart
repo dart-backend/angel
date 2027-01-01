@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:angel3_container/angel3_container.dart';
 import 'package:angel3_route/angel3_route.dart';
+import 'package:angel3_route/string_util.dart';
 import 'package:logging/logging.dart';
 
 /// Matches the slashes at the start and the end of a path.
@@ -69,6 +70,42 @@ T? tryReflect<T>(T? Function() reflect) {
     return null;
   }
 }
+
+/// The URI of a request whose target was parsed as [uri].
+///
+/// A target that starts with `//`, as `//a/b`, is a path (RFC 9112), but is
+/// parsed as a URI of the host `a`: without this, it would be a request for
+/// `/b`, past what a proxy in front of the app allows or denies.
+Uri originUri(Uri uri) {
+  if (uri.hasScheme || !uri.hasAuthority) return uri;
+  var parsed = Uri.tryParse('http://localhost$uri');
+  if (parsed == null) return uri;
+  return Uri(path: parsed.path, query: parsed.hasQuery ? parsed.query : null);
+}
+
+/// Whether a request of [method] may have the target [uri]: a path that starts
+/// with `/`, a URL with a host, or the `*` of `OPTIONS` (RFC 9112, section 3.2).
+/// An empty path is accepted too, for the root.
+///
+/// Another, as `admin`, is not to be taken for `/admin`, past what a proxy in
+/// front of the app allows or denies.
+bool isValidTarget(Uri uri, String method) =>
+    !uri.hasScheme && (uri.path.isEmpty || uri.path.startsWith('/')) ||
+    uri.hasScheme && uri.host.isNotEmpty ||
+    uri.path == '*' && method == 'OPTIONS';
+
+/// The path that a request for [path] is routed by: without its slashes at the
+/// start and the end, or `/`. One that starts with several slashes is left as
+/// it is, as it is not that of the route it would be without them; see
+/// [isUnroutable].
+String routedPath(String path) {
+  var stripped = stripStraySlashes(path);
+  if (stripped.isEmpty) return '/';
+  return path.startsWith('//') ? path : stripped;
+}
+
+/// Whether no route, nor a fallback, is given [path], a [routedPath].
+bool isUnroutable(String path) => path.startsWith('//');
 
 /// Resolves [path] for a request with the given HTTP [method].
 ///

@@ -5,7 +5,7 @@ import 'dart:io';
 import 'package:angel3_framework/angel3_framework.dart';
 import 'package:angel3_framework/http.dart';
 import 'package:angel3_mock_request/angel3_mock_request.dart';
-
+import 'package:logging/logging.dart';
 import 'package:test/test.dart';
 
 final Uri $foo = Uri.parse('http://localhost:3000/foo');
@@ -121,6 +121,68 @@ void main() {
     var http = AngelHttp.custom(app, HttpServer.bind);
     expect(http.serverGenerator, HttpServer.bind);
   });
+
+  test('custom server generator with headers', () async {
+    var app = Angel()
+      ..get('/', (req, res) => 'hi')
+      ..get('/own', (req, res) => res.headers['x-custom'] = 'own');
+    var http = AngelHttp.custom(
+      app,
+      HttpServer.bind,
+      headers: {'x-custom': '1', 'X-Frame-Options': 'DENY'},
+    );
+    await http.startServer();
+    addTearDown(http.close);
+    var client = HttpClient();
+    addTearDown(() => client.close(force: true));
+    for (var (path, custom) in [('/', '1'), ('/own', 'own'), ('/no', '1')]) {
+      var rs = await (await client.getUrl(http.uri.resolve(path))).close();
+      await rs.drain<void>();
+      expect(rs.headers['x-custom'], [custom], reason: path);
+      // In place of the default of dart:io.
+      expect(rs.headers['x-frame-options'], ['DENY'], reason: path);
+    }
+    expect(
+      () => AngelHttp.custom(app, HttpServer.bind, headers: {'a': 'b\r\nc: d'}),
+      throwsArgumentError,
+    );
+  });
+
+  test(
+    'custom headers replace the server header, not a content type',
+    () async {
+      var app = Angel()
+        ..get('/', (req, res) => res.write('hi'))
+        ..get('/json', (req, res) => {'a': 1})
+        ..get('/own', (req, res) {
+          res.headers['server'] = 'own';
+          res.write('hi');
+        })
+        ..get('/fail', (req, res) => throw StateError('failed'));
+      app.logger = Logger.detached('test');
+      var http = AngelHttp.custom(
+        app,
+        HttpServer.bind,
+        headers: {'Server': 'custom', 'content-type': 'text/x-foo'},
+      );
+      await http.startServer();
+      addTearDown(http.close);
+      var client = HttpClient();
+      addTearDown(() => client.close(force: true));
+      for (var (path, server, type) in [
+        ('/', 'custom', 'text/plain'),
+        ('/json', 'custom', 'application/json'),
+        ('/own', 'own', 'text/plain'),
+        ('/fail', 'custom', 'text/html'),
+        ('/missing', 'custom', 'text/html'),
+      ]) {
+        var rs = await (await client.getUrl(http.uri.resolve(path))).close();
+        await rs.drain<void>();
+        expect(rs.headers['server'], [server], reason: path);
+        expect(rs.headers.contentType?.mimeType, type, reason: path);
+      }
+    },
+  );
 
   test('default error handler', () async {
     var app = Angel();

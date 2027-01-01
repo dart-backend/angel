@@ -8,9 +8,7 @@
 [![License](https://img.shields.io/github/license/dart-backend/angel)](https://github.com/dart-backend/angel/tree/master/packages/framework/LICENSE)
 [![melos](https://img.shields.io/badge/maintained%20with-melos-f700ff.svg?style=flat-square)](https://github.com/invertase/melos)
 
-Angel3 framework is a high-powered HTTP server with support for dependency injection, sophisticated routing, authentication, ORM, graphql etc. It is designed to keep the core minimal but extensible through a series of plugin packages. It won't dictate which features, databases or web templating engine to use. This flexibility enable Angel3 framework to grow with your application as new features can be added to handle the new use cases.
-
-This package is the core package of [Angel3](https://github.com/dart-backend/angel). For more information, visit us at [Angel3 Website](https://angel3-framework.web.app).
+Angel3 is a modular, full-stack Dart framework, originally forked from the archived Angel project, that has undergone major refactoring and expansion with new features. Built for modern Dart, it streamlines backend and full-stack development with consistent out-of-the-box capabilities, letting teams share Dart across both server and client code. Its plugin-based architecture lets you adopt only the pieces your project needs, and starter templates help you spin up prototypes quickly. Learn more on the [website](<https://angel3-framework.web.app/>).
 
 ## Installation and Setup
 
@@ -79,7 +77,7 @@ In your `pubspec.yaml`:
 
 ```yaml
 dependencies:
-  angel3_framework: ^10.6.0
+  angel3_framework: ^10.7.0
 ```
 
 ## Usage
