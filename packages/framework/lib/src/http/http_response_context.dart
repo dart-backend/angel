@@ -518,30 +518,37 @@ class _HttpResponseSink implements Sink<List<int>> {
       out.close();
     }
 
+    _adding = out;
+    try {
+      // Before the response has the stream, as this throws if it was listened to
+      // already: the caller gets that, and can still send something else.
+      _source = source.listen(
+        (chunk) {
+          // Stopped, and not cancelled yet.
+          if (out.isClosed) return;
+          if (encoder == null) return _addTo(out, chunk);
+          try {
+            encoder.add(chunk);
+          } catch (e, st) {
+            _source?.cancel().ignore();
+            end(e, st);
+          }
+        },
+        onError: end,
+        onDone: end,
+        cancelOnError: true,
+      )..pause();
+    } catch (_) {
+      _adding = null;
+      rethrow;
+    }
+
     out
-      ..onListen = () {
-        _source = source.listen(
-          (chunk) {
-            // Stopped, and not cancelled yet.
-            if (out.isClosed) return;
-            if (encoder == null) return _addTo(out, chunk);
-            try {
-              encoder.add(chunk);
-            } catch (e, st) {
-              _source?.cancel().ignore();
-              end(e, st);
-            }
-          },
-          onError: end,
-          onDone: end,
-          cancelOnError: true,
-        );
-      }
+      ..onListen = (() => _source?.resume())
       ..onPause = (() => _source?.pause())
       ..onResume = (() => _source?.resume())
       ..onCancel = () => _source?.cancel();
 
-    _adding = out;
     var added = _added = Completer<void>();
     try {
       // Which never ends once `dart:io` closes the connection for [drop].
@@ -556,7 +563,7 @@ class _HttpResponseSink implements Sink<List<int>> {
       ]);
     } finally {
       // Of a HEAD request, whose body is not waited for, it may go on.
-      _source == null ? source.drop() : _source!.cancel().ignore();
+      _source?.cancel().ignore();
       _adding = _source = _added = null;
       added.complete();
     }

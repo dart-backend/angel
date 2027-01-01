@@ -625,7 +625,6 @@ class _BodyPump {
       source.drop();
       return Future.value();
     }
-    _active++;
     var done = Completer<void>();
     late final StreamSubscription<List<int>> sub;
     void end([Object? error, StackTrace? stackTrace]) {
@@ -652,6 +651,8 @@ class _BodyPump {
       onDone: end,
       cancelOnError: true,
     );
+    // Not if it throws, as for a stream that was listened to already.
+    _active++;
     _sources[sub] = done;
     if (_messages.isPaused) sub.pause();
     return done.future;

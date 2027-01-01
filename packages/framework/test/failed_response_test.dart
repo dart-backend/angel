@@ -591,4 +591,86 @@ void main() {
       expect(latin1.decode(last), endsWith('0\r\n\r\n'));
     });
   });
+
+  group('a stream that was listened to already', () {
+    Stream<List<int>> used() =>
+        (StreamController<List<int>>()..stream.drain<void>()).stream;
+
+    for (var useZone in [false, true]) {
+      for (var compressed in [false, true]) {
+        for (var caught in [false, true]) {
+          test('fails addStream, ${caught ? 'caught' : 'uncaught'}, '
+              '${compressed ? 'compressed' : 'uncompressed'}, '
+              'useZone: $useZone', () async {
+            if (compressed) app.encoders['gzip'] = gzip.encoder;
+            var closed = Completer<void>();
+            Object? error;
+            app.get('/', (req, res) async {
+              req.shutdownHooks.add(closed.complete);
+              res.write('a');
+              try {
+                await res.addStream(used());
+              } catch (e) {
+                error = e;
+                if (!caught) rethrow;
+              }
+              res.write('b');
+              await res.addStream(Stream.value(utf8.encode('c')));
+            });
+            var http = AngelHttp(app, useZone: useZone);
+            await http.startServer();
+            addTearDown(http.close);
+            var socket = await connect(
+              http,
+              'GET / HTTP/1.1\r\nHost: a\r\nConnection: close\r\n'
+              'Accept-Encoding: gzip\r\n\r\n',
+            );
+            var bytes = await socket
+                .expand((data) => data)
+                .toList()
+                .timeout(const Duration(seconds: 5));
+            await closed.future.timeout(const Duration(seconds: 5));
+            expect(error, isStateError);
+            var got = latin1.decode(bytes);
+            expect(got.endsWith('0\r\n\r\n'), caught);
+            if (caught && !compressed) {
+              expect(got, endsWith('a\r\n1\r\nb\r\n1\r\nc\r\n0\r\n\r\n'));
+            }
+          });
+        }
+      }
+    }
+
+    test('fails addStream, over HTTP/2', () async {
+      Object? error;
+      app.get('/', (req, res) async {
+        res.write('a');
+        try {
+          await res.addStream(used());
+        } catch (e) {
+          error = e;
+        }
+        res.write('b');
+        await res.addStream(Stream.value(utf8.encode('c')));
+        res.write('d');
+      });
+      var connection = await http2(['h2'], ['h2']);
+      var stream = connection.makeRequest([
+        Header.ascii(':method', 'GET'),
+        Header.ascii(':path', '/'),
+        Header.ascii(':scheme', 'https'),
+        Header.ascii(':authority', 'localhost'),
+      ], endStream: true);
+      var messages = await stream.incomingMessages.toList().timeout(
+        const Duration(seconds: 5),
+      );
+      expect(error, isStateError);
+      expect(
+        ascii.decode([
+          for (var m in messages.whereType<DataStreamMessage>()) ...m.bytes,
+        ]),
+        'abcd',
+      );
+    });
+  });
 }

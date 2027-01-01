@@ -42,6 +42,7 @@
 * **Response finalizers:** They can rewrite `res.buffer` also after a handler returned a value or closed the response. That failed, and an empty body was sent
 * **Failing a response:** Over HTTP/1, `res.addError` and `res.abort` close the connection also while a stream is being sent, even if the client has stopped reading. They threw, and the client waited for ever. `res.abort` in a handler returns, where it never did
 * **Streams:** Over HTTP/1, a response ends if its handler did not wait for `res.addStream`, and the stream is cancelled. The client waited for ever. A client that then takes nothing for 10 seconds is disconnected
+* **Streams:** Over HTTP/1, if `res.addStream` is given a stream that was listened to already, the handler gets the error and can still send something else. The client waited for ever
 * **Error pages:** If the `errorHandler` itself fails, the client gets a `500`. It got an empty `200`, unless `useZone` was `false`
 * **Error pages:** If the handler of a buffered response fails, what it wrote is dropped. It was sent before the error page
 * **Redirects:** `redirectTo` and `redirectToAction` send a path that starts with `/`. Without it, they led to the wrong page from any path with more than one segment
