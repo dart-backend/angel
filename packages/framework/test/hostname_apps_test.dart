@@ -403,6 +403,125 @@ void main() {
     });
   }
 
+  for (var buffered in [false, true]) {
+    test('the finalizers after one that fails get the error page, not what it '
+        'was for, ${buffered ? '' : 'un'}buffered', () async {
+      var seen = <(String, int, bool)>[];
+      void see(String name, ResponseContext res) {
+        var body = res.buffer?.toBytes() ?? const <int>[];
+        seen.add((name, res.statusCode, utf8.decode(body).contains('secret')));
+      }
+
+      var inner = Angel()
+        ..responseFinalizers.add((req, res) {
+          see('inner', res);
+          throw StateError('not redacted');
+        })
+        ..get('/', (req, res) {
+          if (buffered) res.useBuffer();
+          return 'secret';
+        });
+      hosted
+        ..responseFinalizers.add((req, res) => see('hosted', res))
+        ..fallback(HostnameRouter(apps: {'*.test': inner}).handleRequest);
+      app.responseFinalizers.add((req, res) => see('main', res));
+      var got = await get('/');
+      expect(got.status, 500);
+      expect(got.body, isNot(contains('secret')));
+      expect(seen, [
+        ('inner', 200, buffered),
+        ('hosted', 500, false),
+        ('main', 500, false),
+      ]);
+    });
+
+    test('the finalizers of an app whose router leads to itself run once, '
+        '${buffered ? '' : 'un'}buffered', () async {
+      var finalized = <String>[];
+      app = Angel(logger: Logger.detached('main'));
+      app
+        ..responseFinalizers.add((req, res) => finalized.add('main'))
+        ..fallback(
+          HostnameRouter(apps: {'self.test': app, 'hosted.test': hosted})
+              .handleRequest,
+        )
+        ..get('/', (req, res) {
+          if (buffered) res.useBuffer();
+          return 'main';
+        });
+      hosted
+        ..responseFinalizers.add((req, res) => finalized.add('hosted'))
+        ..get('/', (req, res) => 'hosted');
+      expect((await get('/', host: 'self.test')).body, '"main"');
+      expect(finalized, ['main']);
+      finalized.clear();
+      expect((await get('/')).body, '"hosted"');
+      expect(finalized, ['hosted', 'main']);
+    });
+
+    test('the finalizers of the main app run for the error of one of the '
+        'hosted app, ${buffered ? '' : 'un'}buffered', () async {
+      app.responseFinalizers.add((req, res) {
+        res.headers['x-policy'] = 'main';
+      });
+      hosted
+        ..responseFinalizers.add((req, res) => throw StateError('finalizer'))
+        ..get('/', (req, res) {
+          if (buffered) res.useBuffer();
+          return 'hosted';
+        });
+      var got = await get('/');
+      expect(got.status, 500);
+      expect(got.headers.value('x-policy'), 'main');
+      expect(got.body, isNot(contains('"hosted"')));
+    });
+
+    test('a main app that catches the error of a hosted handler answers as '
+        'itself, ${buffered ? '' : 'un'}buffered', () async {
+      var finalized = <String>[];
+      hosted
+        ..responseFinalizers.add((req, res) => finalized.add('hosted'))
+        ..errorHandler = ((e, req, res) => res.write('hosted error'))
+        ..get('/', (req, res) => throw StateError('handler'));
+      var router = HostnameRouter(apps: {'hosted.test': hosted});
+      app = Angel(logger: Logger.detached('main'))
+        ..responseFinalizers.add((req, res) => finalized.add('main'))
+        ..errorHandler = ((e, req, res) => res.write('main error'))
+        ..fallback((req, res) async {
+          if (buffered) res.useBuffer();
+          try {
+            return await router.handleRequest(req, res);
+          } catch (_) {
+            res.write('fallback');
+            return false;
+          }
+        });
+      expect((await get('/')).body, 'fallback');
+      expect(finalized, ['main']);
+    });
+  }
+
+  test('an error in sending what the main app answers after that is its '
+      'own', () async {
+    hosted
+      ..errorHandler = ((e, req, res) => res.write('hosted error'))
+      ..get('/', (req, res) => throw StateError('handler'));
+    var router = HostnameRouter(apps: {'hosted.test': hosted});
+    app = Angel(logger: Logger.detached('main'))
+      ..errorHandler = ((e, req, res) => res.write('main error'))
+      ..fallback((req, res) async {
+        res.useBuffer();
+        try {
+          return await router.handleRequest(req, res);
+        } catch (_) {
+          res.headers.putIfAbsent('x-bad', () => 'a\nb');
+          res.write('fallback');
+          return false;
+        }
+      });
+    expect((await get('/')).body, 'main error');
+  });
+
   group('the error page is of the app whose code failed:', () {
     for (var buffered in [false, true]) {
       for (var (where, expected) in [

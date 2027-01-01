@@ -83,13 +83,19 @@ Future<T> runInApps<T>(
 
 /// Runs the [Angel.responseFinalizers] of [ResponseContext.answeringApps], and
 /// then those of the app of [res], each with what the handlers of its app use.
+///
+/// Those of an app run once for a response. If one fails, the others of its app
+/// do not run, and those of the apps after it, in a later call, for the error
+/// page: what it was for may be what it was to keep from them, or from a cache.
 Future<void> finalizeInApps(RequestContext req, ResponseContext res) async {
   var answering = res.answeringApps, main = res.app!;
   // A finalizer added by another runs for the next request.
   var ofMain = List.of(main.responseFinalizers);
   var ofApps = [for (var app in answering) List.of(app.responseFinalizers)];
   for (var (i, finalizers) in ofApps.indexed) {
-    if (finalizers.isEmpty) continue;
+    // It may be the main one too, whose run last.
+    if (identical(answering[i], main)) continue;
+    if (!res.finalizedApps.add(answering[i]) || finalizers.isEmpty) continue;
     Future<void> run() async {
       try {
         for (var finalizer in finalizers) {
@@ -108,6 +114,7 @@ Future<void> finalizeInApps(RequestContext req, ResponseContext res) async {
       await runInApps(answering.sublist(i), req, res, run, withEncoders: false);
     }
   }
+  if (!res.finalizedApps.add(main)) return;
   for (var finalizer in ofMain) {
     var container = req.container;
     try {

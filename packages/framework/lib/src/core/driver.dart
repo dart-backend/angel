@@ -199,7 +199,7 @@ abstract class Driver<
           },
         ),
       );
-      _sub = zone.run(() => server.listen(_serve));
+      _sub = zone.run(() => Angel.runOutsideStart(() => server.listen(_serve)));
     } catch (e, st) {
       app.logger.severe('Failed to serve once started; closing', e, st);
       this.server = null;
@@ -285,7 +285,7 @@ abstract class Driver<
     // server is closed, so the port is free, and the start stops itself
     // once they are done.
     if (_starting case var starting?) {
-      var fromHook = _isStarting && app.isInStartupHook;
+      var fromHook = _isStarting && app.mayBeAwaitedByStartupHook;
       var done =
           !fromHook &&
           await starting
@@ -878,7 +878,7 @@ abstract class Driver<
           });
 
       // Of an app of a HostnameRouter, if its handler failed.
-      var failed = res.appsOfFailure(e);
+      var failed = res.answeringApps = res.appsOfFailure(e);
       var hosted = failed.indexWhere((app) => app.hasErrorHandler);
       handleError = hosted == -1
           ? answer(app)

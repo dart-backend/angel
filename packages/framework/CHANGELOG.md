@@ -4,7 +4,7 @@
 
 ### Breaking changes in 10.7.0
 
-* **Breaking:** The apps of a `HostnameRouter` start on the first request for their hostname, and stop with the app that uses the router. Before, their hooks never ran, and their services never closed. Remove any code that does this itself, unless it has started the app, as with a driver of its own, before the first request. A request waits up to 10 seconds for its app to start, and then gets a `503`, as does one for an app that its own driver has closed
+* **Breaking:** The apps of a `HostnameRouter` start on the first request for their hostname, and stop with the app that uses the router, also if no request was for them. Before, their hooks never ran, and their services never closed. Remove any code that does this itself, unless it has started the app, as with a driver of its own, before the first request. A request waits up to 10 seconds for its app to be created and start, and then gets a `503`, also one that a startup hook of that app makes, as does one for an app that is closed, as by its own driver. `Angel.close` stops them too, with their `shutdownHooks`
 * **Breaking:** `redirectTo` and `redirectToAction` encode the values of `params`, so do not encode them yourself. Text such as `José` was a `500`, and `?`, `#` or `%` led to the wrong page
 * **Breaking:** Lazy singletons that a request has made of the main app's container are not shared with the handlers of a `HostnameRouter`'s app, which get their own, as each may use another database. To share an object, register it in `req.container` with `registerSingleton`
 * **Breaking:** A handler parameter gets the object registered for its type, also if the configuration has a value of its name. With a `db` section, a handler of `Db db` was a `500`. Strings, numbers, booleans, maps and lists still come from the configuration
@@ -17,6 +17,8 @@
 
 * **`ResponseContext.isHead`:** Tells whether a response answers a `HEAD` request, also for one pushed over HTTP/2
 * **`ResponseContext.mountPath`:** The path that the whole app is served under, for custom drivers to override. `redirectTo` and `redirectToAction` put it before the path of a route
+* **`HostnameRouter`:** A router with `creators`, or of `HostnameRouter.configure`, can be used by another app once the first has closed: it makes its apps again, so a creator may run more than once
+* **`AngelHttp.stallTimeout` and `AngelHttp2.stallTimeout`:** How long a client may take nothing of a response before it is cut off: a minute by default
 * **`HostnameRouter.start`:** Added to the `startupHooks` of an app, it starts the router's `apps` before the server accepts requests, except any that is being started by something else, as by a driver of its own
 * **HTTP/2:** `req.headers` has the `cookie` header as the client sent it, as over HTTP/1, with any cookie that `req.cookies` leaves out because it cannot be parsed
 * **Custom drivers:** `Driver.removeHeader` leaves out a default header of a response, or the `Content-Length` of a `204` or `304`
@@ -31,6 +33,8 @@
 * **Security:** A request is closed, and its `shutdownHooks` run, also if its response cannot be sent. A client that cancelled an HTTP/2 request could leave what the hooks release, such as database connections, in use. Such a request no longer logs errors
 * **Security:** With `autoIdAndDateFields: false`, `MapService` ignores the `id` of the data in `modify` and `update`, and keeps the one of the URL. A client could give a record the id of another
 * **Security:** Over HTTP/2, `req.session.destroy()` ends the session. It did nothing, so a user who had logged out stayed logged in. `isNew` and `onTimeout` of a session work too
+* **Security:** `redirectTo` and `redirectToAction` throw an `ArgumentError` if a value of `params` makes a part of the path empty, `.` or `..`. A user who chose such a value could lead others to another route
+* **Security:** A connection over HTTP/1, or a response over HTTP/2, is closed if the client takes nothing of a response for a minute. Such a client could keep the request open, and what its `shutdownHooks` release in use. Set `stallTimeout` of `AngelHttp` or `AngelHttp2` for another time, or to `null` for none
 * **Security:** Over HTTP/2, a stream sent as a response, such as a file, is read as fast as the client takes it, and cancelled if the client leaves. It was read into memory, so slow clients could use up the server's memory
 * **Security:** Over HTTP/2, `req.hostname` and `req.uri` are of the `:authority`, also if the request has another `Host`. With both, a client could reach another app of a `HostnameRouter` than the one a proxy had checked
 * **Security:** Over HTTP/1, `req.hostname` is of the full URL that a client may send as its target, also if the request has another `Host`. With both, a client could reach another app of a `HostnameRouter` than the one a proxy had checked
@@ -61,7 +65,7 @@
 * **HTTP/2 push:** `push` accepts a path with a query. The `?` was encoded as part of the path
 * **`HostnameRouter`:** The handlers of an app use its own views, serializer, encoders, controllers and named routes, or, where it has none, those of the main app. They always used the main app's. A handler can still turn compression off with `res.encoders.clear()`. `redirect` with a list looks for a route of that name or path in each app before it tries wildcards
 * **`HostnameRouter`:** The handlers of an app are injected with what its own `container` and `configuration` have, or, where they have none, those of the main app. They got the main app's, such as its database, or a `500`
-* **`HostnameRouter`:** The `responseFinalizers` of an app run for its responses, before those of the main app, and its `errorHandler`, if set, answers the errors of its handlers and finalizers. Both were ignored
+* **`HostnameRouter`:** The `responseFinalizers` of an app run for its responses, before those of the main app, and its `errorHandler`, if set, answers the errors of its handlers and finalizers. Both were ignored. If one of its finalizers fails, those of the main app run for the error page
 * **HTTP/2:** `AngelHttp2` starts on a hostname, such as `localhost`. Only IP addresses worked
 * **Injection:** The handlers of a mounted app, or of one of a `HostnameRouter`, are injected if only that app has a `reflector`. They were a `500`
 * **Injection:** Handlers that return a new function with injected parameters for each request no longer use more and more memory. What you set in `app.preContained` yourself is kept

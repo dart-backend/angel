@@ -120,19 +120,24 @@ abstract class ResponseContext<RawResponse>
     );
   }
 
-  bool _finalizersStarted = false;
+  /// The apps whose finalizers ran for this response, or began to.
+  @internal
+  final Set<Angel> finalizedApps = Set.identity();
+
+  bool _isFinalizing = false;
 
   /// Whether [Angel.responseFinalizers] have yet to run for this response.
   bool get hasPendingFinalizers =>
-      !_finalizersStarted && correspondingRequest != null && _hasFinalizers;
+      !_isFinalizing && correspondingRequest != null && _hasFinalizers;
 
-  bool get _hasFinalizers =>
-      (app?.responseFinalizers.isNotEmpty ?? false) ||
-      answeringApps.any((app) => app.responseFinalizers.isNotEmpty);
+  bool get _hasFinalizers => [...answeringApps, ?app].any(
+    (app) => app.responseFinalizers.isNotEmpty && !finalizedApps.contains(app),
+  );
 
   /// Runs [Angel.responseFinalizers] for this response, at most once: those of
   /// the app of a `HostnameRouter` that answers it, if any, and then those of
-  /// [app].
+  /// [app]. If one fails, those of the apps after its own run for the error
+  /// page instead.
   ///
   /// Buffered responses run them once the handler is done, so they can read
   /// and rewrite [buffer]. Unbuffered responses run them just before headers
@@ -142,10 +147,10 @@ abstract class ResponseContext<RawResponse>
   /// run on a [detach]ed response.
   Future<void> runFinalizers([RequestContext? request]) async {
     var req = request ?? correspondingRequest;
-    if (_finalizersStarted || req == null || app == null || !_hasFinalizers) {
+    if (_isFinalizing || req == null || app == null || !_hasFinalizers) {
       return;
     }
-    _finalizersStarted = true;
+    _isFinalizing = true;
     // Locked by a handler that closed this, as by returning a value.
     var locked = switch (buffer) {
       _LockableBytesBuilderImpl builder when builder._closed => builder,
@@ -159,6 +164,7 @@ abstract class ResponseContext<RawResponse>
       if (isBuffered) reopenBuffer();
       rethrow;
     } finally {
+      _isFinalizing = false;
       locked?._closed = true;
     }
   }
@@ -696,7 +702,9 @@ abstract class ResponseContext<RawResponse>
 
   /// Redirects to the given named [Route], of the app or of a router mounted
   /// on it, by its path from the root of the site. The values of [params] are
-  /// encoded, so do not encode them.
+  /// encoded, so do not encode them. Throws an [ArgumentError] if one makes a
+  /// segment of the path empty, `.` or `..`, which would lead to another route.
+  /// An optional parameter that is empty is left out.
   Future<void> redirectTo(String name, [Map? params, int? code]) async {
     if (!isOpen) throw closed();
     Route? findRoute(Router r) {
@@ -716,21 +724,44 @@ abstract class ResponseContext<RawResponse>
     var matched = _apps.map(findRoute).nonNulls.firstOrNull;
 
     if (matched != null) {
-      await redirect(
-        _absolutePath([matched.makeUri(_encodedParams(params))]),
-        code: code,
-      );
+      await redirect(_absolutePath([_pathOf(matched, params)]), code: code);
       return;
     }
 
     throw ArgumentError.notNull('Route to redirect to ($name)');
   }
 
-  /// [params] with their values encoded as segments of a path.
-  static Map<String, dynamic> _encodedParams(Map? params) => {
-    for (var MapEntry(:key, :value) in (params ?? const {}).entries)
-      key.toString(): Uri.encodeComponent('$value'),
-  };
+  /// The path of [route] with [params], whose values are encoded as segments of
+  /// it. Fails if one makes a segment that leads to another path: a browser takes
+  /// `.` and `..` for a step to one, also if encoded, and an empty one is lost.
+  static String _pathOf(Route route, Map? params) {
+    // Which no encoded value has.
+    const empty = '\u0000';
+    var encoded = <String, dynamic>{
+      for (var MapEntry(:key, :value) in (params ?? const {}).entries)
+        if ('$value'.isNotEmpty)
+          '$key': Uri.encodeComponent('$value')
+        else if (!_isOptional(route, '$key'))
+          '$key': empty,
+    };
+    var path = route.makeUri(encoded);
+    for (var segment in path.split('/')) {
+      if (segment == empty || segment == '.' || segment == '..') {
+        throw ArgumentError.value(
+          params,
+          'params',
+          'A value makes a segment of the path "${route.path}" empty, "." or '
+              '".."',
+        );
+      }
+    }
+    return path.replaceAll(empty, '');
+  }
+
+  /// Whether [route] has [name] as an optional parameter, such as `:name?` or
+  /// `:name?([0-9]+)`.
+  static bool _isOptional(Route route, String name) =>
+      route.path.contains(':$name?');
 
   /// The path of [parts], under the [mountPath], from the root of the site, as a
   /// relative one would depend on the path of the request. What cannot be in
@@ -754,7 +785,8 @@ abstract class ResponseContext<RawResponse>
 
   /// Redirects to the given [Controller] action, by its path from the root of
   /// the site. Throws an [ArgumentError] if a parameter of its path is missing
-  /// from [params], whose values are encoded, so do not encode them.
+  /// from [params], whose values are encoded, so do not encode them, or makes a
+  /// segment of the path empty, `.` or `..`.
   Future<void> redirectToAction(String action, [Map? params, int? code]) {
     if (!isOpen) throw closed();
     // UserController@show
@@ -784,14 +816,16 @@ abstract class ResponseContext<RawResponse>
       );
     }
 
-    final encoded = _encodedParams(params);
     // Which may have parameters too.
-    final head = Route<Object>(
-      controller.findExpose(owner.container.reflector)!.path.toString(),
-      method: '*',
-      handlers: const [],
-    ).makeUri(encoded);
-    final tail = matched.makeUri(encoded);
+    final head = _pathOf(
+      Route<Object>(
+        controller.findExpose(owner.container.reflector)!.path.toString(),
+        method: '*',
+        handlers: const [],
+      ),
+      params,
+    );
+    final tail = _pathOf(matched, params);
     return redirect(_absolutePath([head, tail]), code: code);
   }
 

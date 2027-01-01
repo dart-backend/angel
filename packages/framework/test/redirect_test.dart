@@ -25,6 +25,7 @@ class _Users extends Controller {
 /// The `Location` of redirects to routes, from a page deep in the site.
 void main() {
   late Angel app;
+  var redirects = 0;
   setUp(() async {
     app = Angel();
     await app.configure(_Teams().configureServer);
@@ -42,8 +43,10 @@ void main() {
   Future<(int, String?)> redirect(
     Future<void> Function(ResponseContext res) handler,
   ) async {
-    app.get('/a/b/c', (req, res) => handler(res));
-    var request = MockHttpRequest('GET', Uri(path: '/a/b/c'));
+    // Another for each, as the first route of a path answers.
+    var path = '/a/b/c${++redirects}';
+    app.get(path, (req, res) => handler(res));
+    var request = MockHttpRequest('GET', Uri(path: path));
     await request.close();
     await AngelHttp(app).handleRequest(request);
     return (
@@ -80,6 +83,60 @@ void main() {
       expect(location, isNot(matches(r'^/[\\/\s]')));
     }
   });
+
+  test('an empty parameter cannot lead to another route', () async {
+    app.get('/:tenant/settings', (req, res) => 's').name = 'settings';
+    var member = '${_nameOf(app, _Teams)}@member';
+    for (var redirectTo in <Future<void> Function(ResponseContext)>[
+      (res) => res.redirectTo('settings', {'tenant': ''}),
+      (res) => res.redirectTo('person', {'name': ''}),
+      (res) => res.redirectTo('members', {'team': ''}),
+      (res) => res.redirectToAction(member, {'club': '', 'id': 7}),
+      (res) => res.redirectToAction(member, {'club': 'a', 'id': ''}),
+    ]) {
+      expect(await redirect(redirectTo), (500, null));
+    }
+  });
+
+  for (var pattern in ['', '([0-9]+)']) {
+    test('an empty optional parameter $pattern is left out', () async {
+      app.get('/posts/:page?$pattern', (req, res) => 'posts').name = 'posts';
+      for (var (page, location) in [('', '/posts'), ('7', '/posts/7')]) {
+        expect(
+          await redirect((res) => res.redirectTo('posts', {'page': page})),
+          (302, location),
+        );
+      }
+    });
+  }
+
+  test('an empty parameter of a pattern that is not optional fails', () async {
+    app.get('/posts/:page([0-9]+)', (req, res) => 'posts').name = 'posts';
+    expect(await redirect((res) => res.redirectTo('posts', {'page': ''})), (
+      500,
+      null,
+    ));
+  });
+
+  for (var value in ['..', '.']) {
+    test('a parameter of $value cannot lead to another route', () async {
+      app.get('/people/:name/edit', (req, res) => 'edit').name = 'edit';
+      app.get('/files/.:name', (req, res) => 'file').name = 'file';
+      var member = '${_nameOf(app, _Teams)}@member';
+      for (var redirectTo in <Future<void> Function(ResponseContext)>[
+        (res) => res.redirectTo('edit', {'name': value}),
+        (res) => res.redirectTo('members', {'team': value}),
+        (res) => res.redirectToAction(member, {'club': value, 'id': 7}),
+        if (value == '.') (res) => res.redirectTo('file', {'name': value}),
+      ]) {
+        expect(await redirect(redirectTo), (500, null));
+      }
+      expect(
+        await redirect((res) => res.redirectTo('edit', {'name': 'a$value'})),
+        (302, '/people/a$value/edit'),
+      );
+    });
+  }
 
   for (var (action, params, location) in [
     ('list', null, '/users/list'),

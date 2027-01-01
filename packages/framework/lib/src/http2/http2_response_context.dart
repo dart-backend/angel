@@ -7,6 +7,7 @@ import 'package:http2/transport.dart';
 import 'package:meta/meta.dart';
 
 import '../core/queued_writes.dart';
+import 'body_pump.dart';
 import 'default_headers.dart';
 import 'http2_request_context.dart';
 import 'http2_session.dart';
@@ -45,12 +46,17 @@ class Http2ResponseContext extends ResponseContext<ServerTransportStream> {
   @internal
   final DefaultResponseHeaders? defaultHeaders;
 
+  /// How long the client may take nothing of what waits for it; see
+  /// `AngelHttp2.stallTimeout`.
+  final Duration? stallTimeout;
+
   /// Creates the response to be sent on [stream].
   Http2ResponseContext(
     Angel? app,
     ServerTransportStream stream,
     this._req, {
     @internal this.defaultHeaders,
+    this.stallTimeout = const Duration(seconds: 60),
   }) : _raw = stream is _EndNotingStream ? stream._stream : stream,
        stream = endNoting(stream) {
     this.app = app;
@@ -328,20 +334,29 @@ class Http2ResponseContext extends ResponseContext<ServerTransportStream> {
     }
   }
 
+  /// How much was sent without a [_pump].
+  int _sentDirectly = 0;
+
   /// Sends [data], encoded if it is to be: through the [_pump], if streams are
-  /// being added.
+  /// being added, or much is written.
   void _send(List<int> data) {
     var pump = _pump;
-    if (pump == null) {
-      if (!clientLeft(_raw)) stream.sendData(data);
+    if (pump != null) return pump.add(data);
+    if (clientLeft(_raw)) return;
+    _sentDirectly += data.length;
+    if (_sentDirectly <= BodyPump.threshold) {
+      stream.sendData(data);
     } else {
-      pump.add(data);
+      (_pump = BodyPump(stream, stallTimeout)).add(data);
     }
   }
 
-  /// What sends the body while streams are added (see [addStream]), and after
+  /// What sends the body while streams are added (see [addStream]), or once more
+  /// than a little is written, and after
   /// that if the client left meanwhile, to drop what is written.
-  _BodyPump? _pump;
+  BodyPump? get _pump => (stream as _EndNotingStream)._pump;
+
+  set _pump(BodyPump? pump) => (stream as _EndNotingStream)._pump = pump;
 
   @override
   int get unsentLength => _queued.byteLength + super.unsentLength;
@@ -397,7 +412,7 @@ class Http2ResponseContext extends ResponseContext<ServerTransportStream> {
     }
     if (pump == null) {
       try {
-        pump = _pump = _BodyPump(stream);
+        pump = _pump = BodyPump(stream, stallTimeout);
       } catch (_) {
         source.drop();
         rethrow;
@@ -413,10 +428,17 @@ class Http2ResponseContext extends ResponseContext<ServerTransportStream> {
 
   /// Sends what was written while [pump], which is done, sent the rest. If the
   /// client left, it stays, to drop what is written.
-  void _endPump(_BodyPump pump) {
+  void _endPump(BodyPump pump) {
     if (!identical(_pump, pump) || pump.isGone) return;
     _pump = null;
-    pump.late.forEach(_send);
+    _sentDirectly = 0;
+    for (var message in pump.late) {
+      if (message is DataStreamMessage && !message.endStream) {
+        _send(message.bytes);
+      } else {
+        stream.outgoingMessages.add(message);
+      }
+    }
   }
 
   @override
@@ -459,14 +481,17 @@ class Http2ResponseContext extends ResponseContext<ServerTransportStream> {
       _flushQueued();
       // Flushes the compression trailer, if any.
       _encoderSink?.close();
-      var pump = _pump;
-      if (pump != null) {
-        // A stream added is not waited for, as by a handler that did not.
+      // A stream added is not waited for, as by a handler that did not.
+      if (_pump != null) {
         _isClosed = true;
+        // Though the stream is only once all is sent.
+        _ended[_raw] = true;
+      }
+      for (var pump = _pump; pump != null && !pump.isGone; pump = _pump) {
         await pump.finish();
         _endPump(pump);
       }
-      await stream.outgoingMessages.close();
+      await BodyPump.end(stream, stallTimeout);
     }
 
     _isClosed = true;
@@ -524,10 +549,17 @@ class Http2ResponseContext extends ResponseContext<ServerTransportStream> {
     }
 
     var s = stream.push(h);
-    var r = Http2ResponseContext(app, s, _req, defaultHeaders: defaultHeaders)
-      .._isPush = true
-      .._pushMethod = method
-      .._targetUri = targetUri;
+    var r =
+        Http2ResponseContext(
+            app,
+            s,
+            _req,
+            defaultHeaders: defaultHeaders,
+            stallTimeout: stallTimeout,
+          )
+          .._isPush = true
+          .._pushMethod = method
+          .._targetUri = targetUri;
     _pushes.add(r);
     return r;
   }
@@ -546,142 +578,6 @@ class _StreamDataSink implements Sink<List<int>> {
   void close() {}
 }
 
-/// Sends data on an HTTP/2 stream while streams are added to its response,
-/// which it pauses while the stream takes no more, as `outgoingMessages` tells
-/// only what is added to it as a stream.
-class _BodyPump {
-  final StreamController<StreamMessage> _messages = StreamController();
-
-  /// Completes once all is sent, or the client left.
-  late final Future<void> sent;
-
-  final Map<StreamSubscription<List<int>>, Completer<void>> _sources =
-      Map.identity();
-
-  /// How many streams are being added.
-  int _active = 0;
-
-  bool _isEnding = false, _isGone = false, _isDone = false;
-
-  /// Whether no stream is being added.
-  bool get isIdle => _active == 0;
-
-  /// Whether [finish] was called.
-  bool get isEnding => _isEnding;
-
-  /// Whether the client left before all was sent.
-  bool get isGone => _isGone;
-
-  /// What was written once this was ending, to be sent after it.
-  final List<List<int>> late = [];
-
-  /// Fails if the client left, or something else is added to the stream.
-  _BodyPump(ServerTransportStream stream) {
-    _messages
-      ..onPause = () {
-        for (var source in _sources.keys) {
-          source.pause();
-        }
-      }
-      ..onResume = () {
-        for (var source in _sources.keys) {
-          source.resume();
-        }
-      }
-      ..onCancel = () {
-        // Called once all is sent too, just before it is done: see [finish].
-        if (_isEnding) return;
-        _isGone = true;
-        _cancelSources();
-      };
-    sent = stream.outgoingMessages.addStream(
-      _messages.stream.transform(
-        StreamTransformer.fromHandlers(
-          handleDone: (sink) {
-            _isDone = true;
-            sink.close();
-          },
-        ),
-      ),
-    );
-  }
-
-  void add(List<int> data) {
-    if (_isGone) return;
-    if (_isEnding) {
-      late.add(data);
-    } else {
-      _messages.add(DataStreamMessage(data));
-    }
-  }
-
-  /// Gives each chunk of [source] to [write], pausing it as needed. Completes
-  /// once it is done, or cancelled, and fails with its first error.
-  Future<void> addStream(
-    Stream<List<int>> source,
-    void Function(List<int> data) write,
-  ) {
-    if (_isGone) {
-      source.drop();
-      return Future.value();
-    }
-    var done = Completer<void>();
-    late final StreamSubscription<List<int>> sub;
-    void end([Object? error, StackTrace? stackTrace]) {
-      if (done.isCompleted) return;
-      _sources.remove(sub);
-      _active--;
-      if (error == null) {
-        done.complete();
-      } else {
-        done.completeError(error, stackTrace);
-      }
-    }
-
-    sub = source.listen(
-      (data) {
-        try {
-          write(data);
-        } catch (e, st) {
-          sub.cancel().ignore();
-          end(e, st);
-        }
-      },
-      onError: end,
-      onDone: end,
-      cancelOnError: true,
-    );
-    // Not if it throws, as for a stream that was listened to already.
-    _active++;
-    _sources[sub] = done;
-    if (_messages.isPaused) sub.pause();
-    return done.future;
-  }
-
-  /// Cancels the streams being added, and waits until what was written is
-  /// sent, or the client left.
-  Future<void> finish() async {
-    if (!_isGone && !_isEnding) {
-      _isEnding = true;
-      _cancelSources();
-      _messages.close().ignore();
-    }
-    await sent;
-    if (!_isDone) _isGone = true;
-  }
-
-  void _cancelSources() {
-    var sources = Map.of(_sources);
-    _sources.clear();
-    sources.forEach((source, done) {
-      source.cancel().ignore();
-      if (done.isCompleted) return;
-      _active--;
-      done.complete();
-    });
-  }
-}
-
 /// The [Http2ResponseContext.stream] of [_stream]: [_stream] itself, but
 /// that it notes when it is ended.
 class _EndNotingStream extends ServerTransportStream {
@@ -690,8 +586,13 @@ class _EndNotingStream extends ServerTransportStream {
   @override
   late final StreamSink<StreamMessage> outgoingMessages = _EndingSink(
     _stream.outgoingMessages,
+    () => _pump,
     () => Http2ResponseContext._ended[_stream] = true,
   );
+
+  /// What sends the body of the response, if that is large or a stream: what is
+  /// added to this goes through it too, as [_stream] takes nothing else then.
+  BodyPump? _pump;
 
   /// Whether [_stream] takes no more, as it was ended, or its client left.
   bool _isClosed = false;
@@ -735,9 +636,10 @@ class _EndNotingStream extends ServerTransportStream {
 /// added. Of a stream added, a message is noted as [_sink] takes it.
 class _EndingSink implements StreamSink<StreamMessage> {
   final StreamSink<StreamMessage> _sink;
+  final BodyPump? Function() _pump;
   final void Function() _onEnd;
 
-  _EndingSink(this._sink, this._onEnd);
+  _EndingSink(this._sink, this._pump, this._onEnd);
 
   StreamMessage _noted(StreamMessage message) {
     if (message.endStream) _onEnd();
@@ -746,21 +648,29 @@ class _EndingSink implements StreamSink<StreamMessage> {
 
   @override
   void add(StreamMessage event) {
-    _sink.add(event);
+    if (_pump() case var pump?) {
+      pump.addMessage(event);
+    } else {
+      _sink.add(event);
+    }
     _noted(event);
   }
 
   @override
-  void addError(Object error, [StackTrace? stackTrace]) =>
-      _sink.addError(error, stackTrace);
+  void addError(Object error, [StackTrace? stackTrace]) => _pump() == null
+      ? _sink.addError(error, stackTrace)
+      : _pump()!.addError(error, stackTrace);
 
   @override
   Future addStream(Stream<StreamMessage> stream) =>
-      _sink.addStream(stream.map(_noted));
+      _pump()?.addStream(stream, add) ?? _sink.addStream(stream.map(_noted));
 
   @override
   Future close() {
-    var closed = _sink.close();
+    var pump = _pump();
+    var closed = pump == null || pump.isGone
+        ? _sink.close()
+        : pump.finish().then((_) => _sink.close());
     _onEnd();
     return closed;
   }

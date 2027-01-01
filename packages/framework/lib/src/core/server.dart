@@ -19,6 +19,7 @@ import 'annotation_handlers.dart';
 import 'controller.dart';
 import 'env.dart';
 import 'hooked_service.dart';
+import 'hostname_router.dart';
 import 'request_context.dart';
 import 'response_context.dart';
 import 'routable.dart';
@@ -353,6 +354,9 @@ class Angel extends Routable {
     var start = _AppStart(this);
     var started = Set<Angel>.identity();
     try {
+      // Before the hooks run too, so that an app that closes meanwhile leaves
+      // open what this one is to use.
+      HostnameRouter.attachRouters(this, this);
       while (true) {
         var fresh = [
           for (var app in _withMounted)
@@ -370,6 +374,8 @@ class Angel extends Routable {
             app._hasStarted = true;
             app._runs.clear();
           }
+          // Those of routes that the hooks added.
+          HostnameRouter.attachRouters(this, this);
           start.ended.complete();
           return start;
         }
@@ -404,9 +410,21 @@ class Angel extends Routable {
   @internal
   bool get isInStartupHook => _withMounted.any((app) => app._isStartingAround);
 
+  /// Whether the caller [isInStartupHook], or handles a request to a server that
+  /// such a hook started (see [runOutsideStart]), which the hook may wait for.
+  @internal
+  bool get mayBeAwaitedByStartupHook {
+    var run = _HookRun.current ?? Zone.current[_servedFromZoneKey] as _HookRun?;
+    return _withMounted.any((app) => app._isStartingIn(run));
+  }
+
   /// Whether this app is in a start, as of a driver, that no stop has ended.
   @internal
   bool get isStarted => _startsIn.isNotEmpty;
+
+  /// How many starts this app is in, as [isStarted].
+  @internal
+  int get startCount => _startsIn.length;
 
   /// What completes, without an error, once the first start of this app is done
   /// or has failed, if none is done yet. Not for the caller to wait for if that
@@ -430,11 +448,28 @@ class Angel extends Routable {
   /// The zone value of the [_HookRun] whose startup hooks run in the zone.
   static final Object _startingZoneKey = Object();
 
+  /// Runs [body], which serves requests, as no part of the startup hook that may
+  /// have called it: they wait for the start of an app, as others do.
+  @internal
+  static T runOutsideStart<T>(T Function() body) => runZoned(
+    body,
+    zoneValues: {
+      _startingZoneKey: null,
+      _servedFromZoneKey: _HookRun.current ?? Zone.current[_servedFromZoneKey],
+    },
+  );
+
+  /// The zone value of the [_HookRun] that [runOutsideStart] was called in.
+  static final Object _servedFromZoneKey = Object();
+
   /// Whether the caller is part of the start that runs the hooks of this app
   /// now, as a hook of it is: then it cannot wait for them, as they, or
   /// those run with them, wait for it.
-  bool get _isStartingAround {
-    var start = _HookRun.current?.start;
+  bool get _isStartingAround => _isStartingIn(_HookRun.current);
+
+  /// Whether [run] is part of the start that runs the hooks of this app now.
+  bool _isStartingIn(_HookRun? run) {
+    var start = run?.start;
     while (start != null) {
       if (identical(start, _startingBy)) return true;
       start = start.outer;
@@ -814,7 +849,8 @@ class Angel extends Routable {
   /// resource, as a database pool. One that fails is logged, and the first
   /// error fails the returned future, once all are closed and this app's
   /// state is cleared. It does not run the [shutdownHooks]: a driver runs
-  /// them first, with [runShutdownHooks].
+  /// them first, with [runShutdownHooks]. Those of an app that only a
+  /// `HostnameRouter` of this one has do run, as that app is stopped.
   ///
   /// An app, and a service, closes once in a call, though it is mounted, or
   /// used, at several paths or by several apps, and its failure is logged
@@ -1025,6 +1061,11 @@ class Angel extends Routable {
     Object? error;
     StackTrace? errorTrace;
     await Future.wait([
+      // Of a close that no shutdown hooks ran before.
+      HostnameRouter.release(this).catchError((Object e, StackTrace st) {
+        error ??= e;
+        errorTrace ??= st;
+      }),
       for (var service in List.of(services.values))
         run.closeService(service, logger, serviceCloseTimeout).catchError((
           Object e,

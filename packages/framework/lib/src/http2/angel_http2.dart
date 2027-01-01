@@ -9,6 +9,7 @@ import 'package:angel3_mock_request/angel3_mock_request.dart';
 
 import '../http/connections.dart';
 import '../http/headers.dart';
+import 'body_pump.dart';
 import 'default_headers.dart';
 import 'http2_request_context.dart';
 import 'http2_response_context.dart';
@@ -74,6 +75,27 @@ class AngelHttp2
   /// without bound. Defaults to 20 minutes, like `dart:io`'s `HttpServer`.
   final Duration sessionTimeout;
 
+  /// How long a client may take nothing of a response that waits for it, before
+  /// its stream is reset, so that it cannot keep the request open, and what its
+  /// `shutdownHooks` release in use. `null` waits for as long as it is connected.
+  ///
+  /// The time that a handler, or a stream that it sends, has nothing to send does
+  /// not count. Each 64 KB that the client takes starts it again, so the default
+  /// of a minute is enough at about 1 KB per second. A client may have a much
+  /// larger flow control window, which it may open again only once half of it is
+  /// read: raise this if such clients are slow.
+  ///
+  /// It is that of the HTTP/1 connections of `allowHttp1` too: see
+  /// [AngelHttp.stallTimeout].
+  Duration? get stallTimeout => _stallTimeout;
+
+  set stallTimeout(Duration? value) {
+    _stallTimeout = value;
+    _http?.stallTimeout = value;
+  }
+
+  Duration? _stallTimeout = const Duration(seconds: 60);
+
   static const Duration _maxPruneInterval = Duration(minutes: 1);
 
   /// The socket the server listens on, or `null` before it has started.
@@ -89,7 +111,7 @@ class AngelHttp2
   ) : super(app, serverGenerator, useZone: useZone) {
     if (allowHttp1) {
       final http = _http = AngelHttp(app, useZone: useZone);
-      onHttp1.listen(http.handleRequest);
+      Angel.runOutsideStart(() => onHttp1.listen(http.handleRequest));
     }
   }
 
@@ -319,7 +341,7 @@ class AngelHttp2
     } else if (!pending.closed) {
       pending.closed = true;
       if (pending.sent) {
-        return response.outgoingMessages.close();
+        return _endBody(response, pending.pump);
       }
       pending.sent = true;
       response.sendHeaders(_headersOf(pending), endStream: true);
@@ -436,6 +458,7 @@ class AngelHttp2
         response,
         correspondingRequest,
         defaultHeaders: _http2Defaults,
+        stallTimeout: stallTimeout,
       )
       ..serializer = (app.serializer ?? json.encode)
       ..encoders.addAll(app.encoders);
@@ -507,7 +530,16 @@ class AngelHttp2
       pending.sent = true;
       response.sendHeaders(_headersOf(pending));
     }
-    response.sendData(data);
+    var pump = pending.pump;
+    if (pump == null && data.length > BodyPump.threshold) {
+      pump = pending.pump = BodyPump(response, stallTimeout);
+    }
+    pump == null ? response.sendData(data) : pump.add(data);
+  }
+
+  Future<void> _endBody(ServerTransportStream response, BodyPump? pump) async {
+    await pump?.finish();
+    await BodyPump.end(response, stallTimeout);
   }
 }
 
@@ -516,6 +548,9 @@ class _PendingHeaders {
   final Map<String, String> headers = {};
   final List<Cookie> cookies = [];
   bool sent = false, closed = false;
+
+  /// What sends the body, if that is large.
+  BodyPump? pump;
 
   List<Header> toHeaders(DefaultResponseHeaders defaults) => [
     Header.ascii(':status', statusCode.toString()),

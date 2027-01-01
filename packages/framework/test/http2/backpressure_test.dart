@@ -60,6 +60,7 @@ void main() {
         ..usePrivateKey('dev.key', password: 'dartdart')
         ..setAlpnProtocols(['h2'], true),
     )..closeTimeout = const Duration(seconds: 1);
+    driver.stallTimeout = const Duration(milliseconds: 500);
     var server = await driver.startServer();
     socket = await SecureSocket.connect(
       '127.0.0.1',
@@ -250,6 +251,162 @@ void main() {
     });
     expect(String.fromCharCodes(await bodyOf(request())), '1');
     expect(events.hasListener, isFalse);
+    expect(errors, isEmpty);
+  });
+
+  for (var size in [_mb, 65535 + 1000]) {
+    test('a client that takes nothing of a response of $size bytes that ended '
+        'is cut off', () async {
+      var closed = Completer<void>();
+      app.get('/', (req, res) async {
+        req.shutdownHooks.add(closed.complete);
+        unawaited(res.addStream(Stream.value(Uint8List(size))));
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      });
+      var messages = StreamIterator(request().incomingMessages);
+      expect(await messages.moveNext(), isTrue);
+      await closed.future.timeout(const Duration(seconds: 5));
+      await expectLater(() async {
+        while (await messages.moveNext()) {}
+      }(), throwsA(isA<StreamTransportException>()));
+      expect(errors, isEmpty);
+    });
+  }
+
+  var ways = <String, FutureOr<void> Function(ResponseContext)>{
+    'a large write': (res) => res.add(Uint8List(_mb)),
+    'small writes': (res) {
+      for (var i = 0; i < 256; i++) {
+        res.add(Uint8List(4096));
+      }
+    },
+    'a value': (res) => res.json('a' * (_mb - 2)),
+    'a buffer': (res) {
+      res.useBuffer();
+      res.add(Uint8List(_mb));
+    },
+    'an awaited stream': (res) => res.addStream(Stream.value(Uint8List(_mb))),
+    'an awaited endless stream': (res) => res.addStream(source(1 << 40)),
+  };
+  for (var MapEntry(key: way, value: respond) in ways.entries) {
+    test('a client that takes nothing of $way is cut off', () async {
+      var closed = Completer<void>();
+      app.get('/', (req, res) async {
+        req.shutdownHooks.add(closed.complete);
+        await respond(res);
+      });
+      var messages = StreamIterator(request().incomingMessages);
+      expect(await messages.moveNext(), isTrue);
+      await closed.future.timeout(const Duration(seconds: 5));
+      await expectLater(() async {
+        while (await messages.moveNext()) {}
+      }(), throwsA(isA<StreamTransportException>()));
+      expect(errors, isEmpty);
+    });
+
+    if (way.contains('endless')) continue;
+    test('a client that is slow to take $way is not', () async {
+      app.get('/', (req, res) async => await respond(res));
+      var length = 0;
+      await for (var message in request().incomingMessages) {
+        if (message is DataStreamMessage) length += message.bytes.length;
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(length, _mb);
+      expect(errors, isEmpty);
+    });
+  }
+
+  for (var size in [1000, 100000, _mb]) {
+    var rawWays = <String, Future<void> Function(Http2ResponseContext)>{
+      'trailers': (res) async => res.stream.sendHeaders([
+        Header.ascii('x-end', 'raw'),
+      ], endStream: true),
+      'data': (res) async => res.stream.sendData('raw'.codeUnits),
+      'data, and more of the response': (res) async {
+        res.stream.sendData('ra'.codeUnits);
+        res.write('w');
+      },
+      'the last data': (res) async =>
+          res.stream.sendData('raw'.codeUnits, endStream: true),
+      'a stream': (res) => res.stream.outgoingMessages.addStream(
+        Stream.value(DataStreamMessage('raw'.codeUnits)),
+      ),
+      'data, detached': (res) async {
+        var stream = res.detach()..sendData('raw'.codeUnits);
+        await stream.outgoingMessages.close();
+      },
+      'trailers, detached': (res) async => res.detach().sendHeaders([
+        Header.ascii('x-end', 'raw'),
+      ], endStream: true),
+    };
+    for (var MapEntry(key: way, value: send) in rawWays.entries) {
+      test('a handler can send $way itself after $size bytes', () async {
+        app.get('/', (req, res) async {
+          res.add(Uint8List(size));
+          await send(res as Http2ResponseContext);
+        });
+        var body = BytesBuilder();
+        var trailer = '';
+        await for (var message in request().incomingMessages.timeout(
+          const Duration(seconds: 5),
+        )) {
+          switch (message) {
+            case DataStreamMessage(:var bytes):
+              body.add(bytes);
+            case HeadersStreamMessage(:var headers) when body.isNotEmpty:
+              trailer = String.fromCharCodes(headers.single.value);
+          }
+        }
+        var bytes = body.takeBytes();
+        expect(String.fromCharCodes(bytes.skip(size)) + trailer, 'raw');
+        expect(errors, isEmpty);
+      });
+    }
+  }
+
+  test('a client may take nothing for ever without a stallTimeout', () async {
+    driver.stallTimeout = null;
+    app.get('/', (req, res) => res.addStream(source(_mb)));
+    var messages = StreamIterator(request().incomingMessages);
+    expect(await messages.moveNext(), isTrue);
+    await Future<void>.delayed(const Duration(seconds: 1));
+    var length = 0;
+    while (await messages.moveNext()) {
+      if (messages.current case DataStreamMessage(:var bytes)) {
+        length += bytes.length;
+      }
+    }
+    expect(length, _mb);
+  });
+
+  test('a stream that has nothing to send for long is not cut off', () async {
+    app.get('/', (req, res) async {
+      Stream<List<int>> events() async* {
+        yield '1'.codeUnits;
+        await Future<void>.delayed(const Duration(seconds: 1));
+        yield '2'.codeUnits;
+      }
+
+      await res.addStream(events());
+    });
+    expect(String.fromCharCodes(await bodyOf(request())), '12');
+    expect(errors, isEmpty);
+  });
+
+  test('a client that is slow to take a response that ended is not', () async {
+    app.get('/', (req, res) async {
+      unawaited(res.addStream(Stream.value(Uint8List(_mb))));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    });
+    var length = 0;
+    var elapsed = Stopwatch()..start();
+    await for (var message in request().incomingMessages) {
+      if (message is DataStreamMessage) length += message.bytes.length;
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(length, _mb);
+    expect(elapsed.elapsed, greaterThan(const Duration(seconds: 1)));
     expect(errors, isEmpty);
   });
 

@@ -25,6 +25,7 @@ import 'connections.dart';
 import 'headers.dart';
 import 'http_request_context.dart';
 import 'http_response_context.dart';
+import 'http_response_sink.dart';
 
 /// Binds an [HttpServer] to an address and a port, as [HttpServer.bind] does.
 typedef ServerGeneratorType = Future<HttpServer> Function(dynamic, int);
@@ -49,6 +50,17 @@ class AngelHttp
   }
 
   final bool _secure;
+
+  /// How long a client may take nothing of a response that waits for it, before
+  /// its connection is closed, so that it cannot keep the request open, and what
+  /// its `shutdownHooks` release in use. `null` waits for as long as it is
+  /// connected.
+  ///
+  /// The time that a handler, or a stream that it sends, has nothing to send does
+  /// not count. The system buffers up to several megabytes for a client, and
+  /// takes more only once it has read a part of that: raise this if clients that
+  /// are slow download much.
+  Duration? stallTimeout = const Duration(seconds: 60);
 
   /// The default headers that [AngelHttp.custom] was given.
   final Map<String, String> _headers;
@@ -245,7 +257,16 @@ class AngelHttp
   }
 
   @override
-  Future closeResponse(HttpResponse response) => response.close();
+  Future closeResponse(HttpResponse response) {
+    var sending = _sending[response];
+    if (sending == null) return response.close();
+    return sending.then<void>((sink) async {
+      if (!sink.isDropped) await response.close();
+    });
+  }
+
+  /// What sends a large body of a buffered response, once it has.
+  final Expando<Future<HttpResponseSink>> _sending = Expando();
 
   /// The headers of each response before its handler runs: the
   /// [HttpServer.defaultResponseHeaders], at the time, of the server it is
@@ -363,7 +384,8 @@ class AngelHttp
   ]) {
     var defaults = _defaultHeaders[response] = _headersOf(response.headers);
     var context = HttpResponseContext(response, app, correspondingRequest)
-      ..defaultHeaders = defaults;
+      ..defaultHeaders = defaults
+      ..stallTimeout = stallTimeout;
     context.serializer = (app.serializer ?? json.encode);
     context.encoders.addAll(app.encoders);
     return Future<HttpResponseContext>.value(context);
@@ -426,6 +448,13 @@ class AngelHttp
       response.write(value);
 
   @override
-  void writeToResponse(HttpResponse response, List<int> data) =>
-      response.add(data);
+  void writeToResponse(HttpResponse response, List<int> data) {
+    // What is less, the system takes at once.
+    if (data.length <= 65536) return response.add(data);
+    var sink = HttpResponseSink(response, () => stallTimeout);
+    _sending[response] = sink
+        .addStream(Stream.value(data), null)
+        // If the client left, closing the response tells.
+        .then((_) => sink, onError: (_) => sink);
+  }
 }
