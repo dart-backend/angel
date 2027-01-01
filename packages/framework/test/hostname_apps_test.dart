@@ -312,4 +312,151 @@ void main() {
       test(what, () async => expect(await location(link), expected));
     }
   });
+
+  for (var finalized in [false, true]) {
+    for (var clears in [false, true]) {
+      test(
+        'a buffered response ${finalized ? 'with' : 'without'} a finalizer is '
+        '${clears ? 'not compressed if its handler says so' : 'compressed'}',
+        () async {
+          hosted.encoders['gzip'] = gzip.encoder;
+          if (finalized) {
+            hosted.responseFinalizers.add((req, res) {
+              res.headers['x-finalized'] = 'yes';
+            });
+          }
+          hosted.get('/secret', (req, res) {
+            res.useBuffer();
+            if (clears) res.encoders.clear();
+            return 'secret';
+          });
+          var rq = MockHttpRequest('GET', Uri(path: '/secret'))
+            ..headers.set('host', 'hosted.test')
+            ..headers.set('accept-encoding', 'gzip');
+          await rq.close();
+          await AngelHttp(app).handleRequest(rq);
+          var headers = rq.response.headers;
+          expect(headers.value('x-finalized'), finalized ? 'yes' : null);
+          expect(headers.value('content-encoding'), clears ? null : 'gzip');
+          var body = await rq.response.expand((data) => data).toList();
+          expect(utf8.decode(clears ? body : gzip.decode(body)), '"secret"');
+        },
+      );
+    }
+  }
+
+  for (var end in ['false', 'true', 'throw']) {
+    test('a closed buffered response is compressed if its handler ends with '
+        '$end', () async {
+      hosted
+        ..encoders['gzip'] = gzip.encoder
+        ..get('/', (req, res) async {
+          res
+            ..useBuffer()
+            ..write('text');
+          await res.close();
+          if (end == 'throw') throw StateError('late');
+          return end == 'true';
+        });
+      var rq = MockHttpRequest('GET', Uri(path: '/'))
+        ..headers.set('host', 'hosted.test')
+        ..headers.set('accept-encoding', 'gzip');
+      await rq.close();
+      await AngelHttp(app).handleRequest(rq);
+      expect(rq.response.headers.value('content-encoding'), 'gzip');
+      var body = await rq.response.expand((data) => data).toList();
+      expect(utf8.decode(gzip.decode(body)), 'text');
+    });
+  }
+
+  for (var end in ['no route', 'false', 'true', 'throw']) {
+    test('a response that the main app closed before is its own, if the hosted '
+        'one ends with $end', () async {
+      var finalized = <String>[];
+      hosted
+        ..encoders['gzip'] = gzip.encoder
+        ..responseFinalizers.add((req, res) => finalized.add('hosted'));
+      if (end != 'no route') {
+        hosted.get('/', (req, res) {
+          if (end == 'throw') throw StateError('late');
+          return end == 'true';
+        });
+      }
+      var main = Angel(logger: Logger.detached('main'))
+        ..responseFinalizers.add((req, res) => finalized.add('main'))
+        ..fallback((req, res) async {
+          res
+            ..useBuffer()
+            ..write('text');
+          await res.close();
+          return true;
+        })
+        ..fallback(HostnameRouter(apps: {'hosted.test': hosted}).handleRequest);
+      var rq = MockHttpRequest('GET', Uri(path: '/'))
+        ..headers.set('host', 'hosted.test')
+        ..headers.set('accept-encoding', 'gzip');
+      await rq.close();
+      await AngelHttp(main).handleRequest(rq);
+      expect(rq.response.headers.value('content-encoding'), isNull);
+      expect(await utf8.decoder.bind(rq.response).join(), 'text');
+      expect(finalized, ['main']);
+    });
+  }
+
+  group('the error page is of the app whose code failed:', () {
+    for (var buffered in [false, true]) {
+      for (var (where, expected) in [
+        ('hosted handler', 'hosted'),
+        ('hosted finalizer', 'hosted'),
+        ('hosted header', 'hosted'),
+        ('main finalizer', 'main'),
+        if (buffered) ('main around', 'main'),
+        ('main around, rethrown', 'hosted'),
+      ]) {
+        test('$where, ${buffered ? '' : 'un'}buffered', () async {
+          Never fail() => throw AngelHttpException.forbidden();
+          hosted
+            ..errorHandler = ((e, req, res) => res.write('hosted'))
+            ..get('/', (req, res) {
+              if (buffered) res.useBuffer();
+              if (where == 'hosted header') {
+                res.headers.putIfAbsent('x-bad', () => 'a\nb');
+              }
+              if (where == 'hosted handler' || where.endsWith('rethrown')) {
+                fail();
+              }
+              if (where == 'main around') {
+                // A closed response is sent, whatever fails after it.
+                res.write('v');
+                return false;
+              }
+              return 'v';
+            });
+          app = Angel(logger: Logger.detached('main'))
+            ..errorHandler = ((e, req, res) => res.write('main'));
+          if (where.startsWith('main around')) {
+            app.fallback(
+              around((req, res, next) async {
+                try {
+                  await next();
+                } catch (_) {
+                  rethrow;
+                }
+                if (where == 'main around') fail();
+              }),
+            );
+          }
+          app.fallback(
+            HostnameRouter(apps: {'hosted.test': hosted}).handleRequest,
+          );
+          if (where == 'hosted finalizer') {
+            hosted.responseFinalizers.add((req, res) => fail());
+          } else if (where == 'main finalizer') {
+            app.responseFinalizers.add((req, res) => fail());
+          }
+          expect((await get('/')).body, expected);
+        });
+      }
+    }
+  });
 }

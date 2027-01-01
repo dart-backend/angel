@@ -16,11 +16,15 @@ import 'server.dart';
 /// The function returned ends that. If the request is answered, the encoders
 /// stay, as a buffered response is only encoded later, and so does the container
 /// of a detached one, which its handler goes on with, as a WebSocket does.
+///
+/// Without [withEncoders], those of [res] stay as they are, as for an app that
+/// is entered again: its handler may have removed some.
 void Function({required bool isAnswered}) enterApp(
   Angel app,
   RequestContext req,
-  ResponseContext res,
-) {
+  ResponseContext res, {
+  bool withEncoders = true,
+}) {
   var hostedApps = res.hostedApps;
   res.hostedApps = [app, ...hostedApps];
   var endOverlay = req.container?.overlay(app.container);
@@ -31,7 +35,7 @@ void Function({required bool isAnswered}) enterApp(
   if (serializer == json.encode) serializer = null;
   if (serializer != null) res.serializer = serializer;
 
-  var encoders = {...app.encoders};
+  var encoders = {if (withEncoders) ...app.encoders};
   var replaced = {for (var name in encoders.keys) name: res.encoders[name]};
   res.encoders.addAll(encoders);
 
@@ -55,14 +59,19 @@ void Function({required bool isAnswered}) enterApp(
 }
 
 /// Runs [body], once the handlers of [apps], the innermost first, have answered
-/// or failed, with what they used.
+/// or failed, with what they used. Of a response that was answered, pass `false`
+/// for [withEncoders], as theirs stayed.
 Future<T> runInApps<T>(
   List<Angel> apps,
   RequestContext req,
   ResponseContext res,
-  FutureOr<T> Function() body,
-) async {
-  var leave = [for (var app in apps.reversed) enterApp(app, req, res)];
+  FutureOr<T> Function() body, {
+  bool withEncoders = true,
+}) async {
+  var leave = [
+    for (var app in apps.reversed)
+      enterApp(app, req, res, withEncoders: withEncoders),
+  ];
   try {
     return await body();
   } finally {
@@ -82,8 +91,13 @@ Future<void> finalizeInApps(RequestContext req, ResponseContext res) async {
   for (var (i, finalizers) in ofApps.indexed) {
     if (finalizers.isEmpty) continue;
     Future<void> run() async {
-      for (var finalizer in finalizers) {
-        await finalizer(req, res);
+      try {
+        for (var finalizer in finalizers) {
+          await finalizer(req, res);
+        }
+      } catch (e) {
+        res.noteFailure(e, answering.sublist(i));
+        rethrow;
       }
     }
 
@@ -91,16 +105,21 @@ Future<void> finalizeInApps(RequestContext req, ResponseContext res) async {
     if (res.hostedApps.contains(answering[i])) {
       await run();
     } else {
-      await runInApps(answering.sublist(i), req, res, run);
+      await runInApps(answering.sublist(i), req, res, run, withEncoders: false);
     }
   }
   for (var finalizer in ofMain) {
     var container = req.container;
-    if (res.hostedApps.isEmpty || container == null) {
-      await finalizer(req, res);
-    } else {
-      // Of the main app, while the handler of another runs.
-      await container.runWithoutOverlays(() async => finalizer(req, res));
+    try {
+      if (res.hostedApps.isEmpty || container == null) {
+        await finalizer(req, res);
+      } else {
+        // Of the main app, while the handler of another runs.
+        await container.runWithoutOverlays(() async => finalizer(req, res));
+      }
+    } catch (e) {
+      res.noteFailure(e, const []);
+      rethrow;
     }
   }
 }

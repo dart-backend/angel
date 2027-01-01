@@ -377,6 +377,11 @@ abstract class Driver<
   /// nothing by default.
   void removeHeader(Response response, String key) {}
 
+  /// Undoes [setHeader] for [key]: [response] has its default again, if any.
+  @internal
+  void resetHeader(Response response, String key) =>
+      removeHeader(response, key);
+
   /// Sets the content length of [response], in bytes.
   void setContentLength(Response response, int length);
 
@@ -873,14 +878,15 @@ abstract class Driver<
           });
 
       // Of an app of a HostnameRouter, if its handler failed.
-      var hosted = res.answeringApps.indexWhere((app) => app.hasErrorHandler);
+      var failed = res.appsOfFailure(e);
+      var hosted = failed.indexWhere((app) => app.hasErrorHandler);
       handleError = hosted == -1
           ? answer(app)
           : runInApps(
-              res.answeringApps.sublist(hosted),
+              failed.sublist(hosted),
               req,
               res,
-              () => answer(res.answeringApps[hosted]),
+              () => answer(failed[hosted]),
             );
     }
 
@@ -929,7 +935,14 @@ abstract class Driver<
 
     if (!res.isBuffered) {
       //if (res.isOpen) {
-      return res.close().then(cleanup);
+      var closed = res.close();
+      if (res.answeringApps.isNotEmpty) {
+        closed = closed.onError<Object>((e, st) {
+          res.noteFailure(e, res.answeringApps);
+          Error.throwWithStackTrace(e, st);
+        });
+      }
+      return closed.then(cleanup);
       //}
       //return Future.value();
     }
@@ -1006,10 +1019,15 @@ abstract class Driver<
             removeHeader(response, 'content-length');
           }
         }
-      } catch (_) {
+      } catch (e) {
+        res.noteFailure(e, res.answeringApps);
         // Nothing is sent yet, so the client gets the error instead, also if the
-        // handler has closed the response. That is not encoded as the body was.
-        removeHeader(response, 'content-encoding');
+        // handler has closed the response. That may have none of the headers
+        // that were set, and is not encoded as the body was.
+        for (var key in res.headers.keys) {
+          resetHeader(response, key);
+        }
+        resetHeader(response, 'content-encoding');
         res.reopenBuffer();
         rethrow;
       }

@@ -35,7 +35,11 @@ import 'server.dart';
 /// [start], before the server serves, and it is stopped, with its
 /// `shutdownHooks` and its services, as that app's shutdown hooks run. An app
 /// that is started already, as by a driver of its own, is left to what
-/// started it.
+/// started it, and once that has closed it, its requests are answered with a
+/// `503`.
+///
+/// A request waits while its app starts, for at most 10 seconds, after which it
+/// is answered with a `503`: a startup hook may wait for that answer.
 class HostnameRouter {
   final Map<Pattern, Angel> _apps = {};
   final Map<Pattern, FutureOr<Angel> Function()> _creators = {};
@@ -171,24 +175,46 @@ class HostnameRouter {
   /// app.fallback(router.handleRequest);
   /// ```
   ///
-  /// Without it, each starts on the first request for its hostname.
+  /// Without it, each starts on the first request for its hostname. One that
+  /// something else starts, as a driver of its own, is not waited for here, as
+  /// its startup hooks may wait for [app] to serve: the requests for it wait.
   Future<void> start(Angel app) => Future.wait([
     for (var hosted in Set<Angel>.identity()..addAll(_apps.values))
-      // In this zone, by which a startup hook is known.
-      _ensureStarted(hosted, app, Zone.current),
+      if (!_isStartedByOther(hosted))
+        // In this zone, by which a startup hook is known.
+        _ensureStarted(hosted, app, Zone.current),
   ]);
+
+  static const Duration _startLimit = Duration(seconds: 10);
+
+  /// Whether [app] is started by something else than a router, which stops it
+  /// too.
+  static bool _isStartedByOther(Angel app) =>
+      app.isStarted && (_routerStarts[app] ?? 0) == 0;
+
+  /// Whether a request of [main] need not wait for a start of [app].
+  static bool _isReady(Angel app, Angel main) =>
+      identical(app, main) ||
+      (_hosted[main]?.started.containsKey(app) ?? false) ||
+      (_isStartedByOther(app) && app.startInProgress == null);
 
   /// Starts [app], once, for the requests of [main], and stops it as the
   /// shutdown hooks of [main] run. If it fails, the next request tries again.
   static Future<void> _ensureStarted(Angel app, Angel main, Zone zone) async {
-    if (identical(app, main)) return;
+    if (_isReady(app, main)) return;
     var hosted = _hosted[main] ??= _Hosted();
-    if (hosted.started.containsKey(app)) return;
     var starting = hosted.starting[app];
     if (starting == null) {
-      // By something else, which stops it too.
-      if (app.isStarted && (_routerStarts[app] ?? 0) == 0) return;
+      if (_isStartedByOther(app)) {
+        await app.startInProgress;
+        // If it failed, this starts it.
+        return _ensureStarted(app, main, zone);
+      }
       if (main.isClosing) throw AngelHttpException.unavailable();
+      // As by a driver of its own: it cannot be started again.
+      if (app.isClosing) {
+        throw AngelHttpException.unavailable(message: 'The app is closed.');
+      }
       if (!hosted.isHooked) {
         hosted.isHooked = true;
         main.shutdownHooks.add((_) => hosted.stop());
@@ -231,7 +257,14 @@ class HostnameRouter {
       if (_matches(pattern, req.hostname)) {
         // Resolve the entire pipeline within the context of the selected app.
         var app = await _appFor(pattern);
-        if (req.app case var main?) await _ensureStarted(app, main, _zone);
+        if (req.app case var main? when !_isReady(app, main)) {
+          await _ensureStarted(app, main, _zone).timeout(
+            _startLimit,
+            onTimeout: () => throw AngelHttpException.unavailable(
+              message: 'The app is still starting.',
+            ),
+          );
+        }
 
         var r = app.optimizedRouter;
         var resolved = resolveRequest(
@@ -255,8 +288,10 @@ class HostnameRouter {
         // may not describe them.
         hostFor(req, reflectors);
         var answeringApps = res.answeringApps;
+        // One closed before is not of this app, whatever its handlers do.
+        var wasOpen = res.isOpen;
         var leave = enterApp(app, req, res);
-        res.answeringApps = res.hostedApps;
+        var hostedApps = res.answeringApps = res.hostedApps;
         var isAnswered = false;
         try {
           for (var handler in handlers) {
@@ -274,8 +309,14 @@ class HostnameRouter {
           }
           // Left to the app that uses this router.
           if (res.isOpen) res.answeringApps = answeringApps;
+        } catch (e) {
+          res.noteFailure(e, hostedApps);
+          rethrow;
         } finally {
-          leave(isAnswered: isAnswered);
+          // A handler may also have closed the response, and then continued, or
+          // failed.
+          leave(isAnswered: wasOpen && (isAnswered || !res.isOpen));
+          if (!wasOpen) res.answeringApps = answeringApps;
         }
       }
     }

@@ -73,6 +73,8 @@ class Http2RequestContext extends RequestContext<ServerTransportStream?> {
       port: socket.port,
     );
     var cookies = <Cookie>[];
+    // Whether the path is that of the server as a whole, not of `/*`.
+    var isAsterisk = false;
 
     void finalize() {
       if (c.isCompleted) return;
@@ -81,7 +83,7 @@ class Http2RequestContext extends RequestContext<ServerTransportStream?> {
           message: 'Missing :method or :path pseudo-header.',
         );
       }
-      if (req._path == '*' && req._method != 'OPTIONS') {
+      if (isAsterisk && req._method != 'OPTIONS') {
         throw AngelHttpException.badRequest(message: 'Invalid :path.');
       }
       if (app.allowMethodOverrides) {
@@ -171,6 +173,7 @@ class Http2RequestContext extends RequestContext<ServerTransportStream?> {
           if (inUri == null) {
             throw AngelHttpException.badRequest(message: 'Invalid :path.');
           }
+          isAsterisk = value == '*';
           uri = uri.replace(path: inUri.path);
           if (inUri.hasQuery) uri = uri.replace(query: inUri.query);
           req._path = routedPath(uri.path);

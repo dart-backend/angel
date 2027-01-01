@@ -361,8 +361,9 @@ class AngelHttp
     HttpResponse response, [
     HttpRequestContext? correspondingRequest,
   ]) {
-    _defaultHeaders[response] = _headersOf(response.headers);
-    var context = HttpResponseContext(response, app, correspondingRequest);
+    var defaults = _defaultHeaders[response] = _headersOf(response.headers);
+    var context = HttpResponseContext(response, app, correspondingRequest)
+      ..defaultHeaders = defaults;
     context.serializer = (app.serializer ?? json.encode);
     context.encoders.addAll(app.encoders);
     return Future<HttpResponseContext>.value(context);
@@ -407,6 +408,14 @@ class AngelHttp
   @override
   void removeHeader(HttpResponse response, String key) =>
       response.headers.removeAll(key);
+
+  @override
+  void resetHeader(HttpResponse response, String key) =>
+      HttpResponseContext.resetHeader(
+        response.headers,
+        key,
+        _defaultHeaders[response] ?? const [],
+      );
 
   @override
   void setStatusCode(HttpResponse response, int value) =>

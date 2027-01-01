@@ -5,6 +5,7 @@ import 'dart:typed_data' show BytesBuilder, Uint8List;
 
 import 'package:angel3_http_exception/angel3_http_exception.dart';
 import 'package:http_parser/http_parser.dart';
+import 'package:meta/meta.dart';
 
 import '../core/abort.dart';
 import '../core/core.dart';
@@ -26,6 +27,14 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
   /// the client would take it for the start of the next response. Or whether
   /// this answers a `HEAD` request that `dart:io` does not know for one.
   bool _omitsBody = false;
+
+  /// Whether the status that was sent is one without a body. The [statusCode]
+  /// may have changed since.
+  bool _hasBodilessStatus = false;
+
+  /// The headers that the [rawResponse] had before this one's were set.
+  @internal
+  List<(String, List<String>)> defaultHeaders = const [];
 
   /// Wraps [rawResponse], a response of [app].
   HttpResponseContext(
@@ -148,6 +157,7 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
       // If this is the first stream added to this response,
       // then add headers, status code, etc.
       validateHeaders();
+      _hasBodilessStatus = statusCode == 204 || statusCode == 304;
       _omitsBody = _hasBodilessStatus || isHeadByOverride;
       // The server would drop the connection, for want of a body.
       if (isHeadByOverride) headers.remove('content-length');
@@ -196,6 +206,26 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
     return false;
   }
 
+  /// Gives the header [name] of [headers] the value it has in [defaults], or
+  /// none.
+  @internal
+  static void resetHeader(
+    HttpHeaders headers,
+    String name,
+    List<(String, List<String>)> defaults,
+  ) {
+    name = name.toLowerCase();
+    // That of the connection, which outlasts the response.
+    if (name == HttpHeaders.connectionHeader) return;
+    headers.removeAll(name);
+    for (var (key, values) in defaults) {
+      if (key.toLowerCase() != name) continue;
+      for (var value in values) {
+        headers.add(key, value);
+      }
+    }
+  }
+
   /// Sets a header of the [rawResponse]. One that `dart:io` refuses, such as a
   /// `content-length` that is not a number, is removed, and fails the response,
   /// so that an error can be answered.
@@ -204,8 +234,10 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
       rawResponse.headers.set(name, value);
     } on Exception catch (e) {
       headers.remove(name);
-      // Those of the body that is not sent.
-      rawResponse.headers.removeAll('content-encoding');
+      // The answer to the error may have none of those set before it.
+      for (var other in headers.keys) {
+        resetHeader(rawResponse.headers, other, defaultHeaders);
+      }
       if (rawResponse.headers.contentLength != -1) {
         rawResponse.headers.contentLength = -1;
       }
@@ -379,8 +411,6 @@ class HttpResponseContext extends ResponseContext<HttpResponse> {
       return Future.error(e, st);
     }
   }
-
-  bool get _hasBodilessStatus => statusCode == 204 || statusCode == 304;
 
   /// Leaves out the length of a response that has no body: `dart:io` sends
   /// one of 0, which a cache may take for that of the file that a 304 is

@@ -262,6 +262,26 @@ abstract class ResponseContext<RawResponse>
 
   List<Angel> get _apps => [...hostedApps, app!];
 
+  (Object, List<Angel>)? _failure;
+
+  /// Notes that [error] is of the code of [apps], the innermost first, or, if
+  /// there are none, of that of [app]. Passing through other code later does not
+  /// change that.
+  @internal
+  void noteFailure(Object error, List<Angel> apps) {
+    if (!identical(_failure?.$1, error)) _failure = (error, apps);
+  }
+
+  /// Those of [hostedApps] whose code threw [e], or the error it wraps.
+  @internal
+  List<Angel> appsOfFailure(AngelHttpException e) => switch (_failure) {
+    (var error, var apps)
+        when identical(error, e) || identical(error, e.error) =>
+      apps,
+    // Of what a handler left running, if it has not returned yet.
+    _ => hostedApps,
+  };
+
   /// The path that the whole app is served under, such as `/app`, if it is one
   /// of several on a server, or else empty. [redirectTo] and [redirectToAction]
   /// put it before the path of a route.

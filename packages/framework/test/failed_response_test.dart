@@ -107,6 +107,9 @@ void main() {
         ('GET', '', '200'),
         ('GET', '?a=1', '200'),
         ('OPTIONS', '*', '200'),
+        ('GET', '/*', '200'),
+        ('GET', '/*/', '200'),
+        ('GET', '/*?a=1', '200'),
         ('GET', '*', '400'),
         ('GET', 'admin', '400'),
         ('GET', 'https://evil/admin', '400'),
@@ -673,4 +676,47 @@ void main() {
       );
     });
   });
+
+  for (var status in [204, 304]) {
+    test('a status of $status set once the body has begun ends the '
+        'response', () async {
+      app.get('/', (req, res) async {
+        res.write('hi');
+        res.statusCode = status;
+        await res.close();
+      });
+      var got = await send(await start(), '/');
+      expect(got, startsWith('HTTP/1.1 200'));
+      expect(got, endsWith('hi\r\n0\r\n\r\n'));
+    });
+  }
+
+  for (var buffered in [false, true]) {
+    test('an error page of ${buffered ? 'a' : 'an un'}buffered response has no '
+        'header that the error handler removes', () async {
+      app
+        ..errorHandler = (e, req, res) {
+          res.headers
+            ..remove('cache-control')
+            ..remove('x-frame-options');
+          res.write('error');
+        }
+        ..get('/', (req, res) {
+          if (buffered) res.useBuffer();
+          res.headers
+            ..['cache-control'] = 'public, max-age=999'
+            ..['x-frame-options'] = 'DENY'
+            ..['x-kept'] = 'yes'
+            ..['content-length'] = 'abc';
+          res.write('secret');
+        });
+      var got = (await send(await start(), '/')).toLowerCase();
+      expect(got, startsWith('http/1.1 500'));
+      expect(got, isNot(contains('cache-control')));
+      expect('x-kept: yes'.allMatches(got), hasLength(1));
+      // The default of the server, again.
+      expect(got, contains('x-frame-options: sameorigin'));
+      expect('x-frame-options'.allMatches(got), hasLength(1));
+    });
+  }
 }

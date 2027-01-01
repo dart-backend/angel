@@ -33,9 +33,9 @@ void main() {
     addTearDown(driver.close);
   });
 
-  Future<(int, Object?)> get(String host) async {
+  Future<(int, Object?)> get(String host, [String path = '/']) async {
     var response = await client.get(
-      driver.uri,
+      driver.uri.resolve(path),
       headers: {'host': host, 'accept': 'application/json'},
     );
     return (response.statusCode, json.decode(response.body));
@@ -129,6 +129,112 @@ void main() {
     expect(events, ['start', 'started', 'stop', 'service closed']);
   });
 
+  for (var mounted in [false, true]) {
+    test('a request waits while its own driver starts '
+        '${mounted ? 'an app mounted on one' : 'one'}', () async {
+      var isReady = false;
+      var target = mounted ? Angel() : api;
+      if (mounted) api.mount('/inner', target);
+      target.startupHooks.add((app) async {
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+        isReady = true;
+      });
+      api.get('/ready', (req, res) => 'ready: $isReady');
+      main.fallback(HostnameRouter(apps: {'api.test': api}).handleRequest);
+      await driver.startServer();
+      var own = AngelHttp(api);
+      var starting = own.startServer();
+      while (events.isEmpty) {
+        await Future<void>.delayed(const Duration(milliseconds: 1));
+      }
+      expect(isReady, isFalse);
+      for (var answer in await Future.wait([
+        for (var i = 0; i < 2; i++) get('api.test', '/ready'),
+      ])) {
+        expect(answer, (200, 'ready: true'));
+      }
+      await starting;
+      // It is still that of its own driver.
+      await driver.close();
+      expect(events, ['start', 'started']);
+      await own.close();
+      expect(events, ['start', 'started', 'stop', 'service closed']);
+    });
+  }
+
+  for (var own in [false, true]) {
+    test(
+      'a startup hook of one, started by ${own ? 'its driver' : 'the router'}'
+      ', gets a 503 if it asks the main app for it',
+      () async {
+        (int, Object?)? answer;
+        api.startupHooks.add((app) async => answer = await get('api.test'));
+        main.fallback(HostnameRouter(apps: {'api.test': api}).handleRequest);
+        await runZoned(
+          driver.startServer,
+          zoneSpecification: ZoneSpecification(
+            createTimer: (self, parent, zone, d, f) => parent.createTimer(
+              zone,
+              d == const Duration(seconds: 10) ? d ~/ 20 : d,
+              f,
+            ),
+          ),
+        );
+        if (own) {
+          var driver = AngelHttp(api);
+          addTearDown(driver.close);
+          await driver.startServer().timeout(const Duration(seconds: 5));
+        } else {
+          expect(
+            (await get('api.test').timeout(const Duration(seconds: 5))).$1,
+            503,
+          );
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        }
+        expect(answer?.$1, 503);
+        expect(await get('api.test'), (200, 'api'));
+      },
+    );
+  }
+
+  test('the router starts one whose own driver fails to', () async {
+    var attempts = 0;
+    api.startupHooks.add((app) async {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      if (++attempts == 1) throw StateError('not ready');
+    });
+    main.fallback(HostnameRouter(apps: {'api.test': api}).handleRequest);
+    await driver.startServer();
+    var failed = expectLater(AngelHttp(api).startServer(), throwsStateError);
+    while (events.isEmpty) {
+      await Future<void>.delayed(const Duration(milliseconds: 1));
+    }
+    for (var answer in await Future.wait([
+      for (var i = 0; i < 2; i++) get('api.test'),
+    ])) {
+      expect(answer, (200, 'api'));
+    }
+    await failed;
+    expect(attempts, 2);
+    await driver.close();
+    expect(events, containsAllInOrder(['stop', 'service closed']));
+  });
+
+  test('a startup hook of one can start the main app', () async {
+    var router = HostnameRouter(apps: {'api.test': api});
+    main
+      ..startupHooks.add(router.start)
+      ..fallback(router.handleRequest);
+    api.startupHooks.add((app) async {
+      await driver.startServer();
+      // Part of the start, so that it cannot wait for it.
+      expect(await get('api.test'), (200, 'api'));
+    });
+    var own = AngelHttp(api);
+    addTearDown(own.close);
+    await own.startServer().timeout(const Duration(seconds: 5));
+  });
+
   test('one started by its own driver once the router failed to is left to '
       'that', () async {
     var isReady = false;
@@ -144,6 +250,80 @@ void main() {
     expect(await get('api.test'), (200, 'api'));
     await own.close();
     expect(events, containsAllInOrder(['stop', 'service closed']));
+  });
+
+  for (var nested in [false, true]) {
+    test('start, called late by a startup hook, does not wait for its own '
+        'start${nested ? ', from a start made in it' : ''}', () async {
+      var router = HostnameRouter(apps: {'api.test': api});
+      main
+        ..mount('/api', api)
+        ..startupHooks.add((app) async {
+          // By then, the start of the main app has run the hooks of the other.
+          await Future<void>.delayed(const Duration(milliseconds: 60));
+          if (nested) {
+            // A start made in the hook, whose own hook calls the router.
+            var inner = Angel(logger: Logger.detached('inner'))
+              ..startupHooks.add((_) => router.start(app));
+            var start = await inner.runStartupHooks();
+            await inner.stop(start: start);
+          } else {
+            await router.start(app);
+          }
+        })
+        ..fallback(router.handleRequest);
+      await driver.startServer().timeout(const Duration(seconds: 5));
+      expect(events, ['start', 'started']);
+      expect(await get('api.test'), (200, 'api'));
+      await driver.close();
+      expect(events, ['start', 'started', 'stop', 'service closed']);
+    });
+  }
+
+  test('start does not wait for one that its own driver starts', () async {
+    var served = Completer<void>();
+    api.startupHooks.add((app) => served.future);
+    var router = HostnameRouter(apps: {'api.test': api});
+    main
+      ..startupHooks.add(router.start)
+      ..fallback(router.handleRequest);
+    var own = AngelHttp(api);
+    var starting = own.startServer();
+    addTearDown(own.close);
+    addTearDown(() {
+      if (!served.isCompleted) served.complete();
+    });
+    await driver.startServer().timeout(const Duration(seconds: 5));
+    // A request does wait for it.
+    var isAnswered = false;
+    var answer = get('api.test').whenComplete(() => isAnswered = true);
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(isAnswered, isFalse);
+    served.complete();
+    await starting;
+    expect(await answer, (200, 'api'));
+    await driver.close();
+    expect(events, ['start', 'started']);
+    await own.close();
+    expect(events, ['start', 'started', 'stop', 'service closed']);
+  });
+
+  test('one that its own driver has closed is a 503', () async {
+    var own = AngelHttp(api);
+    await own.startServer();
+    main
+      ..fallback(HostnameRouter(apps: {'api.test': api}).handleRequest)
+      ..fallback((req, res) => 'main');
+    await driver.startServer();
+    expect(await get('api.test'), (200, 'api'));
+    await own.close();
+    for (var i = 0; i < 2; i++) {
+      var (status, body) = await get('api.test');
+      expect(status, 503);
+      expect(body, containsPair('message', 'The app is closed.'));
+    }
+    expect(await get('other.test'), (200, 'main'));
+    expect(events, ['start', 'started', 'stop', 'service closed']);
   });
 
   test('one of two main apps stops with the last', () async {

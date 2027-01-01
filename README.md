@@ -13,7 +13,7 @@
 
 ## About
 
-Angel3 originated from a fork of the archived Angel framework in support of Dart SDK 2.13.x or later. It is a full-stack backend framework in Dart that aims to streamline development by providing many common features out-of-the-box in a consistent manner. The codebase has been completely migrated and refactored to support null safety. One of the main goals is to enable developers to build both frontend and backend in dart language. Angel3 is designed as a collection of plugins that enable developers to pick and choose the parts needed for their projects. A series of starter templates are also provided for quick start and trial run with Angel3. Visit our [website](<https://angel3-framework.web.app/>) to learn more.
+Angel3 is a modular, full-stack Dart framework, originally forked from the archived Angel project, that has undergone major refactoring and expansion with new features. Built for modern Dart, it streamlines backend and full-stack development with consistent out-of-the-box capabilities, letting teams share Dart across both server and client code. Its plugin-based architecture lets you adopt only the pieces your project needs, and starter templates help you spin up prototypes quickly. Learn more on the [website](<https://angel3-framework.web.app/>).
 
 The available features in Angel3 include:
 

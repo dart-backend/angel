@@ -370,6 +370,7 @@ class Angel extends Routable {
             app._hasStarted = true;
             app._runs.clear();
           }
+          start.ended.complete();
           return start;
         }
         await Future.wait([for (var app in fresh) app._start(start)]);
@@ -379,6 +380,7 @@ class Angel extends Routable {
         app._undoStart(start);
       }
       start._apps.clear();
+      start.ended.complete();
       rethrow;
     }
   }
@@ -406,6 +408,21 @@ class Angel extends Routable {
   @internal
   bool get isStarted => _startsIn.isNotEmpty;
 
+  /// What completes, without an error, once the first start of this app is done
+  /// or has failed, if none is done yet. Not for the caller to wait for if that
+  /// is part of a start this app is in, as a startup hook is, also one of an
+  /// app that this is mounted on: then there is none.
+  @internal
+  Future<void>? get startInProgress {
+    if (_startsIn.isEmpty ||
+        _startsIn.any((start) => start.ended.isCompleted) ||
+        isInStartupHook ||
+        _isInStartAround) {
+      return null;
+    }
+    return _startsIn.first.ended.future;
+  }
+
   /// Whether a stop or a [close] closes this app, or has closed it.
   @internal
   bool get isClosing => _closing;
@@ -420,6 +437,17 @@ class Angel extends Routable {
     var start = _HookRun.current?.start;
     while (start != null) {
       if (identical(start, _startingBy)) return true;
+      start = start.outer;
+    }
+    return false;
+  }
+
+  /// Whether the caller is part of a start that this app is in, though the
+  /// hooks of this app may be done: that start waits for the caller.
+  bool get _isInStartAround {
+    var start = _HookRun.current?.start;
+    while (start != null) {
+      if (_startsIn.contains(start)) return true;
       start = start.outer;
     }
     return false;
@@ -1312,6 +1340,9 @@ final class _AppStart extends AppStart {
 
   /// The apps it is in, until a stop ends it.
   final Set<Angel> _apps = Set.identity();
+
+  /// Completed once its startup hooks are done, or it has failed and is undone.
+  final Completer<void> ended = Completer();
 
   /// The start whose startup hooks this one was made in, if any.
   final _AppStart? outer = _HookRun.current?.start;
